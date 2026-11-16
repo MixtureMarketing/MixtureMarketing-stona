@@ -247,11 +247,13 @@ export const TERMS_CONTENT = {
 
 const RODO_ADRES = `${ADRES_ULICA}, ${ADRES_KOD} ${ADRES_MIASTO}`;
 
-// Okresy przechowywania (decyzja właściciela MIX-627 A): to samo brzmienie w pkt 6 klauzuli
-// formularzy i w pkt 3 polityki prywatności przy włączonej fladze.
+// Okresy przechowywania: to samo brzmienie w pkt 6 klauzuli formularzy i w pkt 3 polityki
+// prywatności przy włączonej fladze. Leady: decyzja właściciela MIX-627 A. Audyt strony:
+// decyzja MIX-1371 A (16.11), zastępuje „PDF 90 dni” z MIX-627; kasowanie robi MIX-1820.
 const RODO_RETENCJA_LEADY =
   'Dane ze zgłoszenia przechowujemy 12 miesięcy od ostatniego kontaktu, a potem usuwamy lub anonimizujemy.';
-const RODO_RETENCJA_PDF = 'Raport PDF z audytu strony przechowujemy 90 dni.';
+const RODO_RETENCJA_AUDYT =
+  'Raport PDF z audytu strony przechowujemy 30 dni od jego przygotowania, a potem go usuwamy. Dane kontaktowe zostawione po audycie strony przechowujemy 12 miesięcy, jeśli nie zostaniesz naszym klientem, a potem je usuwamy.';
 
 // Klauzula informacyjna RODO formularzy (MIX-844). Pokazywana tylko przy włączonej fladze
 // VITE_RODO_KLAUZULA=1 (config/flags.ts). Tekst wg dodatku RODO MIX-627, odpowiedzi właściciela 2.11.
@@ -291,7 +293,7 @@ export const RODO_KLAUZULA_CONTENT = {
       },
       {
         title: 'Jak długo przechowujemy dane.',
-        text: `${RODO_RETENCJA_LEADY} ${RODO_RETENCJA_PDF} Techniczne znaczniki ochrony przed nadużyciami (liczniki zapytań, blokady powtórzeń) wygasają same po czasie od jednej godziny do 30 dni.`,
+        text: `${RODO_RETENCJA_LEADY} ${RODO_RETENCJA_AUDYT} Techniczne znaczniki ochrony przed nadużyciami (liczniki zapytań, blokady powtórzeń) wygasają same po czasie od jednej godziny do 30 dni.`,
       },
       {
         title: 'Twoje prawa.',
@@ -366,8 +368,8 @@ export const PRIVACY_POLICY_CONTENT = {
     retention: {
       title: 'Okres przechowywania:',
       text: 'Dane kontaktowe przechowujemy przez okres trwania korespondencji, a następnie do czasu przedawnienia ewentualnych roszczeń (zazwyczaj 3-6 lat) lub do momentu wycofania przez Ciebie zgody.',
-      // Przy fladze VITE_RODO_KLAUZULA=1 (decyzja MIX-627 A: bez okienka zgody, stałe okresy).
-      textRodo: `${RODO_RETENCJA_LEADY} ${RODO_RETENCJA_PDF}`,
+      // Przy fladze VITE_RODO_KLAUZULA=1 (decyzja MIX-627 A: bez okienka zgody, stałe okresy; audyt: MIX-1371 A).
+      textRodo: `${RODO_RETENCJA_LEADY} ${RODO_RETENCJA_AUDYT}`,
     },
   },
   cookies: {
