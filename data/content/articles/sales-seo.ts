@@ -13,6 +13,14 @@
  *   obsługuje /agencja-seo-rzeszow/ (artykuły linkują tam, nie konkurują frazą „pozycjonowanie Rzeszów”, MIX-898).
  */
 
+import {
+  KOSZT_SEO_META,
+  KOSZT_SEO_SLUG,
+  SEO_LOKALNE_META,
+  SEO_LOKALNE_SLUG,
+  type SalesArticleMeta,
+} from './sales-seo-meta';
+
 export interface SalesArticleSection {
   /** Kotwica w spisie treści (id elementu sekcji). */
   id: string;
@@ -26,17 +34,7 @@ export interface SalesArticleLink {
   label: string;
 }
 
-export interface SalesArticleContent {
-  id: string;
-  /** Kanoniczny adres ze slashem na końcu. */
-  slug: string;
-  /** Data publikacji i ostatniej zmiany treści (RRRR-MM-DD). */
-  published: string;
-  updated: string;
-  categoryLabel: string;
-  readTime: string;
-  tags: string[];
-  header: { title: string; seoTitle: string; subtitle: string };
+export interface SalesArticleContent extends SalesArticleMeta {
   lead: { highlight: string; text: string };
   sections: SalesArticleSection[];
   faq: { title: string; items: { q: string; a: string }[] };
@@ -52,24 +50,10 @@ export interface SalesArticleContent {
 
 export const SEO_SERVICE_PATH = '/agencja-seo-rzeszow/';
 export const SITE_PRICE_ARTICLE_PATH = '/baza-wiedzy/ile-kosztuje-strona-internetowa-rzeszow-2026/';
-export const KOSZT_SEO_SLUG = '/baza-wiedzy/ile-kosztuje-pozycjonowanie-strony/';
-export const SEO_LOKALNE_SLUG = '/baza-wiedzy/seo-lokalne-dla-malej-firmy/';
-const PUBLISHED = '2026-11-16';
+export { KOSZT_SEO_SLUG, SEO_LOKALNE_SLUG };
 
 export const KOSZT_SEO_ARTICLE: SalesArticleContent = {
-  id: 'ile-kosztuje-pozycjonowanie-strony',
-  slug: KOSZT_SEO_SLUG,
-  published: PUBLISHED,
-  updated: PUBLISHED,
-  categoryLabel: 'Cennik · SEO',
-  readTime: '7 min',
-  tags: ['Cennik', 'SEO', 'Pozycjonowanie'],
-  header: {
-    title: 'Ile kosztuje pozycjonowanie strony: ceny SEO i od czego zależą',
-    seoTitle: 'Ile kosztuje pozycjonowanie strony? Ceny SEO',
-    subtitle:
-      'Ceny pozycjonowania różnią się kilkukrotnie, bo pod tym samym słowem agencje sprzedają różny zakres pracy. Wyjaśniamy, za co płacisz, od czego zależy kwota i jak porównać dwie oferty.',
-  },
+  ...KOSZT_SEO_META,
   lead: {
     highlight:
       'W Mixture Marketing lokalne SEO kosztuje od 1 200 zł miesięcznie, ogólnopolskie od 2 500 zł, SEO sklepu od 3 500 zł, a jednorazowy audyt techniczny od 1 900 zł. Ostateczna kwota zależy od konkurencji w branży, stanu strony i zakresu prac.',
@@ -80,7 +64,7 @@ export const KOSZT_SEO_ARTICLE: SalesArticleContent = {
       id: 'widelki',
       title: 'Widełki cen pozycjonowania w Mixture Marketing',
       paragraphs: [
-        'Nasz cennik jest jawny i ma cztery punkty startowe. To ceny netto i dolne granice, a nie stawki ryczałtowe dla każdego.',
+        'Nasz cennik jest jawny i ma cztery punkty startowe. To dolne granice, a nie stawki ryczałtowe dla każdego.',
       ],
       bullets: [
         'Lokalne SEO: od 1 200 zł miesięcznie. Jedno miasto, do 10 fraz, Profil Firmy w Google, wpisy w katalogach, poprawki na stronie i raport co miesiąc.',
@@ -173,7 +157,7 @@ export const KOSZT_SEO_ARTICLE: SalesArticleContent = {
     items: [
       {
         q: 'Ile kosztuje pozycjonowanie strony miesięcznie?',
-        a: 'W Mixture Marketing lokalne SEO zaczyna się od 1 200 zł miesięcznie, ogólnopolskie od 2 500 zł, a SEO sklepu od 3 500 zł. To ceny netto i dolne granice. Ostateczna kwota zależy od konkurencji, stanu strony i zakresu prac, a wycenę podajemy po pierwszej rozmowie.',
+        a: 'W Mixture Marketing lokalne SEO zaczyna się od 1 200 zł miesięcznie, ogólnopolskie od 2 500 zł, a SEO sklepu od 3 500 zł. To dolne granice. Ostateczna kwota zależy od konkurencji, stanu strony i zakresu prac, a wycenę podajemy po pierwszej rozmowie.',
       },
       {
         q: 'Czy można zapłacić tylko za audyt SEO?',
@@ -208,19 +192,7 @@ export const KOSZT_SEO_ARTICLE: SalesArticleContent = {
 };
 
 export const SEO_LOKALNE_ARTICLE: SalesArticleContent = {
-  id: 'seo-lokalne-dla-malej-firmy',
-  slug: SEO_LOKALNE_SLUG,
-  published: PUBLISHED,
-  updated: PUBLISHED,
-  categoryLabel: 'SEO lokalne',
-  readTime: '8 min',
-  tags: ['SEO lokalne', 'Profil Firmy w Google', 'Mała firma'],
-  header: {
-    title: 'SEO lokalne dla małej firmy: praktyczny poradnik krok po kroku',
-    seoTitle: 'SEO lokalne dla małej firmy: praktyczny poradnik',
-    subtitle:
-      'Gdy ktoś szuka usługi „w pobliżu”, Google pokazuje mapę i kilka firm z okolicy. Pokazujemy, co mała firma może zrobić, żeby była w tym zestawieniu brana pod uwagę: od Profilu Firmy w Google, przez opinie, po stronę internetową.',
-  },
+  ...SEO_LOKALNE_META,
   lead: {
     highlight:
       'SEO lokalne to praca nad tym, żeby klienci z Twojej okolicy znaleźli Cię w Google i w Mapach Google. Większość tej pracy mała firma może zacząć sama, bez dużego budżetu.',

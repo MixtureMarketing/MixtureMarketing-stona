@@ -1,15 +1,15 @@
 /* eslint-disable max-lines */
 import { Article } from '../../types';
 import { isArtykulySprzedazEnabled } from '../../config/flags';
-import { SALES_ARTICLES } from '../../data/content/articles/sales-seo';
+import { SALES_ARTICLES_META } from '../../data/content/articles/sales-seo-meta';
 
 /**
  * Wpisy rejestru dla artykułów sprzedażowych o SEO (MIX-1856), z tych samych danych co strony
- * (data/content/articles/sales-seo.ts). Wyłączony przełącznik = brak wpisów. Slug bez slasha jak reszta rejestru.
+ * (metadane: data/content/articles/sales-seo-meta.ts; pełnej treści rejestr nie importuje, żeby nie trafiła do głównego pakietu JS). Wyłączony przełącznik = brak wpisów. Slug bez slasha jak reszta rejestru.
  */
 export const salesArticlesRegistry = (enabled: boolean): Article[] =>
   enabled
-    ? SALES_ARTICLES.map((a) => ({
+    ? SALES_ARTICLES_META.map((a) => ({
         id: a.id,
         title: a.header.title,
         description: a.header.subtitle,

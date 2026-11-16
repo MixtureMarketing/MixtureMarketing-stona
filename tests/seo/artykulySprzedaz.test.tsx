@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import React from 'react';
 import { render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -177,6 +177,54 @@ describe('llms.txt przy włączonym przełączniku (scripts/lib/artykulySprzedaz
     run('1');
     expect(fs.readFileSync(file, 'utf8')).toBe(addArtykulyToLlms(llms));
     fs.rmSync(dist, { recursive: true, force: true });
+  });
+
+  // Werdykt r1 (mutant v5): błąd kroku musi zatrzymać build (rc ≠ 0), a nie tylko wypisać komunikat.
+  it.each([
+    ['brak pliku llms.txt', null],
+    ['brak kotwicy', 'llms bez kotwicy\n'],
+  ])('skrypt budowy: %s przy włączonym = rc 1 i BLAD, plik bez zmian', (_n, content) => {
+    const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'mix1856-'));
+    const file = path.join(dist, 'llms.txt');
+    if (content !== null) fs.writeFileSync(file, content);
+    const r = spawnSync(
+      process.execPath,
+      [path.join(root, 'scripts/apply-artykuly-sprzedaz-build.mjs'), `--dist=${dist}`],
+      { env: { ...process.env, [FLAG]: '1' }, encoding: 'utf8' },
+    );
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('BLAD');
+    if (content === null) expect(fs.existsSync(file)).toBe(false);
+    else expect(fs.readFileSync(file, 'utf8')).toBe(content);
+    fs.rmSync(dist, { recursive: true, force: true });
+  });
+});
+
+// Werdykt r1: przy wyłączonym przełączniku pełna treść artykułów wchodziła do głównego pakietu JS
+// (statyczny import w rejestrze). Rejestr i trasy mogą sięgać tylko po metadane albo leniwy import().
+describe('pełna treść artykułów poza głównym pakietem', () => {
+  const imports = (rel: string) =>
+    [...read(rel).matchAll(/^import\s(?:[^;]*?from\s+)?'([^']+)'/gms)].map((m) => m[1]);
+
+  it('rejestr Bazy wiedzy importuje tylko metadane, nie treść', () => {
+    const imp = imports('services/cms/legacyArticles.ts');
+    expect(imp).toContain('../../data/content/articles/sales-seo-meta');
+    expect(
+      imp.filter((s) => /sales-seo$|SalesSeoArticle|Pozycjonowania|SeoLokalne/.test(s)),
+    ).toEqual([]);
+  });
+
+  it('plik metadanych nie importuje treści i jest mały', () => {
+    const src = read('data/content/articles/sales-seo-meta.ts');
+    expect(imports('data/content/articles/sales-seo-meta.ts')).toEqual([]);
+    expect(src.length).toBeLessThan(4000);
+  });
+
+  it('trasy ładują artykuły tylko przez lazy import()', () => {
+    const imp = imports('config/routes.tsx');
+    expect(
+      imp.filter((s) => /sales-seo|SalesSeoArticle|Pozycjonowania|SeoLokalne/.test(s)),
+    ).toEqual([]);
   });
 });
 

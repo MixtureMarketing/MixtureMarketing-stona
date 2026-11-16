@@ -17,7 +17,12 @@ import {
 
 const root = path.resolve(__dirname, '../..');
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
-const strip = (h: string) => h.replace(/<[^>]*>/g, '');
+/** Tekst widoczny: bez znaczników HTML, encje i twarde/wąskie spacje jako zwykła spacja (formy ataku r1). */
+const strip = (h: string) =>
+  h
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;|&#160;|&#xa0;|[\u00a0\u202f\u2009]/gi, ' ')
+    .replace(/&amp;/g, '&');
 
 const countWords = (texts: string[]) =>
   texts.reduce((n, t) => n + strip(t).split(/\s+/).filter(Boolean).length, 0);
@@ -26,9 +31,10 @@ const countWords = (texts: string[]) =>
 const FORBIDDEN: { re: RegExp; why: string }[] = [
   { re: /gwarant/i, why: 'obietnica („gwarant…”)' },
   { re: /\btop\s*-?\s*\d/i, why: 'obietnica pozycji („TOP n”)' },
-  { re: /wzro\w*\s+o\s+\d/i, why: 'obietnica wyniku („wzrost o n”)' },
-  { re: /%|\bprocent/i, why: 'procent (liczba wyniku)' },
+  { re: /wzro\w*(\s+\S+){0,3}?\s+o\s+\d/i, why: 'obietnica wyniku („wzrost … o n”)' },
+  { re: /%|\bprocent|\bproc\./i, why: 'procent (liczba wyniku)' },
   { re: /\b(pierwsz\w+|1\.)\s+miejsc/i, why: 'obietnica miejsca' },
+  { re: /\bnumer\w*\s+(1|jeden|jed\w+)\b|\bnr\.?\s*1\b/i, why: 'obietnica miejsca („numer 1”)' },
   { re: /abonam/i, why: 'oferta miesięczna strony WWW (MIX-1849)' },
 ];
 const forbiddenHits = (texts: string[]) =>
@@ -38,9 +44,11 @@ const forbiddenHits = (texts: string[]) =>
 const amountsIn = (texts: string[]) =>
   new Set(
     texts.flatMap((t) =>
-      [...strip(t).matchAll(/(\d{1,3}(?:[ \u00a0]\d{3})*|\d+)\s*zł/g)].map((m) =>
-        m[1].replace(/\u00a0/g, ' '),
-      ),
+      [
+        ...strip(t).matchAll(
+          /(\d{1,3}(?: \d{3})+|\d+(?:[.,]\d+)?)\s*(tys\.?\s*|k\s*)?(zł|zl\b|pln\b|złot)/gi,
+        ),
+      ].map((m) => (m[2] ? `${m[1]} tys.` : m[1].replace(/^(\d+)(\d{3})$/, '$1 $2'))),
     ),
   );
 
@@ -137,6 +145,11 @@ describe('nogi ujemne strażników treści', () => {
     'ruch większy o 30%',
     'Zajmiesz pierwsze miejsce',
     'strona w abonamencie',
+    'wzrost ruchu o 40',
+    'będziesz numerem 1',
+    'ruch wyższy o 40 proc.',
+    'Twoja strona w TOP&nbsp;3',
+    'w <b>TOP</b>\u00a03',
   ])('wykrywa: %s', (t) => {
     expect(forbiddenHits([t]).length).toBeGreaterThan(0);
   });
@@ -152,6 +165,17 @@ describe('nogi ujemne strażników treści', () => {
       '12 000',
     ]);
     expect(Object.keys(SOURCES)).not.toContain('12 000');
+  });
+
+  it.each([
+    ['4&nbsp;900&nbsp;zł', '4 900'],
+    ['4 tys. zł', '4 tys.'],
+    ['4900 PLN', '4 900'],
+    ['4900 zł', '4 900'],
+    ['1 200 złotych', '1 200'],
+    ['3,5 tys. zł', '3,5 tys.'],
+  ])('kwota w innym zapisie jest odczytana: %s', (t, want) => {
+    expect([...amountsIn([t])]).toEqual([want]);
   });
 
   it('licznik słów nie liczy HTML ani pustych tekstów', () => {
