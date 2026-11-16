@@ -8,6 +8,20 @@
 //      zachowywana jest wersja statyczna.
 // Wszystkie wpisy MUSZA konczyc sie trailing slashem (kanoniczna forma URL).
 // /portal NIE jest w tej liscie - jest zablokowany przez robots.txt.
+/**
+ * MIX-1856: dwa artykuly sprzedazowe o SEO za przelacznikiem VITE_MM_ARTYKULY_SPRZEDAZ (tylko '1'
+ * wlacza; config/flags.ts). Wylaczony = ani prerenderu, ani wpisow w sitemap.xml.
+ * @param {unknown} flag wartosc zmiennej srodowiska
+ * @returns {string[]}
+ */
+export const artykulySprzedazRoutes = (flag) =>
+  flag === '1'
+    ? [
+        '/baza-wiedzy/ile-kosztuje-pozycjonowanie-strony/',
+        '/baza-wiedzy/seo-lokalne-dla-malej-firmy/',
+      ]
+    : [];
+
 export const routes = [
   '/',
   '/offers/',
@@ -64,6 +78,7 @@ export const routes = [
   '/baza-wiedzy/audyt-ux-sklepu-internetowego/',
   // MIX-1680: artykul "aplikacje dedykowane z AI" (MIX-1280) opublikowany 14.11.2026 (decyzja Jakuba, MIX-1280 opcja A).
   '/baza-wiedzy/aplikacje-dedykowane-z-ai-kiedy-warto/',
+  ...artykulySprzedazRoutes(globalThis.process?.env?.VITE_MM_ARTYKULY_SPRZEDAZ),
   '/baza-wiedzy/server-side-tracking-koniec-cookies/',
   '/baza-wiedzy/nextjs-zloty-standard-aplikacji-webowych/',
   '/baza-wiedzy/headless-wordpress-wydajnosc-i-bezpieczenstwo/',

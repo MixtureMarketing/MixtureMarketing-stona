@@ -1,5 +1,28 @@
 /* eslint-disable max-lines */
 import { Article } from '../../types';
+import { isArtykulySprzedazEnabled } from '../../config/flags';
+import { SALES_ARTICLES } from '../../data/content/articles/sales-seo';
+
+/**
+ * Wpisy rejestru dla artykułów sprzedażowych o SEO (MIX-1856), z tych samych danych co strony
+ * (data/content/articles/sales-seo.ts). Wyłączony przełącznik = brak wpisów. Slug bez slasha jak reszta rejestru.
+ */
+export const salesArticlesRegistry = (enabled: boolean): Article[] =>
+  enabled
+    ? SALES_ARTICLES.map((a) => ({
+        id: a.id,
+        title: a.header.title,
+        description: a.header.subtitle,
+        category: 'marketing',
+        categoryLabel: a.categoryLabel,
+        image: '/assets/images/sygnet.png',
+        date: a.published,
+        ...(a.updated !== a.published && { updatedDate: a.updated }),
+        readTime: a.readTime,
+        slug: a.slug.replace(/\/$/, ''),
+        tags: a.tags,
+      }))
+    : [];
 
 /**
  * Rejestr statycznych artykułów /baza-wiedzy/ (30 szt.: 28 z dawnej serii, zasilonej też do Sanity, + cennik Rzeszów + artykuł o aplikacjach z AI z MIX-1680, tylko w repo) — JEDYNE źródło dat dla listy, „Powiązanych"
@@ -432,4 +455,6 @@ export const LEGACY_ARTICLES: Article[] = [
     tags: ['DevOps', 'Docker', 'Kubernetes', 'AWS', 'CI/CD', 'Infrastructure'],
     isFeatured: true,
   },
+  // MIX-1856: dwa artykuły sprzedażowe o SEO tylko przy VITE_MM_ARTYKULY_SPRZEDAZ=1 (lista, „Powiązane”, daty).
+  ...salesArticlesRegistry(isArtykulySprzedazEnabled()),
 ];

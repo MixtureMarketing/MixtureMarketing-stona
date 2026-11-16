@@ -3,6 +3,7 @@ import { matchRoutes, type Params, type RouteObject } from 'react-router-dom';
 import type { CmsDocId } from '@/hooks/useCmsDocument';
 // lazy() z jawnym preload() — patrz preloadRoute() niżej i index.tsx.
 import { lazyWithPreload as lazy } from '@/components/common/lazyWithPreload';
+import { isArtykulySprzedazEnabled } from '@/config/flags';
 
 // --- Page Components (Lazy Loaded) ---
 const PortalLogin = lazy(() => import('@/components/portal/PortalLogin'));
@@ -44,6 +45,10 @@ const IleKosztujeStronaRzeszowArticle = lazy(
 const GoogleAdsArticle = lazy(() => import('@/components/articles/GoogleAdsArticle'));
 const UxAuditArticle = lazy(() => import('@/components/articles/UxAuditArticle'));
 const AiSystemsArticle = lazy(() => import('@/components/articles/AiSystemsArticle'));
+const KosztPozycjonowaniaArticle = lazy(
+  () => import('@/components/articles/KosztPozycjonowaniaArticle'),
+);
+const SeoLokalneArticle = lazy(() => import('@/components/articles/SeoLokalneArticle'));
 const ServerSideTrackingArticle = lazy(
   () => import('@/components/articles/ServerSideTrackingArticle'),
 );
@@ -88,6 +93,18 @@ const Professional = lazy(() => import('@/components/pages/abonament/Professiona
 const VsWix = lazy(() => import('@/components/pages/abonament/VsWix'));
 const VsOrange = lazy(() => import('@/components/pages/abonament/VsOrange'));
 const NotFound = lazy(() => import('@/components/common/NotFound'));
+
+/** Trasy dwóch artykułów sprzedażowych o SEO (MIX-1856): są tylko przy włączonym przełączniku. */
+export const artykulySprzedazRoutes = (enabled: boolean): RouteObject[] =>
+  enabled
+    ? [
+        {
+          path: '/baza-wiedzy/ile-kosztuje-pozycjonowanie-strony',
+          element: <KosztPozycjonowaniaArticle />,
+        },
+        { path: '/baza-wiedzy/seo-lokalne-dla-malej-firmy', element: <SeoLokalneArticle /> },
+      ]
+    : [];
 
 export const appRoutes: RouteObject[] = [
   // Main Routes
@@ -175,6 +192,8 @@ export const appRoutes: RouteObject[] = [
     path: '/baza-wiedzy/aplikacje-dedykowane-z-ai-kiedy-warto',
     element: <AiSystemsArticle />,
   },
+  // MIX-1856: tylko przy VITE_MM_ARTYKULY_SPRZEDAZ=1 (config/flags.ts). Wyłączony = brak tras.
+  ...artykulySprzedazRoutes(isArtykulySprzedazEnabled()),
   {
     path: '/baza-wiedzy/server-side-tracking-koniec-cookies',
     element: <ServerSideTrackingArticle />,

@@ -39,3 +39,14 @@ export const isAiSectionEnabled = (): boolean => import.meta.env.VITE_MM_AI_SECT
  */
 export const isRzeszowSectionsEnabled = (): boolean =>
   import.meta.env.VITE_MM_RZESZOW_SEKCJE === '1';
+
+/**
+ * Dwa artykuły sprzedażowe Bazy wiedzy o SEO (MIX-1856): „Ile kosztuje pozycjonowanie strony”
+ * i „SEO lokalne dla małej firmy” (treść: data/content/articles/sales-seo.ts). Czekają na akceptację
+ * Jakuba na Preview. Włączony: trasy, wpisy w rejestrze Bazy wiedzy (lista, „Powiązane”), adresy
+ * w sitemap.xml (routes.js) i linie w dist/llms.txt (scripts/apply-artykuly-sprzedaz-build.mjs).
+ * Wyłączony (domyślnie) = żadnego z tych śladów. `?.`: rejestr artykułów importuje też seed Sanity
+ * (studio-mixture-marketing/scripts/seed.ts), uruchamiany poza Vite, gdzie import.meta.env nie istnieje.
+ */
+export const isArtykulySprzedazEnabled = (): boolean =>
+  import.meta.env?.VITE_MM_ARTYKULY_SPRZEDAZ === '1';
