@@ -29,7 +29,7 @@ const FORBIDDEN: { re: RegExp; why: string }[] = [
   { re: /wzro\w*\s+o\s+\d/i, why: 'obietnica wyniku („wzrost o n”)' },
   { re: /%|\bprocent/i, why: 'procent (liczba wyniku)' },
   { re: /\b(pierwsz\w+|1\.)\s+miejsc/i, why: 'obietnica miejsca' },
-  { re: /abonament/i, why: 'oferta miesięczna strony WWW (MIX-1849)' },
+  { re: /abonam/i, why: 'oferta miesięczna strony WWW (MIX-1849)' },
 ];
 const forbiddenHits = (texts: string[]) =>
   texts.flatMap((t) => FORBIDDEN.filter((f) => f.re.test(strip(t))).map((f) => f.why));
@@ -38,8 +38,8 @@ const forbiddenHits = (texts: string[]) =>
 const amountsIn = (texts: string[]) =>
   new Set(
     texts.flatMap((t) =>
-      [...strip(t).matchAll(/(\d{1,3}(?:[  ]\d{3})*|\d+)\s*zł/g)].map((m) =>
-        m[1].replace(/ /g, ' '),
+      [...strip(t).matchAll(/(\d{1,3}(?:[ \u00a0]\d{3})*|\d+)\s*zł/g)].map((m) =>
+        m[1].replace(/\u00a0/g, ' '),
       ),
     ),
   );
@@ -146,7 +146,7 @@ describe('nogi ujemne strażników treści', () => {
   });
 
   it('czyta kwoty z twardą spacją i bez spacji; kwota spoza listy jest widoczna', () => {
-    expect([...amountsIn(['od 1 200 zł i 999 zł oraz <b>12 000 zł</b>'])]).toEqual([
+    expect([...amountsIn(['od 1\u00a0200 zł i 999 zł oraz <b>12 000 zł</b>'])]).toEqual([
       '1 200',
       '999',
       '12 000',

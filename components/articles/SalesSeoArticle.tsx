@@ -1,7 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
-import ArticleShell from './ArticleShell';
 import AnimateOnScroll from '../common/AnimateOnScroll';
 import SectionHeader from '../common/SectionHeader';
 import StandardFaq from '../common/StandardFaq';
@@ -55,33 +54,33 @@ const Section = ({ section }: { section: SalesArticleSection }) => (
   </section>
 );
 
-interface SalesSeoArticleProps {
+/** Propsy ArticleShell z treści artykułu: autor (domyślny), daty, adres, kategoria (MIX-1856). */
+export const salesShellProps = (content: SalesArticleContent) => ({
+  id: content.id,
+  title: content.header.title,
+  seoTitle: content.header.seoTitle,
+  description: content.header.subtitle,
+  category: 'marketing',
+  categoryLabel: content.categoryLabel,
+  image: '/assets/images/sygnet.png',
+  slug: content.slug,
+  publishedDate: content.published,
+  updatedDate: content.updated,
+});
+
+interface SalesSeoBodyProps {
   content: SalesArticleContent;
   icon: LucideIcon;
-  accentColor: string;
 }
 
 /**
- * Wspólny układ dwóch artykułów sprzedażowych o SEO (MIX-1856), na ArticleShell jak
- * IleKosztujeStronaRzeszowArticle: autor i daty (byline + Article JSON-LD z ArticleShell), wstęp,
+ * Wspólna treść dwóch artykułów sprzedażowych o SEO (MIX-1856), wewnątrz ArticleShell jak
+ * IleKosztujeStronaRzeszowArticle (autor i daty: byline + Article JSON-LD z ArticleShell): wstęp,
  * spis treści, sekcje z kotwicami, FAQ (FAQPage JSON-LD emituje wyłącznie StandardFaq),
  * odnośniki „Zobacz także” i CTA. Tylko przy VITE_MM_ARTYKULY_SPRZEDAZ=1 (trasy w config/routes.tsx).
  */
-const SalesSeoArticle: React.FC<SalesSeoArticleProps> = ({ content, icon, accentColor }) => (
-  <ArticleShell
-    id={content.id}
-    title={content.header.title}
-    seoTitle={content.header.seoTitle}
-    description={content.header.subtitle}
-    category="marketing"
-    categoryLabel={content.categoryLabel}
-    image="/assets/images/sygnet.png"
-    icon={icon}
-    accentColor={accentColor}
-    slug={content.slug}
-    publishedDate={content.published}
-    updatedDate={content.updated}
-  >
+const SalesSeoBody: React.FC<SalesSeoBodyProps> = ({ content, icon }) => (
+  <>
     <AnimateOnScroll>
       <p className="lead text-xl md:text-2xl text-secondary mb-8 font-medium leading-relaxed border-l-4 border-primary pl-6 py-3 bg-blue-50/30 rounded-r-xl not-prose">
         {content.lead.highlight}
@@ -126,7 +125,7 @@ const SalesSeoArticle: React.FC<SalesSeoArticleProps> = ({ content, icon, accent
       secondaryButtonText={content.cta.secondary.label}
       secondaryButtonLink={content.cta.secondary.to}
     />
-  </ArticleShell>
+  </>
 );
 
-export default SalesSeoArticle;
+export default SalesSeoBody;

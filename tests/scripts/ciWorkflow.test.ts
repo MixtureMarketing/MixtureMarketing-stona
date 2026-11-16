@@ -58,6 +58,8 @@ const WYCENA_WYLACZONA_NA_PROD = [
   'VITE_MM_CONFIG_PREVIEW',
   'VITE_MM_LIVE_PRICE_BAR',
 ];
+/** Artykuły o SEO czekające na akceptację treści (MIX-1856): Preview 1, produkcja i PR puste. */
+const ARTYKULY_WYLACZONE_NA_PROD = ['VITE_MM_ARTYKULY_SPRZEDAZ'];
 const WYRAZENIE_PREVIEW = "${{ steps.target.outputs.target == 'preview' && '1' || '' }}";
 
 const wdrozenia = (w: Workflow) =>
@@ -435,9 +437,10 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
   );
   it('MIX-1838: poza WLACZONE_NA_PROD zostaje dokładnie konfigurator wyceny', () => {
     const inne = przelacznikiZKodu().filter((x) => !WLACZONE_NA_PROD.has(x));
-    expect(inne).toEqual(WYCENA_WYLACZONA_NA_PROD);
+    const tylkoPreview = [...ARTYKULY_WYLACZONE_NA_PROD, ...WYCENA_WYLACZONA_NA_PROD].sort();
+    expect(inne).toEqual(tylkoPreview);
     const zmienne = zmienneBuildu(wczytaj());
-    for (const f of WYCENA_WYLACZONA_NA_PROD) expect(zmienne[f]).toBe(WYRAZENIE_PREVIEW);
+    for (const f of tylkoPreview) expect(zmienne[f]).toBe(WYRAZENIE_PREVIEW);
   });
   it.each([...WLACZONE_NA_PROD].sort())(
     'MIX-1838: %s zdjęty z produkcji (wyrażenie tylko-Preview) = naruszenie',

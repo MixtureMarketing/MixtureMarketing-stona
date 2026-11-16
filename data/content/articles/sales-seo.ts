@@ -1,4 +1,3 @@
-/* eslint-disable max-lines -- dwa długie artykuły w jednym pliku treści */
 /**
  * Treść dwóch artykułów sprzedażowych Bazy wiedzy (MIX-1856, cel MIX-786, plan MIX-780 opcja B):
  * „Ile kosztuje pozycjonowanie strony” i „SEO lokalne dla małej firmy”.
