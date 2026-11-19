@@ -23,11 +23,19 @@ type Krok = {
   with?: Record<string, string>;
   'continue-on-error'?: boolean;
 };
-type Zadanie = { env?: Record<string, string>; steps: Krok[]; [k: string]: unknown };
+type Zadanie = {
+  env?: Record<string, string>;
+  steps: Krok[];
+  needs?: string | string[];
+  if?: string;
+  environment?: unknown;
+  outputs?: Record<string, string>;
+  [k: string]: unknown;
+};
 type Workflow = {
   on: { push: { branches: string[] }; pull_request?: { branches?: string[] } };
   env?: Record<string, string>;
-  jobs: { ci: Zadanie } & Record<string, Zadanie>;
+  jobs: { ci: Zadanie; 'deploy-prod': Zadanie } & Record<string, Zadanie>;
 };
 
 const wczytaj = (): Workflow => parse(fs.readFileSync(plik, 'utf8')) as Workflow;
@@ -36,6 +44,13 @@ const IF_PROD = "steps.target.outputs.target == 'prod'";
 const IF_PREVIEW = "steps.target.outputs.target == 'preview'";
 const RUN_TARGET = 'bash scripts/ci-deploy-guard.sh target >> "$GITHUB_OUTPUT"';
 const RUN_GUARD = 'bash scripts/ci-deploy-guard.sh main-tip';
+/** MIX-1976: wdrożenie produkcji w osobnym jobie ze środowiskiem production (wymagana akceptacja). */
+const JOB_PROD = 'deploy-prod';
+const IF_JOB_PROD = "needs.ci.outputs.target == 'prod'";
+const OUTPUT_TARGET = '${{ steps.target.outputs.target }}';
+const ARTEFAKT = 'dist-production';
+const RUN_ENV_GUARD = 'node scripts/ci-env-guard.mjs';
+const UPRAWNIENIA_PROD = { contents: 'read', deployments: 'write', actions: 'read' };
 const KOMENDA_MAIN =
   'pages deploy dist --project-name=mixturemarketing-stona --branch=main --commit-dirty=true --commit-message="${{ steps.commit.outputs.msg }}" --commit-hash=${{ github.sha }}';
 const KOMENDA_DEV =
@@ -74,11 +89,14 @@ const CENNIK_WYLACZONY_NA_PROD = ['VITE_MM_CENNIK'];
 const WYLACZONE_NA_PROD = [...CENNIK_WYLACZONY_NA_PROD, ...WYCENA_WYLACZONA_NA_PROD].sort();
 const WYRAZENIE_PREVIEW = "${{ steps.target.outputs.target == 'preview' && '1' || '' }}";
 
+const jestWdrozeniem = (k: Krok) => (k.uses ?? '').startsWith('cloudflare/wrangler-action');
+/** Wdrożenia ze WSZYSTKICH jobów (MIX-1976: produkcja w deploy-prod, Preview w ci). */
 const wdrozenia = (w: Workflow) =>
-  w.jobs.ci.steps.filter((k) => (k.uses ?? '').startsWith('cloudflare/wrangler-action'));
+  Object.values(w.jobs ?? {}).flatMap((z) => (z.steps ?? []).filter(jestWdrozeniem));
 // Kroki wdrożeń rozpoznajemy po nazwie (komenda bywa psuta w testach, więc nie po niej).
 const wdrozenieMain = (w: Workflow) =>
   wdrozenia(w).find((k) => !(k.name ?? '').includes('Preview dev'));
+const krokiProd = (w: Workflow) => w.jobs[JOB_PROD]?.steps ?? [];
 const wdrozenieDev = (w: Workflow) =>
   wdrozenia(w).find((k) => (k.name ?? '').includes('Preview dev'));
 const krokBuild = (w: Workflow) => w.jobs.ci.steps.find((k) => k.run === 'npm run build')!;
@@ -187,6 +205,63 @@ function naruszeniaZasiegu(w: Workflow): string[] {
   return bledy;
 }
 
+const artefaktProd = (w: Workflow) =>
+  w.jobs.ci.steps.find((k) => (k.uses ?? '').startsWith('actions/upload-artifact'));
+
+/**
+ * MIX-1976 (allowlista, fail-closed): produkcja wdraża się wyłącznie w jobie deploy-prod ze
+ * środowiskiem `production` (wymagana akceptacja w GitHub), po jobie ci i tylko na celu prod.
+ * Jedyne joby to ci i deploy-prod; środowisko ma tylko deploy-prod (Preview i PR go nie mają);
+ * żaden krok joba produkcji nie ma własnego warunku ani continue-on-error.
+ */
+function naruszeniaProd(w: Workflow): string[] {
+  const bledy: string[] = [];
+  const nazwy = Object.keys(w.jobs ?? {}).sort();
+  if (JSON.stringify(nazwy) !== JSON.stringify(['ci', JOB_PROD].sort()))
+    bledy.push(`joby inne niż ci i ${JOB_PROD}: ${nazwy.join(',')}`);
+  for (const [id, zad] of Object.entries(w.jobs ?? {}))
+    if (id !== JOB_PROD && zad.environment !== undefined)
+      bledy.push(`job „${id}” ma środowisko (Preview i PR bez środowiska)`);
+  const ci = w.jobs.ci;
+  if (ci.outputs?.target !== OUTPUT_TARGET) bledy.push('job ci nie wystawia celu (outputs.target)');
+  if (ci.steps.some((k) => k.run === RUN_GUARD)) bledy.push('strażnik powtórek w jobie ci');
+  const up = artefaktProd(w);
+  if (!up) bledy.push('brak przekazania dist do joba produkcji');
+  else {
+    if (up.if !== IF_PROD) bledy.push('przekazanie dist nie wymaga target=prod');
+    if (up.with?.name !== ARTEFAKT || up.with?.path !== 'dist')
+      bledy.push('przekazanie dist: zła nazwa albo ścieżka');
+  }
+  const p = w.jobs[JOB_PROD];
+  if (!p) {
+    bledy.push(`brak joba ${JOB_PROD}`);
+    return bledy;
+  }
+  if (p.environment !== 'production') bledy.push('job produkcji bez środowiska production');
+  const needs = Array.isArray(p.needs) ? p.needs : [p.needs];
+  if (JSON.stringify(needs) !== JSON.stringify(['ci'])) bledy.push('job produkcji nie czeka na ci');
+  if (p.if !== IF_JOB_PROD) bledy.push('job produkcji nie wymaga target=prod');
+  if ('continue-on-error' in p) bledy.push('job produkcji z continue-on-error');
+  const kp = p.steps ?? [];
+  for (const k of kp) {
+    if (k.if !== undefined) bledy.push(`job produkcji: krok „${k.name}” ma warunek`);
+    if (k['continue-on-error']) bledy.push(`job produkcji: krok „${k.name}” nieblokujący`);
+  }
+  const iDown = kp.findIndex((k) => (k.uses ?? '').startsWith('actions/download-artifact'));
+  const iMain = kp.findIndex(jestWdrozeniem);
+  if (iDown < 0) bledy.push('job produkcji nie pobiera dist');
+  else if (kp[iDown].with?.name !== ARTEFAKT || kp[iDown].with?.path !== 'dist')
+    bledy.push('job produkcji pobiera zły artefakt');
+  if (iMain >= 0 && iDown > iMain) bledy.push('job produkcji wdraża przed pobraniem dist');
+  if (kp.filter(jestWdrozeniem).length !== 1) bledy.push('job produkcji: liczba wdrożeń ≠ 1');
+  const iEnv = kp.findIndex((k) => k.run === RUN_ENV_GUARD);
+  if (iEnv < 0) bledy.push('brak strażnika środowiska (ci-env-guard)');
+  else if (iMain >= 0 && iEnv > iMain) bledy.push('strażnik środowiska po wdrożeniu main');
+  if (JSON.stringify(p.permissions) !== JSON.stringify(UPRAWNIENIA_PROD))
+    bledy.push('job produkcji: inne uprawnienia tokenu');
+  return bledy;
+}
+
 /** Lista naruszeń reguł CI (pusta = poprawne). */
 function naruszenia(w: Workflow): string[] {
   const bledy: string[] = [];
@@ -214,10 +289,13 @@ function naruszenia(w: Workflow): string[] {
   const dev = wdrozenieDev(w);
   if (!main) bledy.push('brak wdrożenia main');
   else {
-    if (main.if !== IF_PROD) bledy.push('wdrożenie main nie wymaga target=prod');
+    if (!krokiProd(w).includes(main)) bledy.push(`wdrożenie main poza jobem ${JOB_PROD}`);
+    if (main.if !== undefined) bledy.push('wdrożenie main ma własny warunek (cel ustala job)');
     if (main.with?.command.includes('--branch=dev'))
       bledy.push('wdrożenie main używa --branch=dev');
   }
+  if (dev && !kroki.includes(dev)) bledy.push('wdrożenie dev poza jobem ci');
+  bledy.push(...naruszeniaProd(w));
   if (!dev) bledy.push('brak wdrożenia dev');
   else {
     if (dev.if !== IF_PREVIEW) bledy.push('wdrożenie dev nie wymaga target=preview');
@@ -231,16 +309,19 @@ function naruszenia(w: Workflow): string[] {
       )
     )
       bledy.push(`wdrożenie „${k.name}”: zła komenda`);
-    if (kroki.indexOf(k) < iTarget) bledy.push(`wdrożenie „${k.name}” przed krokiem target`);
+    if (kroki.includes(k) && kroki.indexOf(k) < iTarget)
+      bledy.push(`wdrożenie „${k.name}” przed krokiem target`);
   }
-  // Strażnik powtórek: przed wdrożeniem produkcji, ten sam warunek, bez continue-on-error.
-  const strazPos = kroki.findIndex((k) => k.run === RUN_GUARD);
+  // Strażnik powtórek: w jobie produkcji przed wdrożeniem, bez warunku i bez continue-on-error.
+  const kp = krokiProd(w);
+  const strazPos = kp.findIndex((k) => k.run === RUN_GUARD);
   if (strazPos < 0) bledy.push('brak strażnika powtórek (main-tip)');
   else {
-    const s = kroki[strazPos];
-    if (s.if !== IF_PROD) bledy.push('strażnik powtórek nie wymaga target=prod');
+    const s = kp[strazPos];
+    if (s.if !== undefined) bledy.push('strażnik powtórek ma warunek');
     if (s['continue-on-error']) bledy.push('strażnik powtórek nie blokuje (continue-on-error)');
-    if (main && strazPos > kroki.indexOf(main)) bledy.push('strażnik powtórek po wdrożeniu main');
+    if (main && kp.includes(main) && strazPos > kp.indexOf(main))
+      bledy.push('strażnik powtórek po wdrożeniu main');
   }
   // Kroki jakości (bez `if`, więc idą też na dev) poprzedzają oba wdrożenia.
   const jakosc = [
@@ -255,8 +336,9 @@ function naruszenia(w: Workflow): string[] {
     if (i < 0) bledy.push(`brak kroku ${nazwa}`);
     else {
       if (kroki[i].if) bledy.push(`krok ${nazwa} ma warunek (nie pójdzie na dev)`);
-      for (const d of [main, dev])
-        if (d && kroki.indexOf(d) < i) bledy.push(`wdrożenie przed krokiem ${nazwa}`);
+      for (const d of [dev, artefaktProd(w)])
+        if (d && kroki.includes(d) && kroki.indexOf(d) < i)
+          bledy.push(`wdrożenie przed krokiem ${nazwa}`);
     }
   }
   // Przełączniki: każdy z kodu jest w buildzie; w Preview '1', na produkcji i w PR puste (poza MIX-1465).
@@ -317,29 +399,35 @@ describe('ci.yml: wdrożenie Preview z gałęzi dev i produkcji z main', () => {
     expect(dev?.with?.command).toBe(KOMENDA_DEV);
   });
 
-  it('wdrożenie main: target=prod, dokładna komenda, strażnik powtórek przed nim', () => {
+  it('wdrożenie main: job deploy-prod (target=prod), dokładna komenda, strażnik powtórek przed nim', () => {
     const w = wczytaj();
     const main = wdrozenieMain(w)!;
-    expect(main.if).toBe(IF_PROD);
+    expect(w.jobs[JOB_PROD].if).toBe(IF_JOB_PROD);
+    expect(main.if).toBeUndefined();
     expect(main.with?.command).toBe(KOMENDA_MAIN);
     expect(main.with?.wranglerVersion).toBe('4');
-    const kroki = w.jobs.ci.steps;
+    const kroki = krokiProd(w);
     const straz = kroki.find((k) => k.run === RUN_GUARD)!;
-    expect(straz.if).toBe(IF_PROD);
+    expect(straz.if).toBeUndefined();
     expect(kroki.indexOf(straz)).toBeLessThan(kroki.indexOf(main));
   });
 
-  it('kroki sanityzacji: main tylko dla prod, dev tylko dla preview', () => {
-    const kroki = wczytaj().jobs.ci.steps;
-    expect(kroki.find((x) => x.id === 'commit')?.if).toBe(IF_PROD);
+  it('kroki sanityzacji: main tylko w jobie produkcji, dev tylko dla preview', () => {
+    const w = wczytaj();
+    const kroki = w.jobs.ci.steps;
+    expect(kroki.find((x) => x.id === 'commit')).toBeUndefined();
+    expect(krokiProd(w).find((x) => x.id === 'commit')?.run).toContain('(main)');
     const dev = kroki.find((x) => x.id === 'commit_dev');
     expect(dev?.if).toBe(IF_PREVIEW);
     expect(dev?.run).toContain('(dev)');
   });
 
   it('żaden warunek nie porównuje github.ref ani github.event_name', () => {
-    for (const k of wczytaj().jobs.ci.steps)
-      expect(k.if ?? '').not.toMatch(/github\.(ref|event_name)/);
+    const w = wczytaj();
+    for (const z of Object.values(w.jobs)) {
+      expect(String(z.if ?? '')).not.toMatch(/github\.(ref|event_name)/);
+      for (const k of z.steps) expect(k.if ?? '').not.toMatch(/github\.(ref|event_name)/);
+    }
   });
 });
 
@@ -403,15 +491,20 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     dev.with!.command = dev.with!.command.replace('--branch=dev', '--branch=main');
     expect(naruszenia(w).join('|')).toMatch(/wdrożenie na dev nie używa --branch=dev/);
   });
-  it('wdrożenie main na celu preview (produkcja z Preview)', () => {
+  it('job produkcji na celu preview (produkcja z Preview)', () => {
     const w = kopia();
-    wdrozenieMain(w)!.if = IF_PREVIEW;
-    expect(naruszenia(w)).toContain('wdrożenie main nie wymaga target=prod');
+    w.jobs[JOB_PROD].if = "needs.ci.outputs.target == 'preview'";
+    expect(naruszenia(w)).toContain('job produkcji nie wymaga target=prod');
   });
-  it('wdrożenie main z warunkiem alternatywnym', () => {
+  it('job produkcji z warunkiem alternatywnym', () => {
     const w = kopia();
-    wdrozenieMain(w)!.if = `${IF_PROD} || ${IF_PREVIEW}`;
-    expect(naruszenia(w)).toContain('wdrożenie main nie wymaga target=prod');
+    w.jobs[JOB_PROD].if = `${IF_JOB_PROD} || needs.ci.outputs.target == 'preview'`;
+    expect(naruszenia(w)).toContain('job produkcji nie wymaga target=prod');
+  });
+  it('wdrożenie main z własnym warunkiem', () => {
+    const w = kopia();
+    wdrozenieMain(w)!.if = 'always()';
+    expect(naruszenia(w)).toContain('wdrożenie main ma własny warunek (cel ustala job)');
   });
   it('brak kroku target', () => {
     const w = kopia();
@@ -425,12 +518,24 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
   });
   it('brak strażnika powtórek', () => {
     const w = kopia();
-    w.jobs.ci.steps = w.jobs.ci.steps.filter((k) => k.run !== RUN_GUARD);
+    w.jobs[JOB_PROD].steps = krokiProd(w).filter((k) => k.run !== RUN_GUARD);
     expect(naruszenia(w)).toContain('brak strażnika powtórek (main-tip)');
+  });
+  it('strażnik powtórek przeniesiony do joba ci (przed akceptacją)', () => {
+    const w = kopia();
+    const kp = krokiProd(w);
+    const [s] = kp.splice(
+      kp.findIndex((k) => k.run === RUN_GUARD),
+      1,
+    );
+    wstawPoBuildzie(w, s);
+    const n = naruszenia(w);
+    expect(n).toContain('brak strażnika powtórek (main-tip)');
+    expect(n).toContain('strażnik powtórek w jobie ci');
   });
   it('strażnik powtórek po wdrożeniu main', () => {
     const w = kopia();
-    const kroki = w.jobs.ci.steps;
+    const kroki = krokiProd(w);
     const [s] = kroki.splice(
       kroki.findIndex((k) => k.run === RUN_GUARD),
       1,
@@ -440,13 +545,13 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
   });
   it('strażnik powtórek nieblokujący (continue-on-error)', () => {
     const w = kopia();
-    w.jobs.ci.steps.find((k) => k.run === RUN_GUARD)!['continue-on-error'] = true;
+    krokiProd(w).find((k) => k.run === RUN_GUARD)!['continue-on-error'] = true;
     expect(naruszenia(w)).toContain('strażnik powtórek nie blokuje (continue-on-error)');
   });
-  it('strażnik powtórek na celu preview', () => {
+  it('strażnik powtórek z warunkiem (pomijany)', () => {
     const w = kopia();
-    w.jobs.ci.steps.find((k) => k.run === RUN_GUARD)!.if = IF_PREVIEW;
-    expect(naruszenia(w)).toContain('strażnik powtórek nie wymaga target=prod');
+    krokiProd(w).find((k) => k.run === RUN_GUARD)!.if = IF_PREVIEW;
+    expect(naruszenia(w)).toContain('strażnik powtórek ma warunek');
   });
   it('PR na dev uruchamia CI', () => {
     const w = kopia();
@@ -810,5 +915,179 @@ describe('MIX-1846: package.json nie ustawia przełączników poza ci.yml', () =
     expect(Object.keys(pkg.scripts).length).toBeGreaterThan(5);
     for (const [n, s] of Object.entries(pkg.scripts))
       expect(`${n}: ${s}`).not.toMatch(WZOR_VITE_MM);
+  });
+});
+
+// MIX-1976: wdrożenie produkcji tylko po akceptacji (środowisko GitHub `production`).
+// Kryterium 1: job produkcji ma `environment: production`, a Preview (dev) i PR go nie mają.
+// Każda negatywna noga ma bliźniaka: prawdziwy plik (pierwszy test) przechodzi bez naruszeń.
+describe('ci.yml: MIX-1976 produkcja tylko przez środowisko production', () => {
+  it('prawdziwy plik: deploy-prod ze środowiskiem production, po ci, tylko na celu prod', () => {
+    const w = wczytaj();
+    expect(Object.keys(w.jobs).sort()).toEqual(['ci', JOB_PROD]);
+    expect(w.jobs[JOB_PROD].environment).toBe('production');
+    expect(w.jobs[JOB_PROD].needs).toBe('ci');
+    expect(w.jobs[JOB_PROD].if).toBe(IF_JOB_PROD);
+    expect(w.jobs.ci.outputs?.target).toBe(OUTPUT_TARGET);
+    expect(naruszeniaProd(w)).toEqual([]);
+  });
+  it('Preview i PR bez środowiska: job ci (wdrożenie dev, PR) nie ma environment', () => {
+    const w = wczytaj();
+    expect(w.jobs.ci.environment).toBeUndefined();
+    expect(w.jobs.ci.steps).toContain(wdrozenieDev(w));
+    expect(w.jobs.ci.steps.some((k) => k.run === RUN_GUARD)).toBe(false);
+    expect(wdrozenia(w).filter((k) => w.jobs.ci.steps.includes(k))).toHaveLength(1);
+  });
+  it('PR i workflow_dispatch na main dają cel none, więc job produkcji się nie uruchamia', () => {
+    // Cel liczy ci-deploy-guard.sh (testy: ciDeployGuard.test.ts); tu: job produkcji zależy WYŁĄCZNIE od niego.
+    const w = wczytaj();
+    expect(w.jobs[JOB_PROD].if).not.toMatch(/github\./);
+    expect(JSON.stringify(w.on.pull_request)).not.toMatch(/target/);
+  });
+
+  const zmien = (f: (w: Workflow) => void) => {
+    const w = kopia();
+    f(w);
+    return naruszenia(w);
+  };
+  it.each<[string, (w: Workflow) => void, string]>([
+    [
+      'bez environment',
+      (w) => delete w.jobs[JOB_PROD].environment,
+      'job produkcji bez środowiska production',
+    ],
+    [
+      'environment staging',
+      (w) => (w.jobs[JOB_PROD].environment = 'staging'),
+      'job produkcji bez środowiska production',
+    ],
+    [
+      'environment z wyrażeniem',
+      (w) => (w.jobs[JOB_PROD].environment = "${{ 'production' }}"),
+      'job produkcji bez środowiska production',
+    ],
+    [
+      'environment jako pusta nazwa',
+      (w) => (w.jobs[JOB_PROD].environment = ''),
+      'job produkcji bez środowiska production',
+    ],
+    [
+      'environment w jobie ci (Preview czekałby na akceptację)',
+      (w) => (w.jobs.ci.environment = 'production'),
+      'job „ci” ma środowisko (Preview i PR bez środowiska)',
+    ],
+    [
+      'job produkcji bez needs',
+      (w) => delete w.jobs[JOB_PROD].needs,
+      'job produkcji nie czeka na ci',
+    ],
+    [
+      'job produkcji bez warunku',
+      (w) => delete w.jobs[JOB_PROD].if,
+      'job produkcji nie wymaga target=prod',
+    ],
+    [
+      'job produkcji z warunkiem always()',
+      (w) => (w.jobs[JOB_PROD].if = `always() && ${IF_JOB_PROD}`),
+      'job produkcji nie wymaga target=prod',
+    ],
+    [
+      'job produkcji z continue-on-error',
+      (w) => (w.jobs[JOB_PROD]['continue-on-error'] = true),
+      'job produkcji z continue-on-error',
+    ],
+    [
+      'job ci bez outputs.target',
+      (w) => delete w.jobs.ci.outputs,
+      'job ci nie wystawia celu (outputs.target)',
+    ],
+    [
+      'dodatkowy job z wdrożeniem',
+      (w) => (w.jobs.obejscie = { steps: [{ ...wdrozenieMain(w)! }] }),
+      'joby inne niż ci i deploy-prod: ci,deploy-prod,obejscie',
+    ],
+    [
+      'brak przekazania dist',
+      (w) =>
+        (w.jobs.ci.steps = w.jobs.ci.steps.filter(
+          (k) => !(k.uses ?? '').startsWith('actions/upload-artifact'),
+        )),
+      'brak przekazania dist do joba produkcji',
+    ],
+    [
+      'przekazanie dist bez warunku prod',
+      (w) => delete artefaktProd(w)!.if,
+      'przekazanie dist nie wymaga target=prod',
+    ],
+    [
+      'pobranie złego artefaktu',
+      (w) =>
+        (krokiProd(w).find((k) =>
+          (k.uses ?? '').startsWith('actions/download-artifact'),
+        )!.with!.name = 'dist-preview'),
+      'job produkcji pobiera zły artefakt',
+    ],
+    [
+      'brak pobrania dist',
+      (w) =>
+        (w.jobs[JOB_PROD].steps = krokiProd(w).filter(
+          (k) => !(k.uses ?? '').startsWith('actions/download-artifact'),
+        )),
+      'job produkcji nie pobiera dist',
+    ],
+    [
+      'krok sanityzacji produkcji z warunkiem',
+      (w) => (krokiProd(w).find((k) => k.id === 'commit')!.if = 'false'),
+      'job produkcji: krok „🧹 Sanitize commit message” ma warunek',
+    ],
+  ])('naruszenie: %s', (_n, f, oczekiwane) => {
+    expect(zmien(f)).toContain(oczekiwane);
+  });
+  it('wdrożenie main przeniesione z powrotem do joba ci (bez akceptacji) = naruszenie', () => {
+    const n = zmien((w) => {
+      const kp = krokiProd(w);
+      const [m] = kp.splice(kp.findIndex(jestWdrozeniem), 1);
+      w.jobs.ci.steps.push(m);
+    });
+    expect(n).toContain('wdrożenie main poza jobem deploy-prod');
+    expect(n).toContain('job produkcji: liczba wdrożeń ≠ 1');
+  });
+  it('drugie wdrożenie w jobie produkcji = naruszenie', () => {
+    const n = zmien((w) => krokiProd(w).push({ ...wdrozenieMain(w)! }));
+    expect(n).toContain('job produkcji: liczba wdrożeń ≠ 1');
+  });
+  it('brak strażnika środowiska = naruszenie', () => {
+    const n = zmien(
+      (w) => (w.jobs[JOB_PROD].steps = krokiProd(w).filter((k) => k.run !== RUN_ENV_GUARD)),
+    );
+    expect(n).toContain('brak strażnika środowiska (ci-env-guard)');
+  });
+  it('strażnik środowiska po wdrożeniu = naruszenie', () => {
+    const n = zmien((w) => {
+      const kp = krokiProd(w);
+      const [g] = kp.splice(
+        kp.findIndex((k) => k.run === RUN_ENV_GUARD),
+        1,
+      );
+      kp.push(g);
+    });
+    expect(n).toContain('strażnik środowiska po wdrożeniu main');
+  });
+  it('job produkcji z szerszymi uprawnieniami tokenu = naruszenie', () => {
+    const n = zmien(
+      (w) => ((w.jobs[JOB_PROD].permissions as Record<string, string>).contents = 'write'),
+    );
+    expect(n).toContain('job produkcji: inne uprawnienia tokenu');
+  });
+  it('wdrożenie przed pobraniem dist = naruszenie', () => {
+    const n = zmien((w) => {
+      const kp = krokiProd(w);
+      const [d] = kp.splice(
+        kp.findIndex((k) => (k.uses ?? '').startsWith('actions/download-artifact')),
+        1,
+      );
+      kp.push(d);
+    });
+    expect(n).toContain('job produkcji wdraża przed pobraniem dist');
   });
 });
