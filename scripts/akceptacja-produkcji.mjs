@@ -6,9 +6,12 @@
 //   - bieg to push na gałąź main workflow CI (.github/workflows/ci.yml) i czeka (status waiting),
 //   - czekające wdrożenie dotyczy dokładnie środowiska `production` i konto może je zaakceptować,
 //   - zadanie Linear ma tytuł „Wdrożenie: …” i należy do projektu strony (P-MIX-7),
-//   - w zadaniu jest komentarz o treści dokładnie `TAK <SHA>` (pełne 40 znaków hex, małe litery)
-//     od autora z allowlisty (id Linear Jakuba albo Karola, nie nazwa), a SHA = head_sha biegu,
-//   - żaden komentarz z allowlisty nie mówi `NIE <to samo SHA>` (cofnięcie zgody).
+//   - OSTATNI komentarz właściciela (id Linear Jakuba albo Karola, nie nazwa; kolejność po
+//     createdAt) ma treść dokładnie `TAK <SHA>` (pełne 40 znaków hex, małe litery), SHA = head_sha
+//     biegu, i nie był edytowany. Każdy późniejszy komentarz właściciela (dowolna treść: „nie”,
+//     „stop”, skrócone SHA) unieważnia TAK; komentarze spoza allowlisty nie mają znaczenia,
+//   - żaden wcześniejszy komentarz właściciela z prefiksem tego SHA (≥ 7 znaków) nie jest czymś
+//     innym niż dokładnie `TAK <SHA>` (np. „NIE <sha>” przed TAK = odmowa, niejednoznaczne).
 // Każdy brak lub błąd = odmowa z linią powodu (rc 1). Bez --wykonaj tylko decyzja (próba na sucho).
 //
 // Użycie: node scripts/akceptacja-produkcji.mjs --bieg <run_id> --zadanie <MIX-nnn> [--wykonaj]
@@ -27,18 +30,26 @@ export const AUTORZY = Object.freeze({
   '7c33b785-9cb1-446a-ac61-de5ac588ddb9': 'Karol',
 });
 export const PREFIKS_ZADANIA = 'Wdrożenie: ';
+/** Najkrótszy prefiks SHA, który uznajemy za wzmiankę o tym SHA (jak skrót w git). */
+export const MIN_PREFIKS = 7;
 
 const SHA = /^[0-9a-f]{40}$/;
-const TAK = /^TAK ([0-9a-f]{40})$/;
-const NIE = /^NIE ([0-9a-f]{40})$/;
+const DATA_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
 const maAutora = (id) =>
   typeof id === 'string' && Object.prototype.hasOwnProperty.call(AUTORZY, id);
+
+/** Data ISO 8601 (UTC, jak w API Linear) -> ms; cokolwiek innego = null (fail-closed). */
+function czas(x) {
+  if (typeof x !== 'string' || !DATA_ISO.test(x)) return null;
+  const t = Date.parse(x);
+  return Number.isFinite(t) ? t : null;
+}
 
 /**
  * Czysta decyzja. Wejście: bieg (GET actions/runs/{id}), czekające wdrożenia
  * (GET actions/runs/{id}/pending_deployments), zadanie {identifier, title, projectId,
- * comments: [{body, userId}]}. Wynik: {ok: true, sha, srodowiska: [id], autor} albo
- * {ok: false, powod}.
+ * comments: [{body, userId, createdAt, updatedAt, editedAt}]}. Wynik:
+ * {ok: true, sha, srodowiska: [id], autor} albo {ok: false, powod}.
  */
 export function decyzja({ bieg, oczekujace, zadanie } = {}) {
   const odmowa = (powod) => ({ ok: false, powod });
@@ -77,26 +88,49 @@ export function decyzja({ bieg, oczekujace, zadanie } = {}) {
     return odmowa(`zadanie ${zadanie.identifier ?? '?'} spoza projektu strony (P-MIX-7)`);
   if (!Array.isArray(zadanie.comments)) return odmowa('brak komentarzy zadania');
 
-  let autor = null;
+  // MIX-1976 r3: allowlista zamiast wzorca odwołań. Liczą się wyłącznie komentarze właścicieli,
+  // ułożone po createdAt (nie po kolejności w odpowiedzi API).
+  const wlasciciele = [];
   for (const k of zadanie.comments) {
-    if (!k || typeof k.body !== 'string' || !maAutora(k.userId)) continue;
-    const tresc = k.body.trim();
-    const nie = NIE.exec(tresc);
-    if (nie && nie[1] === sha) return odmowa(`cofnięcie zgody: NIE ${sha} od ${AUTORZY[k.userId]}`);
-    const tak = TAK.exec(tresc);
-    if (tak && tak[1] === sha) autor = AUTORZY[k.userId];
-    // Fail-closed (MIX-1976 r2, F3): komentarz z allowlisty, który wspomina to SHA, a nie jest
-    // dokładnie `TAK <SHA>` („nie <SHA>”, „NIE, wstrzymaj <SHA>”, TAK z dopiskiem) = odmowa.
-    else if (tresc.toLowerCase().includes(sha))
+    if (!k || !maAutora(k.userId)) continue;
+    const kto = AUTORZY[k.userId];
+    if (typeof k.body !== 'string') return odmowa(`komentarz ${kto} bez treści`);
+    const utworzono = czas(k.createdAt);
+    const zmieniono = czas(k.updatedAt);
+    if (utworzono === null || zmieniono === null)
+      return odmowa(`komentarz ${kto} bez poprawnej daty (createdAt/updatedAt)`);
+    wlasciciele.push({ kto, tresc: k.body.trim(), utworzono, zmieniono, edytowano: k.editedAt });
+  }
+  const brakTak = `brak komentarza „TAK ${sha}” od Jakuba albo Karola w zadaniu ${zadanie.identifier ?? '?'}`;
+  if (wlasciciele.length === 0) return odmowa(brakTak);
+  wlasciciele.sort((a, b) => a.utworzono - b.utworzono);
+  const ostatni = wlasciciele[wlasciciele.length - 1];
+  if (wlasciciele.length > 1 && wlasciciele[wlasciciele.length - 2].utworzono === ostatni.utworzono)
+    return odmowa('dwa ostatnie komentarze właścicieli mają tę samą datę (kolejność niepewna)');
+
+  const tak = `TAK ${sha}`;
+  const prefiks = sha.slice(0, MIN_PREFIKS);
+  const wspominaSha = (w) => w.tresc.toLowerCase().includes(prefiks);
+  if (ostatni.tresc !== tak) {
+    if (wlasciciele.some((w) => w.tresc === tak))
       return odmowa(
-        `niejednoznaczny komentarz ${AUTORZY[k.userId]} z SHA ${sha} (dozwolone tylko dokładnie „TAK ${sha}”)`,
+        `po TAK jest nowszy komentarz właściciela (${ostatni.kto}); potrzebny nowy TAK ${sha}`,
+      );
+    if (wspominaSha(ostatni))
+      return odmowa(
+        `niejednoznaczny komentarz ${ostatni.kto} z SHA ${prefiks}… (dozwolone tylko dokładnie „${tak}”)`,
+      );
+    return odmowa(`${brakTak} (ostatni komentarz właściciela nie jest TAK)`);
+  }
+  if (ostatni.zmieniono > ostatni.utworzono || (ostatni.edytowano ?? null) !== null)
+    return odmowa(`komentarz TAK od ${ostatni.kto} był edytowany; potrzebny nowy TAK ${sha}`);
+  for (const w of wlasciciele) {
+    if (w.tresc !== tak && wspominaSha(w))
+      return odmowa(
+        `niejednoznaczny komentarz ${w.kto} z SHA ${prefiks}… (dozwolone tylko dokładnie „${tak}”)`,
       );
   }
-  if (!autor)
-    return odmowa(
-      `brak komentarza „TAK ${sha}” od Jakuba albo Karola w zadaniu ${zadanie.identifier ?? '?'}`,
-    );
-  return { ok: true, sha, srodowiska, autor };
+  return { ok: true, sha, srodowiska, autor: ostatni.kto };
 }
 
 // ---------- warstwa zbierania danych (gh + Linear GraphQL); wstrzykiwalna w testach ----------
@@ -118,7 +152,8 @@ export async function zadanieLinear(
 ) {
   if (!klucz) throw new Error('brak LINEAR_API_KEY');
   const zapytanie = `query($id: String!) { issue(id: $id) { identifier title project { id }
-    comments(first: 250) { pageInfo { hasNextPage } nodes { body user { id } } } } }`;
+    comments(first: 250) { pageInfo { hasNextPage }
+      nodes { body createdAt updatedAt editedAt user { id } } } } }`;
   const r = await fetchFn('https://api.linear.app/graphql', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: klucz },
@@ -133,7 +168,13 @@ export async function zadanieLinear(
     identifier: i.identifier,
     title: i.title,
     projectId: i.project?.id ?? null,
-    comments: (i.comments?.nodes ?? []).map((n) => ({ body: n.body, userId: n.user?.id ?? null })),
+    comments: (i.comments?.nodes ?? []).map((n) => ({
+      body: n.body,
+      userId: n.user?.id ?? null,
+      createdAt: n.createdAt ?? null,
+      updatedAt: n.updatedAt ?? null,
+      editedAt: n.editedAt ?? null,
+    })),
   };
 }
 

@@ -15,14 +15,19 @@ Tokeny Cloudflare są sekretami środowisk, nie sekretem repo:
 
 Każdy job wdrożenia ma przed wgraniem krok „Token check”: pusty sekret środowiska = rc 1 z linią
 `ci-token: ODMOWA: brak sekretu środowiska <env> <NAZWA>`. Wartość tokenu idzie tylko przez `env:`
-i nigdy nie jest wypisywana. Reguły pilnuje `tests/scripts/ciWorkflow.test.ts`.
+i nigdy nie jest wypisywana. Strażnik Turnstile (MIX-1934, `scripts/ci-turnstile-deploy.sh`) jest
+w tym samym jobie co wgranie i bierze ten sam sekret środowiska (czyta projekt Pages przez API
+Cloudflare). Reguły pilnują `tests/scripts/ciWorkflow.test.ts` i `tests/scripts/turnstileKeyGuard.test.ts`.
 
-## Stan dziś (pomiar 19.11, 15:29)
+## Stan dziś (pomiar 19.11, 22:18)
 
 - Środowisko `production` istnieje z regułami: `can_admins_bypass: false`, recenzent
   `MixtureMarketing`, wdrożenia tylko z `main`. Sekretów środowiska: brak (`[]`).
-- Środowisko `preview`: nie istnieje (HTTP 404).
-- Sekret repo `CLOUDFLARE_API_TOKEN` nadal istnieje.
+- Środowisko `preview`: nie istnieje (HTTP 404). Środowiska w repo: `production` oraz dwa
+  środowiska Cloudflare `mixturemarketing-stona (Preview)` i `(Production)` bez reguł.
+- Sekret repo `CLOUDFLARE_API_TOKEN` nadal istnieje. Sekrety repo `SSH_PRIVATE_KEY`, `SSH_HOST`,
+  `SSH_USER`, `REMOTE_PATH` istnieją, a żaden workflow ich nie używa (`.github/workflows` ma tylko
+  `ci.yml`, bez odwołań do nich).
 
 **Luka do czasu kroku (iv):** dopóki sekret repo `CLOUDFLARE_API_TOKEN` istnieje, ponowne
 uruchomienie starych biegów main (stary ci.yml bez środowiska; GitHub pozwala do 30 dni, czyli
@@ -60,9 +65,26 @@ odmówi), (iii) potem, (iv) dopiero na końcu i osobno.
 
 ### (i) Środowisko `preview` (tylko gałąź `dev`, bez recenzenta)
 
+Najpierw pomiar. GitHub sam tworzy środowisko (bez reguł), gdy jakiś bieg użyje
+`environment: preview`, więc przed (ii) sprawdź, czy już istnieje i jaką ma politykę gałęzi:
+
+```bash
+R=repos/MixtureMarketing/MixtureMarketing-stona
+gh api $R/environments/preview --jq '{can_admins_bypass, branch: .deployment_branch_policy}'
+gh api $R/environments/preview/deployment-branch-policies --jq '[.branch_policies[] | {name, type}]'
+```
+
+- HTTP 404: środowiska nie ma, załóż je niżej (strona albo terminal).
+- Środowisko jest, ale `branch` to `null` albo polityki gałęzi to nie dokładnie
+  `[{"name":"dev","type":"branch"}]`: NIE dodawaj sekretu; ustaw reguły niżej (na stronie:
+  Settings → Environments → `preview`, zamiast „New environment”) i powtórz pomiar.
+- Sekret (ii) dodajesz dopiero, gdy polityka gałęzi = dokładnie `[{"name":"dev","type":"branch"}]`
+  i `custom_branch_policies: true`.
+
 Strona GitHub:
 
-1. Repo → Settings → Environments → New environment → nazwa `preview` → Configure.
+1. Repo → Settings → Environments → New environment → nazwa `preview` → Configure (gdy
+   środowisko już jest: kliknij `preview` na liście).
 2. **Required reviewers**: NIE zaznaczaj (Preview ma iść od razu).
 3. Deployment branches and tags → **Selected branches and tags** → Add → `dev` (typ Branch).
 4. **Allow administrators to bypass configured protection rules**: ODZNACZ, jeśli pole jest widoczne.
@@ -114,7 +136,7 @@ Oczekiwane na dev: job „Deploy Preview (dev)” = `success`, w logu kroku „T
 „Deploy produkcji (po akceptacji)” czeka (`waiting`), po akceptacji (sekcja „Akceptacja”) =
 `success` z linią `ci-token: sekret środowiska production obecny`.
 
-### (iv) DOPIERO POTEM, osobno: usunięcie sekretu repo `CLOUDFLARE_API_TOKEN`
+### (iv) DOPIERO POTEM, osobno: usunięcie sekretu repo `CLOUDFLARE_API_TOKEN` i nieużywanych `SSH_*`
 
 Gdy (iii) przeszło na dev i main:
 
@@ -125,6 +147,27 @@ Gdy (iii) przeszło na dev i main:
 Jeśli w (ii) powstały nowe tokeny, stary token (dotąd w sekrecie repo) unieważnij w Cloudflare
 (My Profile → API Tokens → Roll albo Delete). Od tej chwili re-run starego biegu i gałąź ze
 zmienionym ci.yml dostają pusty token, więc wgranie się nie uda.
+
+W tym samym kroku usuń cztery sekrety repo, których nie używa żaden workflow (pomiar 19.11), a które
+gałąź tego repo ze zmienionym ci.yml mogłaby odczytać: `SSH_PRIVATE_KEY`, `SSH_HOST`, `SSH_USER`,
+`REMOTE_PATH`. Najpierw sprawdź, że nadal nikt ich nie używa (wynik ma być pusty):
+
+```bash
+git grep -n -E 'SSH_PRIVATE_KEY|SSH_HOST|SSH_USER|REMOTE_PATH' origin/main -- .github origin/dev -- .github
+```
+
+- strona: Settings → Secrets and variables → Actions → Repository secrets → przy każdym z czterech
+  → Remove;
+- terminal:
+
+```bash
+for s in SSH_PRIVATE_KEY SSH_HOST SSH_USER REMOTE_PATH; do
+  gh secret delete "$s" --repo MixtureMarketing/MixtureMarketing-stona
+done
+```
+
+Klucz SSH, którego dotyczył sekret, unieważnij też po stronie serwera (usuń jego klucz publiczny
+z `authorized_keys`), jeśli nie jest używany gdzie indziej.
 
 ## Pomiar (musi dać dokładnie to)
 
@@ -150,7 +193,8 @@ Oczekiwane:
   `[{name: "dev", type: "branch"}]`;
 - sekrety production: `["CLOUDFLARE_API_TOKEN_PRODUCTION"]`; sekrety preview:
   `["CLOUDFLARE_API_TOKEN_PREVIEW"]`;
-- sekrety repo (po kroku iv): lista BEZ `CLOUDFLARE_API_TOKEN` (`CLOUDFLARE_ACCOUNT_ID` zostaje).
+- sekrety repo (po kroku iv): lista BEZ `CLOUDFLARE_API_TOKEN`, `SSH_PRIVATE_KEY`, `SSH_HOST`,
+  `SSH_USER`, `REMOTE_PATH` (`CLOUDFLARE_ACCOUNT_ID` zostaje).
 
 ## Akceptacja (lider)
 
@@ -163,9 +207,21 @@ LINEAR_API_KEY=… node scripts/akceptacja-produkcji.mjs --bieg <run_id> --zadan
 
 Skrypt odmawia (rc 1, linia powodu), gdy brakuje któregokolwiek warunku: push na `main` workflow CI
 w tym repo, bieg czeka, czekające wdrożenia tylko w `production`, zadanie Linear o tytule
-„Wdrożenie: …” w projekcie strony, komentarz o treści dokładnie `TAK <pełne 40-znakowe SHA biegu>`
-od Jakuba albo Karola (sprawdzane po id użytkownika Linear, nie po nazwie), brak `NIE <to SHA>`
-i brak innego komentarza od nich, który wspomina to SHA (niejednoznaczny komentarz = odmowa).
+„Wdrożenie: …” w projekcie strony i zasada komentarzy niżej.
+
+Zasada komentarzy (allowlista, MIX-1976 r3). Liczą się tylko komentarze Jakuba i Karola
+(sprawdzane po id użytkownika Linear, nie po nazwie), ułożone po dacie utworzenia:
+
+- zgoda tylko wtedy, gdy **ostatni** ich komentarz w zadaniu to dokładnie
+  `TAK <pełne 40-znakowe SHA biegu>` i nie był edytowany;
+- każdy ich późniejszy komentarz, o dowolnej treści („nie”, „stop”, „NIE <skrót SHA>”, pytanie),
+  unieważnia TAK: odmowa „po TAK jest nowszy komentarz właściciela; potrzebny nowy TAK <SHA>”.
+  Żeby wdrożyć, właściciel pisze nowy `TAK <SHA>` jako ostatni komentarz;
+- wcześniejszy ich komentarz, który zawiera co najmniej 7 pierwszych znaków tego SHA i nie jest
+  dokładnie `TAK <SHA>` (np. „NIE <sha>” przed TAK), = odmowa (niejednoznaczny); takie SHA wymaga
+  nowego commita albo nowego zadania „Wdrożenie: …”;
+- komentarze innych osób (także o tej samej nazwie wyświetlanej) nie dają zgody i jej nie odwołują;
+- brak daty, data w innym formacie albo dwa ostatnie komentarze właścicieli z tą samą datą = odmowa.
 
 ## Dlaczego `prevent_self_review` = false
 
@@ -203,7 +259,7 @@ plik nie dostanie (środowisko tylko z `main`, z akceptacją).
 Najpierw sekret, potem plik (inaczej stary ci.yml zostanie bez tokenu):
 
 1. Przywrócić sekret repo (gh pyta o wartość): `gh secret set CLOUDFLARE_API_TOKEN --repo MixtureMarketing/MixtureMarketing-stona`.
-2. Przywrócić poprzedni ci.yml na `dev` i `main`: `git revert <SHA scalenia MIX-1976>` (albo
-   `git checkout 8ab0502 -- .github/workflows/ci.yml` i commit), potem push.
+2. Przywrócić poprzedni ci.yml na `dev` i `main`: `git revert <SHA scalenia MIX-1976>`, potem
+   push. Nie kopiować ci.yml z 8ab0502: ten plik nie ma kroków strażnika Turnstile (MIX-1934).
 3. Środowiska mogą zostać; usunięcie: Settings → Environments → `preview` / `production` → Delete
    (albo `gh api -X DELETE repos/MixtureMarketing/MixtureMarketing-stona/environments/preview`).

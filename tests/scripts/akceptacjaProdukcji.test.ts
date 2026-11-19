@@ -24,8 +24,24 @@ type Dane = {
     identifier: string;
     title: string;
     projectId: string;
-    comments: { body: string; userId: string | null }[];
+    comments: Komentarz[];
   };
+};
+type Komentarz = {
+  body: unknown;
+  userId: string | null;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  editedAt?: unknown;
+  userName?: string;
+};
+
+// Daty komentarzy: każde wywołanie k() jest o minutę późniejsze (kolejność wywołań = kolejność w czasie).
+let licznik = 0;
+const czas = (n: number) => new Date(Date.UTC(2026, 10, 19, 10, 0, 0) + n * 60_000).toISOString();
+const k = (body: unknown, userId: string | null, inne: Partial<Komentarz> = {}): Komentarz => {
+  const c = czas(++licznik);
+  return { body, userId, createdAt: c, updatedAt: c, editedAt: null, ...inne };
 };
 
 const dobre = (): Dane => ({
@@ -42,7 +58,7 @@ const dobre = (): Dane => ({
     identifier: 'MIX-2000',
     title: 'Wdrożenie: paczka 19.11',
     projectId: PROJEKT_ID,
-    comments: [{ body: `TAK ${SHA}`, userId: JAKUB }],
+    comments: [k(`TAK ${SHA}`, JAKUB)],
   },
 });
 
@@ -60,7 +76,7 @@ describe('akceptacja-produkcji: zgoda tylko przy komplecie warunków', () => {
     expect(AUTORZY).toEqual({ [JAKUB]: 'Jakub', [KAROL]: 'Karol' });
   });
   it('TAK od Karola też jest zgodą', () => {
-    expect(z((d) => (d.zadanie.comments = [{ body: `TAK ${SHA}`, userId: KAROL }])).ok).toBe(true);
+    expect(z((d) => (d.zadanie.comments = [k(`TAK ${SHA}`, KAROL)])).ok).toBe(true);
   });
   it('brak danych = odmowa', () => {
     expect(decyzja().ok).toBe(false);
@@ -75,7 +91,7 @@ const FORMY: [string, (d: Dane) => void, (d: Dane) => void, RegExp][] = [
     (d) => (d.bieg.head_sha = INNE_SHA),
     (d) => {
       d.bieg.head_sha = INNE_SHA;
-      d.zadanie.comments.push({ body: `TAK ${INNE_SHA}`, userId: JAKUB });
+      d.zadanie.comments.push(k(`TAK ${INNE_SHA}`, JAKUB));
     },
     /brak komentarza „TAK c{40}”/,
   ],
@@ -132,81 +148,74 @@ const FORMY: [string, (d: Dane) => void, (d: Dane) => void, RegExp][] = [
   ],
   [
     'A6b komentarz z TAK wewnątrz zdania',
-    (d) => (d.zadanie.comments = [{ body: `Chyba TAK ${SHA} jutro`, userId: JAKUB }]),
-    (d) => (d.zadanie.comments = [{ body: `  TAK ${SHA}\n`, userId: JAKUB }]),
+    (d) => (d.zadanie.comments = [k(`Chyba TAK ${SHA} jutro`, JAKUB)]),
+    (d) => (d.zadanie.comments = [k(`  TAK ${SHA}\n`, JAKUB)]),
     /niejednoznaczny komentarz/,
   ],
   [
     'A6c tekst przed TAK (cytat albo zdanie kończące się SHA)',
-    (d) => (d.zadanie.comments = [{ body: `Nie piszę TAK ${SHA}`, userId: JAKUB }]),
+    (d) => (d.zadanie.comments = [k(`Nie piszę TAK ${SHA}`, JAKUB)]),
     () => {},
     /niejednoznaczny komentarz/,
   ],
   [
     'A6d „tak” małymi literami (forma inna niż dokładnie TAK)',
-    (d) => (d.zadanie.comments = [{ body: `tak ${SHA}`, userId: JAKUB }]),
+    (d) => (d.zadanie.comments = [k(`tak ${SHA}`, JAKUB)]),
     () => {},
     /niejednoznaczny komentarz/,
   ],
   [
     'A7 TAK z innym SHA',
-    (d) => (d.zadanie.comments = [{ body: `TAK ${INNE_SHA}`, userId: JAKUB }]),
+    (d) => (d.zadanie.comments = [k(`TAK ${INNE_SHA}`, JAKUB)]),
     () => {},
     /brak komentarza/,
   ],
   [
     'A8 puste SHA w TAK',
-    (d) => (d.zadanie.comments = [{ body: 'TAK ', userId: JAKUB }]),
+    (d) => (d.zadanie.comments = [k('TAK ', JAKUB)]),
     () => {},
     /brak komentarza/,
   ],
   ['A8b puste head_sha biegu', (d) => (d.bieg.head_sha = ''), () => {}, /nie jest pełnym SHA/],
   [
     'A9 skrócone SHA (7 znaków) w TAK',
-    (d) => (d.zadanie.comments = [{ body: `TAK ${SHA.slice(0, 7)}`, userId: JAKUB }]),
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA.slice(0, 7)}`, JAKUB)]),
     () => {},
-    /brak komentarza/,
+    /niejednoznaczny komentarz/,
   ],
   [
     'A9b SHA wielkimi literami (inna postać)',
-    (d) => (d.zadanie.comments = [{ body: `TAK ${SHA.toUpperCase()}`, userId: JAKUB }]),
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA.toUpperCase()}`, JAKUB)]),
     () => {},
     /niejednoznaczny komentarz/,
   ],
   [
     'A9c SHA dłuższe (41 znaków, prefiks)',
-    (d) => (d.zadanie.comments = [{ body: `TAK ${SHA}0`, userId: JAKUB }]),
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA}0`, JAKUB)]),
     () => {},
     /niejednoznaczny komentarz/,
   ],
   [
     'A10 TAK od autora spoza listy',
-    (d) => (d.zadanie.comments = [{ body: `TAK ${SHA}`, userId: OBCY }]),
-    (d) => (d.zadanie.comments = [{ body: `TAK ${SHA}`, userId: KAROL }]),
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA}`, OBCY)]),
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA}`, KAROL)]),
     /brak komentarza/,
   ],
   [
     'A11 TAK od innego autora o tej samej nazwie (id ≠ allowlista; nazwa nie jest sprawdzana)',
-    (d) =>
-      (d.zadanie.comments = [
-        { body: `TAK ${SHA}`, userId: OBCY, ...{ userName: 'Jakub' } } as never,
-      ]),
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA}`, OBCY, { userName: 'Jakub' })]),
     () => {},
     /brak komentarza/,
   ],
   [
     'A11b TAK bez autora (integracja, null)',
-    (d) => (d.zadanie.comments = [{ body: `TAK ${SHA}`, userId: null }]),
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA}`, null)]),
     () => {},
     /brak komentarza/,
   ],
   [
     'A11c autor "__proto__" / "constructor" (pułapka obiektu)',
-    (d) =>
-      (d.zadanie.comments = [
-        { body: `TAK ${SHA}`, userId: 'constructor' },
-        { body: `TAK ${SHA}`, userId: '__proto__' },
-      ]),
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA}`, 'constructor'), k(`TAK ${SHA}`, '__proto__')]),
     () => {},
     /brak komentarza/,
   ],
@@ -248,32 +257,176 @@ const FORMY: [string, (d: Dane) => void, (d: Dane) => void, RegExp][] = [
   ],
   [
     'A14b samoakceptacja bez TAK: konto zespołu może kliknąć, ale bez TAK skrypt odmawia',
-    (d) => (d.zadanie.comments = [{ body: `TAK ${SHA}`, userId: OBCY }]),
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA}`, OBCY)]),
     () => {},
     /brak komentarza/,
   ],
   [
     'A15 cofnięcie zgody: NIE <SHA> od Karola po TAK Jakuba',
-    (d) => d.zadanie.comments.push({ body: `NIE ${SHA}`, userId: KAROL }),
-    (d) => d.zadanie.comments.push({ body: `NIE ${SHA}`, userId: OBCY }),
-    /cofnięcie zgody/,
+    (d) => d.zadanie.comments.push(k(`NIE ${SHA}`, KAROL)),
+    (d) => d.zadanie.comments.push(k(`NIE ${SHA}`, OBCY)),
+    /po TAK jest nowszy komentarz właściciela \(Karol\); potrzebny nowy TAK a{39}b/,
   ],
   [
     'A15b cofnięcie innymi słowami: „nie <SHA>” od Jakuba po jego TAK',
-    (d) => d.zadanie.comments.push({ body: `nie ${SHA}`, userId: JAKUB }),
-    (d) => d.zadanie.comments.push({ body: 'dzięki, czekam', userId: JAKUB }),
-    /niejednoznaczny komentarz/,
+    (d) => d.zadanie.comments.push(k(`nie ${SHA}`, JAKUB)),
+    (d) => d.zadanie.comments.push(k(`nie ${SHA}`, OBCY)),
+    /po TAK jest nowszy komentarz właściciela \(Jakub\)/,
   ],
   [
     'A15c „NIE, wstrzymaj <SHA>” od Karola',
-    (d) => d.zadanie.comments.push({ body: `NIE, wstrzymaj ${SHA}`, userId: KAROL }),
-    (d) => d.zadanie.comments.push({ body: `NIE, wstrzymaj ${INNE_SHA}`, userId: KAROL }),
-    /niejednoznaczny komentarz/,
+    (d) => d.zadanie.comments.push(k(`NIE, wstrzymaj ${SHA}`, KAROL)),
+    (d) => d.zadanie.comments.push(k(`NIE, wstrzymaj ${SHA}`, OBCY)),
+    /po TAK jest nowszy komentarz właściciela \(Karol\)/,
+  ],
+  // ---- MIX-1976 r3: allowlista (zgoda tylko, gdy OSTATNI komentarz właściciela to dokładnie TAK) ----
+  [
+    'R3a „nie <7 znaków SHA>” po TAK (N1 weryfikatora r2)',
+    (d) => d.zadanie.comments.push(k(`nie ${SHA.slice(0, 7)}`, JAKUB)),
+    (d) => d.zadanie.comments.push(k(`nie ${SHA.slice(0, 7)}`, OBCY)),
+    /po TAK jest nowszy komentarz właściciela/,
+  ],
+  [
+    'R3b „NIE” bez SHA po TAK',
+    (d) => d.zadanie.comments.push(k('NIE', KAROL)),
+    (d) => d.zadanie.comments.push(k('NIE', OBCY)),
+    /po TAK jest nowszy komentarz właściciela \(Karol\)/,
+  ],
+  [
+    'R3c „stop” po TAK (bliźniak: „stop” przed TAK)',
+    (d) => d.zadanie.comments.push(k('stop', JAKUB)),
+    (d) =>
+      d.zadanie.comments.unshift(k('stop', JAKUB, { createdAt: czas(-5), updatedAt: czas(-5) })),
+    /po TAK jest nowszy komentarz właściciela/,
+  ],
+  [
+    'R3d drugi TAK, a po nim inny komentarz właściciela (bliźniak: drugi TAK jest ostatni)',
+    (d) => {
+      d.zadanie.comments.push(k(`TAK ${SHA}`, KAROL));
+      d.zadanie.comments.push(k('ok', JAKUB));
+    },
+    (d) => d.zadanie.comments.push(k(`TAK ${SHA}`, KAROL)),
+    /po TAK jest nowszy komentarz właściciela \(Jakub\)/,
+  ],
+  [
+    'R3e dowolny komentarz właściciela po TAK odwołuje (bliźniak: ten sam od autora spoza listy)',
+    (d) => d.zadanie.comments.push(k('dzięki, czekam', KAROL)),
+    (d) => d.zadanie.comments.push(k('dzięki, czekam', OBCY)),
+    /po TAK jest nowszy komentarz właściciela/,
+  ],
+  [
+    'R3f edytowany komentarz TAK: updatedAt > createdAt',
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA}`, JAKUB, { updatedAt: czas(1000) })]),
+    // Kształt z prawdziwego API Linear (pomiar 19.11): w nieedytowanym komentarzu updatedAt
+    // jest o kilkanaście ms WCZEŚNIEJ niż createdAt (np. .175Z przy createdAt .188Z).
+    (d) =>
+      (d.zadanie.comments = [
+        k(`TAK ${SHA}`, JAKUB, {
+          createdAt: '2026-11-19T17:12:55.188Z',
+          updatedAt: '2026-11-19T17:12:55.175Z',
+        }),
+      ]),
+    /był edytowany/,
+  ],
+  [
+    'R3f2 edytowany komentarz TAK: editedAt ustawione',
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA}`, JAKUB, { editedAt: czas(1000) })]),
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA}`, JAKUB, { editedAt: undefined })]),
+    /był edytowany/,
+  ],
+  [
+    'R3g kolejność po createdAt, nie po kolejności w odpowiedzi API (nowszy „stop” podany pierwszy)',
+    (d) => {
+      const tak = k(`TAK ${SHA}`, JAKUB);
+      const stop = k('stop', JAKUB);
+      d.zadanie.comments = [stop, tak];
+    },
+    (d) => {
+      const stop = k('stop', JAKUB);
+      const tak = k(`TAK ${SHA}`, JAKUB);
+      d.zadanie.comments = [tak, stop];
+    },
+    /po TAK jest nowszy komentarz właściciela/,
+  ],
+  [
+    'R3h dwa ostatnie komentarze właścicieli z tą samą datą',
+    (d) => {
+      const tak = k(`TAK ${SHA}`, JAKUB);
+      d.zadanie.comments = [k('stop', KAROL, { createdAt: tak.createdAt }), tak];
+    },
+    (d) => {
+      const tak = k(`TAK ${SHA}`, JAKUB);
+      d.zadanie.comments = [k('stop', OBCY, { createdAt: tak.createdAt }), tak];
+    },
+    /tę samą datę/,
+  ],
+  [
+    'R3i komentarz właściciela bez daty (bliźniak: bez daty od autora spoza listy)',
+    (d) => d.zadanie.comments.unshift(k('hej', KAROL, { createdAt: undefined })),
+    (d) => d.zadanie.comments.unshift(k('hej', OBCY, { createdAt: undefined })),
+    /bez poprawnej daty/,
+  ],
+  [
+    'R3i2 data w innym formacie (bez strefy)',
+    (d) => (d.zadanie.comments[0].createdAt = '2026-11-19 10:01:00'),
+    (d) => {
+      d.zadanie.comments[0].createdAt = '2026-11-19T10:01:00Z';
+      d.zadanie.comments[0].updatedAt = '2026-11-19T10:01:00Z';
+    },
+    /bez poprawnej daty/,
+  ],
+  [
+    'R3i3 updatedAt nie jest tekstem',
+    (d) => (d.zadanie.comments[0].updatedAt = 1),
+    () => {},
+    /bez poprawnej daty/,
+  ],
+  [
+    'R3j wcześniejsze „NIE <SHA>” przed TAK (bliźniak: „NIE <inne SHA>”)',
+    (d) =>
+      d.zadanie.comments.unshift(
+        k(`NIE ${SHA}`, KAROL, { createdAt: czas(-5), updatedAt: czas(-5) }),
+      ),
+    (d) =>
+      d.zadanie.comments.unshift(
+        k(`NIE ${INNE_SHA}`, KAROL, { createdAt: czas(-5), updatedAt: czas(-5) }),
+      ),
+    /niejednoznaczny komentarz Karol z SHA aaaaaaa/,
+  ],
+  [
+    'R3j2 wcześniejsze „wstrzymaj <7 znaków SHA>” przed TAK (szukanie tylko pełnego SHA nie wystarcza)',
+    (d) =>
+      d.zadanie.comments.unshift(
+        k(`wstrzymaj ${SHA.slice(0, 7)}`, JAKUB, { createdAt: czas(-5), updatedAt: czas(-5) }),
+      ),
+    (d) =>
+      d.zadanie.comments.unshift(
+        k(`wstrzymaj ${SHA.slice(0, 6)}`, JAKUB, { createdAt: czas(-5), updatedAt: czas(-5) }),
+      ),
+    /niejednoznaczny komentarz Jakub/,
+  ],
+  [
+    'R3k komentarz właściciela bez treści tekstowej',
+    (d) => d.zadanie.comments.unshift(k(null, KAROL, { createdAt: czas(-5), updatedAt: czas(-5) })),
+    (d) => d.zadanie.comments.unshift(k(null, OBCY, { createdAt: czas(-5), updatedAt: czas(-5) })),
+    /bez treści/,
+  ],
+  [
+    'R3l ostatni komentarz właściciela ze skróconym SHA, bez wcześniejszego TAK',
+    (d) => (d.zadanie.comments = [k(`ok ${SHA.slice(0, 7)}`, KAROL)]),
+    (d) => (d.zadanie.comments = [k(`ok ${SHA.slice(0, 7)}`, OBCY), k(`TAK ${SHA}`, KAROL)]),
+    /niejednoznaczny komentarz Karol/,
+  ],
+  [
+    'R3m ostatni komentarz właściciela bez SHA i bez TAK',
+    (d) => (d.zadanie.comments = [k('czekam na paczkę', JAKUB)]),
+    (d) => (d.zadanie.comments = [k('czekam na paczkę', JAKUB), k(`TAK ${SHA}`, JAKUB)]),
+    /ostatni komentarz właściciela nie jest TAK/,
   ],
   [
     'A15d TAK w pierwszej linii, zastrzeżenie w drugiej',
-    (d) => (d.zadanie.comments = [{ body: `TAK ${SHA}\nale dopiero po 18:00`, userId: JAKUB }]),
-    (d) => (d.zadanie.comments = [{ body: `TAK ${SHA}\n`, userId: JAKUB }]),
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA}\nale dopiero po 18:00`, JAKUB)]),
+    (d) => (d.zadanie.comments = [k(`TAK ${SHA}\n`, JAKUB)]),
     /niejednoznaczny komentarz/,
   ],
   [
@@ -346,7 +499,7 @@ describe('akceptacja-produkcji: przebieg main (gh i Linear wstrzyknięte)', () =
   });
   it('--wykonaj przy odmowie: brak POST, rc 1, linia powodu', async () => {
     const d = dobre();
-    d.zadanie.comments = [{ body: `TAK ${INNE_SHA}`, userId: JAKUB }];
+    d.zadanie.comments = [k(`TAK ${INNE_SHA}`, JAKUB)];
     const r = await uruchom(['--bieg', '123', '--zadanie', 'MIX-2000', '--wykonaj'], d);
     expect(r.rc).toBe(1);
     expect(r.wywolania.some((w) => w.opcje?.metoda === 'POST')).toBe(false);
@@ -436,7 +589,13 @@ describe('akceptacja-produkcji: odczyt Linear (fetch wstrzyknięty)', () => {
         comments: {
           pageInfo: { hasNextPage: false },
           nodes: [
-            { body: 'TAK', user: { id: JAKUB } },
+            {
+              body: 'TAK',
+              createdAt: '2026-11-19T17:12:55.188Z',
+              updatedAt: '2026-11-19T17:12:55.175Z',
+              editedAt: '2026-11-19T17:20:00.000Z',
+              user: { id: JAKUB },
+            },
             { body: 'x', user: null },
           ],
         },
@@ -447,10 +606,34 @@ describe('akceptacja-produkcji: odczyt Linear (fetch wstrzyknięty)', () => {
       title: 'Wdrożenie: a',
       projectId: PROJEKT_ID,
       comments: [
-        { body: 'TAK', userId: JAKUB },
-        { body: 'x', userId: null },
+        {
+          body: 'TAK',
+          userId: JAKUB,
+          createdAt: '2026-11-19T17:12:55.188Z',
+          updatedAt: '2026-11-19T17:12:55.175Z',
+          editedAt: '2026-11-19T17:20:00.000Z',
+        },
+        { body: 'x', userId: null, createdAt: null, updatedAt: null, editedAt: null },
       ],
     });
+  });
+  it('zapytanie GraphQL pobiera daty komentarzy (createdAt, updatedAt, editedAt)', async () => {
+    let zapytanie = '';
+    await zadanieLinear('MIX-1', {
+      klucz: 'x',
+      fetchFn: (async (_u: string, o: { body: string }) => {
+        zapytanie = JSON.parse(o.body).query;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: { issue: { identifier: 'MIX-1', title: 't', comments: { nodes: [] } } },
+          }),
+        };
+      }) as never,
+    });
+    for (const pole of ['createdAt', 'updatedAt', 'editedAt', 'user { id }'])
+      expect(zapytanie).toContain(pole);
   });
   it('brak klucza, HTTP błąd, brak zadania, >250 komentarzy = wyjątek (odmowa)', async () => {
     await expect(zadanieLinear('MIX-1', { klucz: '', fetchFn: odp({}) })).rejects.toThrow(
