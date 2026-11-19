@@ -137,6 +137,18 @@ const FORMY: [string, (d: Dane) => void, (d: Dane) => void, RegExp][] = [
     /brak komentarza/,
   ],
   [
+    'A6c tekst przed TAK (cytat albo zdanie kończące się SHA)',
+    (d) => (d.zadanie.comments = [{ body: `Nie piszę TAK ${SHA}`, userId: JAKUB }]),
+    () => {},
+    /brak komentarza/,
+  ],
+  [
+    'A6d „tak” małymi literami (forma inna niż dokładnie TAK)',
+    (d) => (d.zadanie.comments = [{ body: `tak ${SHA}`, userId: JAKUB }]),
+    () => {},
+    /brak komentarza/,
+  ],
+  [
     'A7 TAK z innym SHA',
     (d) => (d.zadanie.comments = [{ body: `TAK ${INNE_SHA}`, userId: JAKUB }]),
     () => {},
