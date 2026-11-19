@@ -418,6 +418,12 @@ const FORMY: [string, (d: Dane) => void, (d: Dane) => void, RegExp][] = [
     /niejednoznaczny komentarz Karol/,
   ],
   [
+    'R3n „tak <SHA>” małymi literami po TAK = nowszy komentarz (nie zgoda; mutant M17)',
+    (d) => d.zadanie.comments.push(k(`tak ${SHA}`, KAROL)),
+    (d) => d.zadanie.comments.push(k(`tak ${SHA}`, OBCY)),
+    /po TAK jest nowszy komentarz właściciela \(Karol\)/,
+  ],
+  [
     'R3m ostatni komentarz właściciela bez SHA i bez TAK',
     (d) => (d.zadanie.comments = [k('czekam na paczkę', JAKUB)]),
     (d) => (d.zadanie.comments = [k('czekam na paczkę', JAKUB), k(`TAK ${SHA}`, JAKUB)]),
