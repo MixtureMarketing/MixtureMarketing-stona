@@ -85,6 +85,12 @@ export function decyzja({ bieg, oczekujace, zadanie } = {}) {
     if (nie && nie[1] === sha) return odmowa(`cofnięcie zgody: NIE ${sha} od ${AUTORZY[k.userId]}`);
     const tak = TAK.exec(tresc);
     if (tak && tak[1] === sha) autor = AUTORZY[k.userId];
+    // Fail-closed (MIX-1976 r2, F3): komentarz z allowlisty, który wspomina to SHA, a nie jest
+    // dokładnie `TAK <SHA>` („nie <SHA>”, „NIE, wstrzymaj <SHA>”, TAK z dopiskiem) = odmowa.
+    else if (tresc.toLowerCase().includes(sha))
+      return odmowa(
+        `niejednoznaczny komentarz ${AUTORZY[k.userId]} z SHA ${sha} (dozwolone tylko dokładnie „TAK ${sha}”)`,
+      );
   }
   if (!autor)
     return odmowa(

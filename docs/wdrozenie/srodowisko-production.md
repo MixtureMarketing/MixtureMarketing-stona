@@ -5,8 +5,10 @@ w środowisku GitHub `production`. Build i testy biegną od razu w jobie `ci`; s
 
 ## Krok ręczny (Jakub, raz, przed scaleniem ci.yml na main)
 
-Bez tego kroku job `deploy-prod` utworzy środowisko `production` **bez reguł** przy pierwszym
-biegu i wdroży bez akceptacji. Kolejność: najpierw środowisko, potem ci.yml na main.
+Bez tego kroku GitHub przy pierwszym biegu utworzy środowisko `production` **bez reguł**;
+strażnik środowiska (`scripts/ci-env-guard.mjs`) wtedy odmówi wgrania (rc 1), więc produkcja
+nie dostanie nowego kodu, dopóki środowisko nie ma reguł. Kolejność: najpierw środowisko, potem
+ci.yml na main.
 
 ### Wariant A: strona GitHub
 
@@ -38,7 +40,8 @@ gh api $R/environments/production/deployment-branch-policies --jq '[.branch_poli
 ```
 
 Oczekiwane: `can_admins_bypass: false`; `branch: {protected_branches: false, custom_branch_policies: true}`;
-reguła `required_reviewers` z `reviewers: ["MixtureMarketing"]` i `prevent_self_review: false`;
+reguła `required_reviewers` z `reviewers: ["MixtureMarketing"]` i `prevent_self_review: false`
+oraz reguła `branch_policy` (bez recenzentów: `reviewers: []`);
 polityki gałęzi: dokładnie `[{name: "main", type: "branch"}]`.
 
 ## Akceptacja (lider)
@@ -68,9 +71,19 @@ tokenu Cloudflare do sekretów środowiska (decyzja właściciela).
 
 ## Re-run starego biegu
 
-Ponowne uruchomienie (GitHub pozwala do 30 dni) znowu czeka na akceptację w `production`. Po
-akceptacji strażnik powtórek (`scripts/ci-deploy-guard.sh main-tip`) i tak odmawia, gdy SHA biegu
-nie jest bieżącym końcem main.
+Dotyczy biegów na NOWYM ci.yml: ponowne uruchomienie znowu czeka na akceptację w `production`,
+a po akceptacji strażnik powtórek (`scripts/ci-deploy-guard.sh main-tip`) i tak odmawia, gdy SHA
+biegu nie jest bieżącym końcem main.
+
+**Luka, której ci.yml nie zamyka (pomiar weryfikatora 19.11):** ponowne uruchomienie używa pliku
+workflow z SHA starego biegu. Biegi main sprzed tej zmiany (35 z 41 od 20.10, starsze niż 03f2e67
+także bez strażnika powtórek) nie mają joba z `environment`, a token Cloudflare jest sekretem repo,
+więc ich re-run (GitHub pozwala do 30 dni, czyli do około 13.12) wgra stary kod bez akceptacji.
+Ten sam token widzi też każdy workflow z gałęzi tego repo ze zmienionym ci.yml. Zamknięcie: token
+`CLOUDFLARE_API_TOKEN` przenieść do sekretów środowiska `production` (Preview potrzebuje wtedy
+osobnego środowiska z kopią tokenu albo osobnego tokenu) i usunąć sekret repo, albo zmienić nazwę
+sekretu (stare biegi nie dostaną tokenu). To decyzja właściciela; bez niej okno do około 13.12
+zostaje jawnie zaakceptowane.
 
 ## Wycofanie
 

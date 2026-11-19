@@ -259,6 +259,30 @@ const FORMY: [string, (d: Dane) => void, (d: Dane) => void, RegExp][] = [
     /cofnięcie zgody/,
   ],
   [
+    'A15b cofnięcie innymi słowami: „nie <SHA>” od Jakuba po jego TAK',
+    (d) => d.zadanie.comments.push({ body: `nie ${SHA}`, userId: JAKUB }),
+    (d) => d.zadanie.comments.push({ body: 'dzięki, czekam', userId: JAKUB }),
+    /niejednoznaczny komentarz/,
+  ],
+  [
+    'A15c „NIE, wstrzymaj <SHA>” od Karola',
+    (d) => d.zadanie.comments.push({ body: `NIE, wstrzymaj ${SHA}`, userId: KAROL }),
+    (d) => d.zadanie.comments.push({ body: `NIE, wstrzymaj ${INNE_SHA}`, userId: KAROL }),
+    /niejednoznaczny komentarz/,
+  ],
+  [
+    'A15d TAK w pierwszej linii, zastrzeżenie w drugiej',
+    (d) => (d.zadanie.comments = [{ body: `TAK ${SHA}\nale dopiero po 18:00`, userId: JAKUB }]),
+    (d) => (d.zadanie.comments = [{ body: `TAK ${SHA}\n`, userId: JAKUB }]),
+    /niejednoznaczny komentarz/,
+  ],
+  [
+    'A16b czekające wdrożenie bez liczbowego id środowiska',
+    (d) => (d.oczekujace[0].environment = { id: '77', name: 'production' }),
+    () => {},
+    /brak id środowiska/,
+  ],
+  [
     'A16 drugie czekające wdrożenie w innym środowisku (akceptacja paczką)',
     (d) =>
       d.oczekujace.push({
@@ -379,6 +403,29 @@ describe('akceptacja-produkcji: przebieg main (gh i Linear wstrzyknięte)', () =
 describe('akceptacja-produkcji: odczyt Linear (fetch wstrzyknięty)', () => {
   const odp = (issue: unknown, ok = true, status = 200) =>
     (async () => ({ ok, status, json: async () => ({ data: { issue } }) })) as never;
+  it('projekt pochodzi z odpowiedzi Linear (inny projekt nie zamienia się w P-MIX-7)', async () => {
+    const INNY = '11111111-1111-4111-8111-111111111111';
+    const z = await zadanieLinear('MIX-1', {
+      klucz: 'x',
+      fetchFn: odp({
+        identifier: 'MIX-1',
+        title: 'Wdrożenie: a',
+        project: { id: INNY },
+        comments: { pageInfo: { hasNextPage: false }, nodes: [] },
+      }),
+    });
+    expect(z.projectId).toBe(INNY);
+    const bez = await zadanieLinear('MIX-1', {
+      klucz: 'x',
+      fetchFn: odp({
+        identifier: 'MIX-1',
+        title: 'Wdrożenie: a',
+        project: null,
+        comments: { nodes: [] },
+      }),
+    });
+    expect(bez.projectId).toBeNull();
+  });
   it('mapuje zadanie i autorów komentarzy po id', async () => {
     const z = await zadanieLinear('MIX-2000', {
       klucz: 'x',
