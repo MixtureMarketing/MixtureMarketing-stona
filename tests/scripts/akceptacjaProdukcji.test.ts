@@ -134,19 +134,19 @@ const FORMY: [string, (d: Dane) => void, (d: Dane) => void, RegExp][] = [
     'A6b komentarz z TAK wewnątrz zdania',
     (d) => (d.zadanie.comments = [{ body: `Chyba TAK ${SHA} jutro`, userId: JAKUB }]),
     (d) => (d.zadanie.comments = [{ body: `  TAK ${SHA}\n`, userId: JAKUB }]),
-    /brak komentarza/,
+    /niejednoznaczny komentarz/,
   ],
   [
     'A6c tekst przed TAK (cytat albo zdanie kończące się SHA)',
     (d) => (d.zadanie.comments = [{ body: `Nie piszę TAK ${SHA}`, userId: JAKUB }]),
     () => {},
-    /brak komentarza/,
+    /niejednoznaczny komentarz/,
   ],
   [
     'A6d „tak” małymi literami (forma inna niż dokładnie TAK)',
     (d) => (d.zadanie.comments = [{ body: `tak ${SHA}`, userId: JAKUB }]),
     () => {},
-    /brak komentarza/,
+    /niejednoznaczny komentarz/,
   ],
   [
     'A7 TAK z innym SHA',
@@ -171,13 +171,13 @@ const FORMY: [string, (d: Dane) => void, (d: Dane) => void, RegExp][] = [
     'A9b SHA wielkimi literami (inna postać)',
     (d) => (d.zadanie.comments = [{ body: `TAK ${SHA.toUpperCase()}`, userId: JAKUB }]),
     () => {},
-    /brak komentarza/,
+    /niejednoznaczny komentarz/,
   ],
   [
     'A9c SHA dłuższe (41 znaków, prefiks)',
     (d) => (d.zadanie.comments = [{ body: `TAK ${SHA}0`, userId: JAKUB }]),
     () => {},
-    /brak komentarza/,
+    /niejednoznaczny komentarz/,
   ],
   [
     'A10 TAK od autora spoza listy',
