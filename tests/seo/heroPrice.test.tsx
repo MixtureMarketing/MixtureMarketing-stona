@@ -129,7 +129,12 @@ describe('przełącznik włączony', () => {
     expect(links).toHaveLength(1);
     expect(links[0].getAttribute('href')).toBe('/wycena/');
     expect(accName(links[0])).toBe('Policz swoją wycenę');
-    expect(links[0].querySelector('[aria-hidden="true"]')?.textContent).toBe('→');
+    // Bez spacji na brzegach części widocznej dla czytnika (Chrome nie przycina jej w nazwie linku).
+    const visible = [...links[0].childNodes].filter(
+      (n) => !(n instanceof Element && n.getAttribute('aria-hidden') === 'true'),
+    );
+    expect(visible.map((n) => n.textContent).join('')).toBe('Policz swoją wycenę');
+    expect(links[0].querySelector('[aria-hidden="true"]')?.textContent).toBe(' →');
   });
 
   it('miejsce: pod przyciskami hero, przed linkiem „Rzeszów i cała Polska”', async () => {

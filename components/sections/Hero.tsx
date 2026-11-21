@@ -150,7 +150,9 @@ const Hero: React.FC<HeroProps> = ({ onOpenModal: _onOpenModal }) => {
                 to={HERO_PRICE_COPY.href}
                 className="whitespace-nowrap font-medium text-white underline underline-offset-4 transition-colors hover:text-primary"
               >
-                {HERO_PRICE_COPY.linkText} <span aria-hidden="true">→</span>
+                {/* Spacja w części ukrytej: nazwa linku bez spacji na końcu (drzewo dostępności Chrome). */}
+                {HERO_PRICE_COPY.linkText}
+                <span aria-hidden="true"> →</span>
               </Link>
             </p>
           )}
