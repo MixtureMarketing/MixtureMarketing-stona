@@ -1,0 +1,112 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 2ae5d1b..da5dd4a 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -159,6 +159,8 @@ jobs:
+           VITE_TURNSTILE_SITE_KEY: ${{ steps.target.outputs.target == 'preview' && '1x00000000000000000000AA' || '0x4AAAAAACYHLgkgk3FJUj06' }}
+           # MIX-1269: strona glowna pod fraze "agencja marketingowa rzeszow" do akceptacji Jakuba na Preview.
+           VITE_MM_HOME_SEO: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
++          # MIX-1327: orientacyjna cena w hero strony glownej do akceptacji Jakuba na Preview.
++          VITE_MM_HERO_PRICE: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
+         run: npm run build
+ 
+       # MIX-1657: strażnik public/llms.txt (gramatyka linii, adresy tylko z sitemapy po buildzie,
+diff --git a/components/sections/Hero.tsx b/components/sections/Hero.tsx
+index 1ff1305..b90be0e 100644
+--- a/components/sections/Hero.tsx
++++ b/components/sections/Hero.tsx
+@@ -6,7 +6,8 @@ import Button from '../common/Button';
+ import TrustMarquee from '../common/TrustMarquee';
+ import MixtureField from '../visuals/hero/MixtureField';
+ import { HERO_CONTENT, HERO_TRUST } from '../../data/content';
+-import { isHomeSeoEnabled } from '../../config/flags';
++import { isHeroPriceEnabled, isHomeSeoEnabled } from '../../config/flags';
++import { HERO_PRICE_COPY, HERO_PRICE_ITEMS, formatPln } from '../../config/heroPrice';
+ import { HOME_SEO } from '../../data/content/pages/homeSeo';
+ 
+ interface HeroProps {
+@@ -131,6 +132,29 @@ const Hero: React.FC<HeroProps> = ({ onOpenModal: _onOpenModal }) => {
+             </button>
+           </div>
+ 
++          {/* MIX-1327: orientacyjna cena pod przyciskami, za VITE_MM_HERO_PRICE (wyłączony = brak). */}
++          {isHeroPriceEnabled() && (
++            <p
++              data-hero-price
++              className="mx-auto mt-6 max-w-2xl text-balance text-sm leading-relaxed text-white/70"
++            >
++              {HERO_PRICE_COPY.lead}{' '}
++              {HERO_PRICE_ITEMS.map((it, i) => (
++                <React.Fragment key={it.category}>
++                  {i > 0 && ' · '}
++                  <span className="whitespace-nowrap">{`${it.label} od ${formatPln(it.from)}`}</span>
++                </React.Fragment>
++              ))}{' '}
++              {HERO_PRICE_COPY.suffix}{' '}
++              <Link
++                to={HERO_PRICE_COPY.href}
++                className="whitespace-nowrap font-medium text-white underline underline-offset-4 transition-colors hover:text-primary"
++              >
++                {HERO_PRICE_COPY.linkText} <span aria-hidden="true">→</span>
++              </Link>
++            </p>
++          )}
++
+           <Link
+             to="/miasto/rzeszow/"
+             className="mt-6 inline-flex min-h-11 items-center gap-2 px-2 text-sm text-white/70 transition-colors hover:text-white/85"
+diff --git a/config/flags.ts b/config/flags.ts
+index 87896f6..790e08d 100644
+--- a/config/flags.ts
++++ b/config/flags.ts
+@@ -76,3 +76,11 @@ export const isHomeSeoEnabled = (): boolean => import.meta.env.VITE_MM_HOME_SEO
+  */
+ export const isCustomAppPsychonEnabled = (): boolean =>
+   import.meta.env.VITE_MM_CUSTOMAPP_PSYCHON === '1';
++
++/**
++ * Orientacyjna cena w hero strony głównej (MIX-1327, decyzja Jakuba 21.11: P2 A, P3 A, P4 A): jedna linia
++ * pod przyciskami z kwotami z config/heroPrice.ts i linkiem do /wycena/. Wyłączony (domyślnie) = strona
++ * główna bez zmian co do bajta (tests/seo/heroPrice.test.tsx). Preview buduje się z `VITE_MM_HERO_PRICE=1`
++ * (ci.yml); produkcja i PR puste do `TAK <SHA>`.
++ */
++export const isHeroPriceEnabled = (): boolean => import.meta.env.VITE_MM_HERO_PRICE === '1';
+diff --git a/config/heroPrice.ts b/config/heroPrice.ts
+new file mode 100644
+index 0000000..9080e52
+--- /dev/null
++++ b/config/heroPrice.ts
+@@ -0,0 +1,33 @@
++/**
++ * Orientacyjne ceny w hero strony głównej (MIX-1327, decyzja Jakuba 21.11: P2 A, P3 A, P4 A).
++ * Kwoty = najniższa cena pakietu w Sanity (`pricingSection` landing-page, corporate-website,
++ * ecommerce). Zgodności pilnuje tests/seo/heroPrice.test.tsx (migawka
++ * tests/fixtures/mix1327/sanity-pricing.json); z żywym Sanity porównuje
++ * `node scripts/check-hero-price.mjs`. Linia jest za przełącznikiem VITE_MM_HERO_PRICE.
++ */
++
++export interface HeroPriceItem {
++  /** Kategoria sekcji cennika w Sanity. */
++  category: 'landing-page' | 'corporate-website' | 'ecommerce';
++  /** Nazwa w zdaniu. */
++  label: string;
++  /** Cena „od” w złotych netto. */
++  from: number;
++}
++
++export const HERO_PRICE_ITEMS: readonly HeroPriceItem[] = [
++  { category: 'landing-page', label: 'landing page', from: 2500 },
++  { category: 'corporate-website', label: 'strona firmowa', from: 5500 },
++  { category: 'ecommerce', label: 'sklep', from: 9500 },
++];
++
++export const HERO_PRICE_COPY = {
++  lead: 'Orientacyjnie:',
++  suffix: 'netto.',
++  linkText: 'Policz swoją wycenę',
++  href: '/wycena/',
++} as const;
++
++/** „2500” → „2 500 zł” (twarde spacje: kwota nie łamie się między liniami). */
++export const formatPln = (n: number): string =>
++  `${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0')}\u00a0zł`;
