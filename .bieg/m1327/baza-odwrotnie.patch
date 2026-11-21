@@ -12,7 +12,7 @@ index 2ae5d1b..da5dd4a 100644
  
        # MIX-1657: strażnik public/llms.txt (gramatyka linii, adresy tylko z sitemapy po buildzie,
 diff --git a/components/sections/Hero.tsx b/components/sections/Hero.tsx
-index 1ff1305..b90be0e 100644
+index 1ff1305..c592202 100644
 --- a/components/sections/Hero.tsx
 +++ b/components/sections/Hero.tsx
 @@ -6,7 +6,8 @@ import Button from '../common/Button';
@@ -25,7 +25,7 @@ index 1ff1305..b90be0e 100644
  import { HOME_SEO } from '../../data/content/pages/homeSeo';
  
  interface HeroProps {
-@@ -131,6 +132,29 @@ const Hero: React.FC<HeroProps> = ({ onOpenModal: _onOpenModal }) => {
+@@ -131,6 +132,31 @@ const Hero: React.FC<HeroProps> = ({ onOpenModal: _onOpenModal }) => {
              </button>
            </div>
  
@@ -47,7 +47,9 @@ index 1ff1305..b90be0e 100644
 +                to={HERO_PRICE_COPY.href}
 +                className="whitespace-nowrap font-medium text-white underline underline-offset-4 transition-colors hover:text-primary"
 +              >
-+                {HERO_PRICE_COPY.linkText} <span aria-hidden="true">→</span>
++                {/* Spacja w części ukrytej: nazwa linku bez spacji na końcu (drzewo dostępności Chrome). */}
++                {HERO_PRICE_COPY.linkText}
++                <span aria-hidden="true"> →</span>
 +              </Link>
 +            </p>
 +          )}
