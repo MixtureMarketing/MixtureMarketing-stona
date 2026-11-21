@@ -64,11 +64,8 @@ const firstDiff = (a: string, b: string) => {
   return `pierwsza różnica na znaku ${i}: …${a.slice(Math.max(0, i - 80), i + 80)}… ≠ …${b.slice(Math.max(0, i - 80), i + 80)}…`;
 };
 
-(t ?? '')
-  .replace(/\u00a0/g, ' ')
-  .replace(/\s+/g, ' ')
-  .trim();
-(t ?? '').replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
+const norm = (t: string | null | undefined) =>
+  (t ?? '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** Nazwa dostępna linku: tekst bez części aria-hidden. */
 const accName = (a: Element) => {
