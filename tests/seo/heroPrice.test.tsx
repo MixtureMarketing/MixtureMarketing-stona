@@ -65,7 +65,10 @@ const firstDiff = (a: string, b: string) => {
 };
 
 const norm = (t: string | null | undefined) =>
-  (t ?? '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  (t ?? '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 /** Nazwa dostępna linku: tekst bez części aria-hidden. */
 const accName = (a: Element) => {
