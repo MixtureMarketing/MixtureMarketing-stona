@@ -30,4 +30,4 @@ export const HERO_PRICE_COPY = {
 
 /** „2500” → „2 500 zł” (twarde spacje: kwota nie łamie się między liniami). */
 export const formatPln = (n: number): string =>
-  `${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} zł`;
+  `${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0')}\u00a0zł`;

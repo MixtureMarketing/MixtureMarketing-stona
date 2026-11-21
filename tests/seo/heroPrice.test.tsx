@@ -64,8 +64,11 @@ const firstDiff = (a: string, b: string) => {
   return `pierwsza różnica na znaku ${i}: …${a.slice(Math.max(0, i - 80), i + 80)}… ≠ …${b.slice(Math.max(0, i - 80), i + 80)}…`;
 };
 
-const norm = (t: string | null | undefined) =>
-  (t ?? '').replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
+(t ?? '')
+  .replace(/\u00a0/g, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+(t ?? '').replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
 
 /** Nazwa dostępna linku: tekst bez części aria-hidden. */
 const accName = (a: Element) => {
@@ -115,7 +118,7 @@ describe('przełącznik włączony', () => {
     expect(lines[0].tagName).toBe('P');
     expect(norm(lines[0].textContent)).toBe(EXACT);
     // Kwoty nie łamią się między liniami (twarde spacje w „2 500 zł”).
-    expect(lines[0].textContent).toContain('2 500 zł');
+    expect(lines[0].textContent).toContain('2\u00a0500\u00a0zł');
     expect(container.textContent).not.toMatch(/abonament|zł\/mc|zł\/mies/i);
   });
 
@@ -204,7 +207,7 @@ describe('kwoty zgodne z cennikiem Sanity (migawka, bez sieci)', () => {
   it('parsePrice: „Wycena” i puste pomijane, spacje i „zł” dozwolone', () => {
     expect(parsePrice('5 500')).toBe(5500);
     expect(parsePrice('2500')).toBe(2500);
-    expect(parsePrice('9 500 zł')).toBe(9500);
+    expect(parsePrice('9\u00a0500 zł')).toBe(9500);
     expect(parsePrice(1500)).toBe(1500);
     expect(parsePrice('Wycena')).toBeNull();
     expect(parsePrice('od 2500')).toBeNull();
@@ -214,9 +217,9 @@ describe('kwoty zgodne z cennikiem Sanity (migawka, bez sieci)', () => {
   });
 
   it('formatPln: grupy tysięcy i „zł” z twardą spacją', () => {
-    expect(formatPln(2500)).toBe('2 500 zł');
-    expect(formatPln(12500)).toBe('12 500 zł');
-    expect(formatPln(950)).toBe('950 zł');
-    expect(formatPln(1000000)).toBe('1 000 000 zł');
+    expect(formatPln(2500)).toBe('2\u00a0500\u00a0zł');
+    expect(formatPln(12500)).toBe('12\u00a0500\u00a0zł');
+    expect(formatPln(950)).toBe('950\u00a0zł');
+    expect(formatPln(1000000)).toBe('1\u00a0000\u00a0000\u00a0zł');
   });
 });

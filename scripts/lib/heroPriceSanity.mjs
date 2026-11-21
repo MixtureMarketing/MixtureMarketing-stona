@@ -13,7 +13,7 @@ export const HERO_PRICE_QUERY =
 export function parsePrice(price) {
   if (typeof price === 'number') return Number.isFinite(price) && price > 0 ? price : null;
   if (typeof price !== 'string') return null;
-  const digits = price.replace(/[\s  ]/g, '').replace(/zł$/i, '');
+  const digits = price.replace(/[\s\u00a0\u202f]/g, '').replace(/zł$/i, '');
   if (!/^\d+$/.test(digits)) return null;
   const n = Number(digits);
   return n > 0 ? n : null;
