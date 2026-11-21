@@ -6,7 +6,8 @@ import Button from '../common/Button';
 import TrustMarquee from '../common/TrustMarquee';
 import MixtureField from '../visuals/hero/MixtureField';
 import { HERO_CONTENT, HERO_TRUST } from '../../data/content';
-import { isHomeSeoEnabled } from '../../config/flags';
+import { isHeroPriceEnabled, isHomeSeoEnabled } from '../../config/flags';
+import { HERO_PRICE_COPY, HERO_PRICE_ITEMS, formatPln } from '../../config/heroPrice';
 import { HOME_SEO } from '../../data/content/pages/homeSeo';
 
 interface HeroProps {
@@ -130,6 +131,29 @@ const Hero: React.FC<HeroProps> = ({ onOpenModal: _onOpenModal }) => {
               />
             </button>
           </div>
+
+          {/* MIX-1327: orientacyjna cena pod przyciskami, za VITE_MM_HERO_PRICE (wyłączony = brak). */}
+          {isHeroPriceEnabled() && (
+            <p
+              data-hero-price
+              className="mx-auto mt-6 max-w-2xl text-balance text-sm leading-relaxed text-white/70"
+            >
+              {HERO_PRICE_COPY.lead}{' '}
+              {HERO_PRICE_ITEMS.map((it, i) => (
+                <React.Fragment key={it.category}>
+                  {i > 0 && ' · '}
+                  <span className="whitespace-nowrap">{`${it.label} od ${formatPln(it.from)}`}</span>
+                </React.Fragment>
+              ))}{' '}
+              {HERO_PRICE_COPY.suffix}{' '}
+              <Link
+                to={HERO_PRICE_COPY.href}
+                className="whitespace-nowrap font-medium text-white underline underline-offset-4 transition-colors hover:text-primary"
+              >
+                {HERO_PRICE_COPY.linkText} <span aria-hidden="true">→</span>
+              </Link>
+            </p>
+          )}
 
           <Link
             to="/miasto/rzeszow/"
