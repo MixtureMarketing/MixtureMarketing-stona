@@ -249,11 +249,12 @@ const RODO_ADRES = `${ADRES_ULICA}, ${ADRES_KOD} ${ADRES_MIASTO}`;
 
 // Okresy przechowywania: to samo brzmienie w pkt 6 klauzuli formularzy i w pkt 3 polityki
 // prywatności przy włączonej fladze. Leady: decyzja właściciela MIX-627 A. Audyt strony:
-// decyzja MIX-1371 A (16.11), zastępuje „PDF 90 dni” z MIX-627; kasowanie robi MIX-1820.
+// decyzja MIX-1371 A (16.11), zastępuje „PDF 90 dni” z MIX-627; doprecyzowanie MIX-1842 (16.11 10:23):
+// 12 miesięcy od audytu, dane klienta zostają. Kasowanie robi MIX-1820 (lead liczony od created_at).
 const RODO_RETENCJA_LEADY =
   'Dane ze zgłoszenia przechowujemy 12 miesięcy od ostatniego kontaktu, a potem usuwamy lub anonimizujemy.';
 const RODO_RETENCJA_AUDYT =
-  'Raport PDF z audytu strony przechowujemy 30 dni od jego przygotowania, a potem go usuwamy. Dane kontaktowe zostawione po audycie strony przechowujemy 12 miesięcy, jeśli nie zostaniesz naszym klientem, a potem je usuwamy.';
+  'Raport PDF z audytu strony przechowujemy 30 dni od jego przygotowania, a potem go usuwamy. Dane kontaktowe zostawione przy audycie strony przechowujemy 12 miesięcy od audytu, a potem je usuwamy. Jeśli w tym czasie zostaniesz naszym klientem, Twoich danych po 12 miesiącach nie usuwamy: przechowujemy je przez czas współpracy, a potem tak długo, jak wymagają tego przepisy (np. podatkowe i rachunkowe) lub do przedawnienia roszczeń.';
 
 // Klauzula informacyjna RODO formularzy (MIX-844). Pokazywana tylko przy włączonej fladze
 // VITE_RODO_KLAUZULA=1 (config/flags.ts). Tekst wg dodatku RODO MIX-627, odpowiedzi właściciela 2.11.

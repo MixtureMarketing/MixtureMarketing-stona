@@ -210,8 +210,12 @@ describe('RODO klauzula: flaga włączona', () => {
     expect(full).toHaveTextContent('12 miesięcy od ostatniego kontaktu');
     expect(full).toHaveTextContent('Raport PDF z audytu strony przechowujemy 30 dni');
     expect(full).toHaveTextContent(
-      'Dane kontaktowe zostawione po audycie strony przechowujemy 12 miesięcy, jeśli nie zostaniesz naszym klientem',
+      'Dane kontaktowe zostawione przy audycie strony przechowujemy 12 miesięcy od audytu, a potem je usuwamy.',
     );
+    expect(full).toHaveTextContent(
+      'Jeśli w tym czasie zostaniesz naszym klientem, Twoich danych po 12 miesiącach nie usuwamy: przechowujemy je przez czas współpracy',
+    );
+    expect(full).toHaveTextContent('przepisy (np. podatkowe i rachunkowe) lub do przedawnienia roszczeń.');
     expect(full).not.toHaveTextContent('90 dni');
     expect(full).toHaveTextContent('Linear Orbit Inc.');
     expect(full).toHaveTextContent('Cloudflare, Inc.');
