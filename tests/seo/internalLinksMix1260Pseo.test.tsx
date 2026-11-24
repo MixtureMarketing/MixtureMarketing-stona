@@ -64,8 +64,11 @@ describe('PseoIndustryContent — postać sluga', () => {
     expect(hrefsTo(container, '/abonament/professional/')).toHaveLength(1);
   });
 
-  it.each(['', 'constructor', 'toString'])('slug %j → brak linku (bez kluczy prototypu)', (slug) => {
-    const { container } = renderIndustry(slug);
-    expect(hrefsTo(container, '/abonament/professional/')).toHaveLength(0);
-  });
+  it.each(['', 'constructor', 'toString'])(
+    'slug %j → brak linku (bez kluczy prototypu)',
+    (slug) => {
+      const { container } = renderIndustry(slug);
+      expect(hrefsTo(container, '/abonament/professional/')).toHaveLength(0);
+    },
+  );
 });
