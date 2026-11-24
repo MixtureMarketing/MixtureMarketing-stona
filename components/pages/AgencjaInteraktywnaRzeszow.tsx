@@ -480,6 +480,22 @@ const AgencjaInteraktywnaRzeszow: React.FC = () => {
                       → Pozycjonowanie stron Rzeszów
                     </Link>
                   </li>
+                  <li>
+                    <Link
+                      to="/audyt-360/"
+                      className="text-secondary hover:underline font-semibold inline-flex items-center gap-2"
+                    >
+                      → Bezpłatny audyt 360 strony
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      to="/wycena/"
+                      className="text-secondary hover:underline font-semibold inline-flex items-center gap-2"
+                    >
+                      → Wycena projektu online
+                    </Link>
+                  </li>
                 </ul>
               </div>
               <div>

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { BarChart3, CheckCircle2, Gauge } from 'lucide-react';
 
 import AnimateOnScroll from '../common/AnimateOnScroll';
@@ -185,6 +186,13 @@ const CoreWebVitalsArticle = () => {
         />
         <CwvChecklist />
       </div>
+
+      <p>
+        <Link to="/audyt-360/" className="font-bold text-accent-dark hover:underline">
+          Sprawdź swoją stronę: bezpłatny audyt
+        </Link>{' '}
+        — wpisz adres i zobacz, jak witryna wypada pod kątem wskaźników opisanych w tym artykule.
+      </p>
 
       <BaseCta
         icon={Gauge}

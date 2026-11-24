@@ -416,6 +416,14 @@ const IleKosztujeStronaRzeszowArticle: React.FC = () => {
         </div>
       </AnimateOnScroll>
 
+      <p>
+        Rozważasz kreator stron zamiast agencji? Zobacz{' '}
+        <Link to="/abonament/vs-wix/" className="text-accent-dark hover:underline">
+          porównanie z abonamentem Wix
+        </Link>
+        .
+      </p>
+
       <SectionHeader
         title="Jak zamawiający najczęściej tracą pieniądze"
         subtitle="Pięć błędów obserwowanych w 9 na 10 zapytań"

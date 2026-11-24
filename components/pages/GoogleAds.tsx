@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import DOMPurify from 'dompurify';
 import {
   BadgeCheck,
@@ -298,6 +299,30 @@ const GoogleAds: React.FC = () => {
               />
             </div>
           )}
+        </Container>
+      </section>
+
+      {/* Linki kontekstowe w treści (MIX-1260): skalowanie budżetu, audyt 360, wycena. */}
+      <section className="bg-white py-12">
+        <Container>
+          <p className="mx-auto max-w-3xl text-center text-lg leading-relaxed text-gray-700">
+            Kampania ruszyła i chcesz zwiększać wydatki z głową? Przeczytaj, jak{' '}
+            <Link
+              to="/baza-wiedzy/google-ads-skalowanie-budzetu/"
+              className="font-bold text-secondary hover:underline"
+            >
+              skalować budżet Google Ads
+            </Link>
+            . Zacznij od{' '}
+            <Link to="/audyt-360/" className="font-bold text-secondary hover:underline">
+              bezpłatnego audytu 360 strony
+            </Link>
+            , a koszt obsługi sprawdź przez{' '}
+            <Link to="/wycena/" className="font-bold text-secondary hover:underline">
+              wycenę projektu online
+            </Link>
+            .
+          </p>
         </Container>
       </section>
 

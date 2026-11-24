@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Seo from '../common/Seo';
 import LazyHydrate from '../common/LazyHydrate';
 import PricingTable from '../common/PricingTable';
@@ -319,6 +320,27 @@ const MarketingSeo: React.FC = () => {
           <div style={{ transform: 'translate3d(0, calc((1 - var(--p, 1)) * 48px), 0)' }}>
             <SeoRoiCalculator />
           </div>
+        </Container>
+      </section>
+
+      {/* Linki kontekstowe w treści (MIX-1260): oferta lokalna, audyt 360, wycena. */}
+      <section className="bg-white pb-16">
+        <Container>
+          <p className="mx-auto max-w-3xl text-center text-lg leading-relaxed text-gray-700">
+            Działasz na Podkarpaciu? Zobacz, jak wygląda{' '}
+            <Link to="/agencja-seo-rzeszow/" className="font-bold text-secondary hover:underline">
+              pozycjonowanie SEO w Rzeszowie
+            </Link>
+            . Zanim zdecydujesz, sprawdź stan swojej witryny:{' '}
+            <Link to="/audyt-360/" className="font-bold text-secondary hover:underline">
+              bezpłatny audyt SEO i UX strony
+            </Link>
+            . A gdy chcesz poznać widełki kosztów całego projektu, skorzystaj z kalkulatora:{' '}
+            <Link to="/wycena/" className="font-bold text-secondary hover:underline">
+              wycena projektu online
+            </Link>
+            .
+          </p>
         </Container>
       </section>
 

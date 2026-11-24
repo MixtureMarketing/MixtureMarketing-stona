@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Linkedin, Mail, Building2, GraduationCap, Award } from 'lucide-react';
 import Seo from '../common/Seo';
 import Container from '../common/Container';
@@ -114,7 +115,14 @@ const AboutUs: React.FC = () => {
               <h3 className="text-xl font-bold mb-3">Lokalne korzenie, globalne standardy</h3>
               <p className="text-gray-600">
                 Siedziba w Rzeszowie, klienci w całej Polsce. Znamy lokalny rynek od podszewki i
-                pracujemy w standardach, które obronią się wszędzie.
+                pracujemy w standardach, które obronią się wszędzie. Zobacz też naszą ofertę:{' '}
+                <Link
+                  to="/agencja-interaktywna-rzeszow/"
+                  className="font-semibold text-secondary hover:underline"
+                >
+                  agencja interaktywna w Rzeszowie
+                </Link>
+                .
               </p>
             </div>
           </div>

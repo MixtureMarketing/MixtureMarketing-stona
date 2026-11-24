@@ -7,13 +7,14 @@ import {
   Shield,
   MessageCircle,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import Button from '../../common/Button';
 import HeroBadge from '../../common/HeroBadge';
 import FounderCard from '../../common/FounderCard';
 import { useModal } from '../../../context/ModalContext';
 import AuditTeaser from '../../features/audit/AuditTeaser';
 import { SanityIndustry } from '../../../services/cmsService';
+import { INDUSTRY_CONTEXT_LINKS } from '../../../data/industryContextLinks';
 
 interface PseoIndustryContentProps {
   data: SanityIndustry;
@@ -22,6 +23,7 @@ interface PseoIndustryContentProps {
 const PseoIndustryContent: React.FC<PseoIndustryContentProps> = ({ data }) => {
   const { openModal } = useModal();
   const navigate = useNavigate();
+  const contextLink = INDUSTRY_CONTEXT_LINKS[data.slug?.current ?? ''];
 
   return (
     <>
@@ -114,6 +116,17 @@ const PseoIndustryContent: React.FC<PseoIndustryContentProps> = ({ data }) => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Link kontekstowy (MIX-1260) — tylko dla branż z mapy INDUSTRY_CONTEXT_LINKS */}
+      {contextLink && (
+        <p className="mb-20 text-center text-lg text-gray-600">
+          {contextLink.lead}
+          <Link to={contextLink.to} className="font-bold text-secondary hover:underline">
+            {contextLink.anchor}
+          </Link>
+          .
+        </p>
       )}
 
       {/* Jargon */}

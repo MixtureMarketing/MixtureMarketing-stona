@@ -532,6 +532,18 @@ const WebDevRzeszow: React.FC = () => {
                     Agencja interaktywna Rzeszów (pełna oferta 360°){' '}
                     <ArrowRight size={16} aria-hidden="true" />
                   </Link>
+                  <Link
+                    to="/audyt-360/"
+                    className="inline-flex items-center gap-2 text-secondary font-semibold hover:underline"
+                  >
+                    Bezpłatny audyt 360 strony <ArrowRight size={16} aria-hidden="true" />
+                  </Link>
+                  <Link
+                    to="/wycena/"
+                    className="inline-flex items-center gap-2 text-secondary font-semibold hover:underline"
+                  >
+                    Wycena projektu online <ArrowRight size={16} aria-hidden="true" />
+                  </Link>
                 </div>
               </div>
               <div>
