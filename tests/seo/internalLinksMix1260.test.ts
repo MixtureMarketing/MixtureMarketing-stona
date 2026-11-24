@@ -134,7 +134,7 @@ describe('MIX-1260: linki kontekstowe w treści (A09 + A10)', () => {
 
   it('PseoIndustryContent renderuje link z mapy przez <Link to={contextLink.to}>', () => {
     const src = squash(read('components/templates/pseo/PseoIndustryContent.tsx'));
-    expect(src).toMatch(/INDUSTRY_CONTEXT_LINKS\[data\.slug\?\.current/);
+    expect(src).toMatch(/industryContextLink\(data\.slug\)/);
     expect(src).toMatch(/<Link to=\{contextLink\.to\}[^>]*>\s*\{contextLink\.anchor\}/);
   });
 });

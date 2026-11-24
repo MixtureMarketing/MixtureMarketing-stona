@@ -15,18 +15,19 @@ vi.mock('../../context/ModalContext', () => ({
 vi.mock('../../components/features/audit/AuditTeaser', () => ({ default: () => null }));
 vi.mock('../../components/common/FounderCard', () => ({ default: () => null }));
 
-const industry = (slug: string): SanityIndustry =>
+// Kształt jak z getIndustryBySlug: `"slug": slug.current` daje TEKST, nie obiekt { current }.
+const industry = (slug: string | { current: string }): SanityIndustry =>
   ({
-    _id: slug,
+    _id: String(slug),
     name: 'Branża testowa',
-    slug: { current: slug },
+    slug,
     forWho: 'dla testu',
     painPoints: ['a'],
     techRequirements: ['b'],
     jargon: ['c'],
   }) as unknown as SanityIndustry;
 
-const renderIndustry = (slug: string) =>
+const renderIndustry = (slug: string | { current: string }) =>
   render(
     <MemoryRouter>
       <PseoIndustryContent data={industry(slug)} />
@@ -55,4 +56,16 @@ describe('PseoIndustryContent — link do /abonament/professional/', () => {
       expect(hrefsTo(container, '/abonament/professional/')).toHaveLength(0);
     },
   );
+});
+
+describe('PseoIndustryContent — postać sluga', () => {
+  it('slug jako obiekt { current } też daje link', () => {
+    const { container } = renderIndustry({ current: 'prawo-finanse' });
+    expect(hrefsTo(container, '/abonament/professional/')).toHaveLength(1);
+  });
+
+  it.each(['', 'constructor', 'toString'])('slug %j → brak linku (bez kluczy prototypu)', (slug) => {
+    const { container } = renderIndustry(slug);
+    expect(hrefsTo(container, '/abonament/professional/')).toHaveLength(0);
+  });
 });

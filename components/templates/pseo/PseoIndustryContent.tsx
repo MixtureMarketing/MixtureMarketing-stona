@@ -14,7 +14,7 @@ import FounderCard from '../../common/FounderCard';
 import { useModal } from '../../../context/ModalContext';
 import AuditTeaser from '../../features/audit/AuditTeaser';
 import { SanityIndustry } from '../../../services/cmsService';
-import { INDUSTRY_CONTEXT_LINKS } from '../../../data/industryContextLinks';
+import { industryContextLink } from '../../../data/industryContextLinks';
 
 interface PseoIndustryContentProps {
   data: SanityIndustry;
@@ -23,7 +23,7 @@ interface PseoIndustryContentProps {
 const PseoIndustryContent: React.FC<PseoIndustryContentProps> = ({ data }) => {
   const { openModal } = useModal();
   const navigate = useNavigate();
-  const contextLink = INDUSTRY_CONTEXT_LINKS[data.slug?.current ?? ''];
+  const contextLink = industryContextLink(data.slug);
 
   return (
     <>

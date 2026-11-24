@@ -24,3 +24,14 @@ export const INDUSTRY_CONTEXT_LINKS: Record<string, IndustryContextLink> = {
     lead: 'Zobacz też: ',
   },
 };
+
+/**
+ * Link dla branży. Zapytanie getIndustryBySlug zwraca `"slug": slug.current` (tekst), choć typ
+ * SanityIndustry deklaruje `{ current }` — przyjmujemy obie postacie.
+ */
+export const industryContextLink = (
+  slug: string | { current?: string } | null | undefined,
+): IndustryContextLink | undefined => {
+  const key = typeof slug === 'string' ? slug : slug?.current;
+  return key && Object.hasOwn(INDUSTRY_CONTEXT_LINKS, key) ? INDUSTRY_CONTEXT_LINKS[key] : undefined;
+};
