@@ -68,8 +68,14 @@ const WYCENA_WYLACZONA_NA_PROD = [
 ];
 /** MIX-1275: realizacja AI Q-PLAST w portfolio czeka na akceptację Jakuba: Preview 1, produkcja i PR puste. */
 const REALIZACJA_AIQP_TYLKO_PREVIEW = ['VITE_MM_REALIZACJA_AIQP'];
-/** Wszystkie przełączniki tylko-Preview konfiguratora i realizacji AI Q-PLAST (posortowane jak lista z kodu). */
-const TYLKO_PREVIEW = [...WYCENA_WYLACZONA_NA_PROD, ...REALIZACJA_AIQP_TYLKO_PREVIEW].sort();
+/** Artykuły o SEO czekające na akceptację treści (MIX-1856): Preview 1, produkcja i PR puste. */
+const ARTYKULY_WYLACZONE_NA_PROD = ['VITE_MM_ARTYKULY_SPRZEDAZ'];
+/** Wszystkie przełączniki tylko-Preview: konfigurator, AI Q-PLAST, artykuły o SEO (MIX-1856); posortowane. */
+const TYLKO_PREVIEW = [
+  ...WYCENA_WYLACZONA_NA_PROD,
+  ...REALIZACJA_AIQP_TYLKO_PREVIEW,
+  ...ARTYKULY_WYLACZONE_NA_PROD,
+].sort();
 /** Strona /cennik/ (MIX-1855): Preview 1, produkcja i PR puste do akceptacji Jakuba. */
 const CENNIK_WYLACZONY_NA_PROD = ['VITE_MM_CENNIK'];
 /** Strona główna pod „systemy dedykowane” i AI (MIX-1269 r3): Preview 1, produkcja i PR puste do akceptacji Jakuba. */
@@ -87,6 +93,7 @@ const WYRAZENIE_PREVIEW_I_PROD =
 const HERO_PRICE_WYLACZONY_NA_PROD = ['VITE_MM_HERO_PRICE'];
 /** Wszystkie przełączniki wyłączone na produkcji (kolejność alfabetyczna jak lista z kodu). */
 const WYLACZONE_NA_PROD = [
+  ...ARTYKULY_WYLACZONE_NA_PROD,
   ...CENNIK_WYLACZONY_NA_PROD,
   ...HOME_SEO_WYLACZONY_NA_PROD,
   ...HERO_PRICE_WYLACZONY_NA_PROD,
@@ -676,7 +683,7 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     zmienneBuildu(w2).VITE_MM_CENNIK = '';
     expect(naruszenia(w2).join('|')).toMatch(/VITE_MM_CENNIK: nieznana postać wyrażenia/);
   });
-  it('MIX-1838/1855/1896/2054: poza WLACZONE_NA_PROD i PsychON (MIX-2054) zostają dokładnie strona /cennik/, SEO strony głównej (MIX-1269), cena w hero (MIX-1327) i konfigurator wyceny (filmy portfolio już na produkcji)', () => {
+  it('MIX-1838/1855/1856/1896/2054: poza WLACZONE_NA_PROD i PsychON (MIX-2054) zostają dokładnie strona /cennik/, SEO strony głównej (MIX-1269), cena w hero (MIX-1327), artykuły o SEO (MIX-1856) i konfigurator wyceny (filmy portfolio już na produkcji)', () => {
     const inne = przelacznikiZKodu().filter(
       (x) => !WLACZONE_NA_PROD.has(x) && !WLACZONE_NA_PROD_BEZ_PR.has(x),
     );
