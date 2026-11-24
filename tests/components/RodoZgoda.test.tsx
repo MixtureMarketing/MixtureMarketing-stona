@@ -200,7 +200,7 @@ describe('MIX-847, flaga wyłączona: formularz jak przed zmianą', () => {
     expect(contactSchema.safeParse({ ...dane, privacy: true }).success).toBe(true);
   });
 
-  it('polityka: pkt 3 ze starym tekstem retencji, bez 12 miesięcy i 90 dni', () => {
+  it('polityka: pkt 3 ze starym tekstem retencji, bez 12 miesięcy i 30 dni PDF', () => {
     const { container } = render(
       <MemoryRouter>
         <PrivacyPolicy />

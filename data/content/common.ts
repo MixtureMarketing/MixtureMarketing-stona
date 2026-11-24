@@ -110,7 +110,6 @@ export const FOOTER_CONTENT = {
       title: 'Oferta',
       links: [
         { label: 'Web Development', path: '/web-development/' },
-        { label: 'Strona w abonamencie', path: '/abonament/' },
         { label: 'Google Ads', path: '/marketing/google-ads/' },
         { label: 'Meta Ads', path: '/marketing/meta-ads/' },
         { label: 'Audyt SEO', path: '/marketing/seo/' },
@@ -250,7 +249,8 @@ const RODO_ADRES = `${ADRES_ULICA}, ${ADRES_KOD} ${ADRES_MIASTO}`;
 // Okresy przechowywania: to samo brzmienie w pkt 6 klauzuli formularzy i w pkt 3 polityki
 // prywatności przy włączonej fladze. Leady: decyzja właściciela MIX-627 A. Audyt strony:
 // decyzja MIX-1371 A (16.11), zastępuje „PDF 90 dni” z MIX-627; doprecyzowanie MIX-1842 (16.11 10:23):
-// 12 miesięcy od audytu, dane klienta zostają. Kasowanie robi MIX-1820 (lead liczony od created_at).
+// 12 miesięcy od audytu, dane klienta zostają. Automatyczne kasowanie (MIX-1820: PDF po 30 dniach,
+// lead z audytu po 12 miesiącach od audytu bez statusu klienta): functions/api/audit/_retencja.ts.
 const RODO_RETENCJA_LEADY =
   'Dane ze zgłoszenia przechowujemy 12 miesięcy od ostatniego kontaktu, a potem usuwamy lub anonimizujemy.';
 const RODO_RETENCJA_AUDYT =
@@ -265,7 +265,6 @@ export const RODO_KLAUZULA_CONTENT = {
   short: {
     contact: `Administratorem Twoich danych jest ${SITE_CONFIG.companyName}. Dane z formularza przetwarzamy, żeby odpowiedzieć na Twoje zapytanie — podstawa: art. 6 ust. 1 lit. b RODO (działania podejmowane na Twoje żądanie przed zawarciem umowy) oraz lit. f RODO (nasz prawnie uzasadniony interes: ochrona formularza przed spamem i nadużyciami). Dane trafiają do naszych dostawców (system zgłoszeń Linear, hosting Cloudflare, poczta Resend), część z nich działa poza Europejskim Obszarem Gospodarczym. Podanie danych jest dobrowolne, ale potrzebne, żebyśmy mogli odpowiedzieć. Masz prawo dostępu do danych, ich usunięcia i inne prawa opisane w `,
     calculator: `Administratorem Twoich danych jest ${SITE_CONFIG.companyName}. Dane z kalkulatora przetwarzamy, żeby odpowiedzieć na Twoje zapytanie i przygotować wycenę — podstawa: art. 6 ust. 1 lit. b RODO (działania podejmowane na Twoje żądanie przed zawarciem umowy) oraz lit. f RODO (nasz prawnie uzasadniony interes: ochrona formularza przed spamem i nadużyciami). Dane trafiają do naszych dostawców (system zgłoszeń Linear, hosting Cloudflare, poczta Resend), część z nich działa poza Europejskim Obszarem Gospodarczym. Podanie danych jest dobrowolne, ale potrzebne, żebyśmy mogli odpowiedzieć. Masz prawo dostępu do danych, ich usunięcia i inne prawa opisane w `,
-    abonament: `Administratorem Twoich danych jest ${SITE_CONFIG.companyName}. Dane z formularza zapisu (nazwa firmy, e-mail, telefon, NIP) przetwarzamy, żeby założyć konto, zawrzeć i wykonać umowę abonamentu oraz wystawić fakturę — podstawa: art. 6 ust. 1 lit. b RODO (zawarcie i wykonanie umowy na Twoje żądanie) oraz lit. c RODO (obowiązki podatkowe i księgowe). Dane trafiają do naszych dostawców (system obsługi klientów, operator płatności Stripe, hosting Cloudflare), część z nich działa poza Europejskim Obszarem Gospodarczym. Podanie danych jest dobrowolne, ale potrzebne do zawarcia umowy. Masz prawo dostępu do danych, ich usunięcia i inne prawa opisane w `,
   },
   full: {
     title: '7. Formularz kontaktowy i kalkulator wyceny: informacja o przetwarzaniu danych',

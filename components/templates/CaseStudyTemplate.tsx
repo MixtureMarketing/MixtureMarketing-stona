@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X } from 'lucide-react';
 import imageUrlBuilder from '@sanity/image-url';
 import { client, cmsService } from '@/services/cmsService';
+import { localImageSrc } from '@/services/cms/client';
 import { SanityImage } from '@/types/sanity';
 import Seo from '@/components/common/Seo';
 import NotFound from '@/components/common/NotFound';
@@ -13,13 +14,14 @@ import { useBreadcrumbLabel } from '@/context/BreadcrumbLabelContext';
 import RelatedArticles from '../articles/RelatedArticles';
 import LazyHydrate from '../common/LazyHydrate';
 import Powiazane from '../common/Powiazane';
-import { isPowiazaneEnabled } from '@/config/flags';
+import { isCennikEnabled, isPowiazaneEnabled } from '@/config/flags';
 
 // Refactored Sub-components
 import CaseStudyHero from './case-study/CaseStudyHero';
 import CaseStudyContent from './case-study/CaseStudyContent';
 import CaseStudySidebar from './case-study/CaseStudySidebar';
 import CaseStudyNavigation from './case-study/CaseStudyNavigation';
+import CaseStudySimilarCta from './case-study/CaseStudySimilarCta';
 import { ORG_PUBLISHER } from '../../utils/seo/organizationSchema';
 import { caseStudyTitle } from '../../utils/seo/title';
 import { getPathBreadcrumbs } from '@/config/breadcrumbs';
@@ -27,6 +29,16 @@ import { getPathBreadcrumbs } from '@/config/breadcrumbs';
 const builder = imageUrlBuilder(client);
 function urlFor(source: SanityImage) {
   return builder.image(source);
+}
+
+/**
+ * MIX-1275: zdjęcie z repo (`localImage`, realizacja AI Q-PLAST) jest ścieżką od `/`; JSON-LD
+ * dostaje adres bezwzględny. Zdjęcia z Sanity bez zmian (ten sam adres CDN co dotąd).
+ */
+const SITE_ORIGIN = 'https://mixturemarketing.pl';
+function jsonLdImageUrl(source: SanityImage): string {
+  const local = localImageSrc(source);
+  return local ? `${SITE_ORIGIN}${local}` : urlFor(source).width(1200).url();
 }
 
 const CaseStudyTemplate = () => {
@@ -64,7 +76,7 @@ const CaseStudyTemplate = () => {
           '@context': 'https://schema.org',
           '@type': 'Article',
           headline: project.title,
-          image: project.mainImage ? [urlFor(project.mainImage).width(1200).url()] : [],
+          image: project.mainImage ? [jsonLdImageUrl(project.mainImage)] : [],
           datePublished: project.date,
           author: ORG_PUBLISHER,
           publisher: ORG_PUBLISHER,
@@ -125,6 +137,8 @@ const CaseStudyTemplate = () => {
           <CaseStudyContent project={project} onAssetClick={setActiveAsset} />
           <CaseStudySidebar project={project} />
         </div>
+        {/* MIX-1855: przycisk „Chcesz podobny projekt?”, tylko przy VITE_MM_CENNIK=1. */}
+        {isCennikEnabled() && <CaseStudySimilarCta title={project.title} />}
       </div>
 
       {isPowiazaneEnabled() ? (
