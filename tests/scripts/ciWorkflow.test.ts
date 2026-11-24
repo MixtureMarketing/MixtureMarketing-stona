@@ -557,7 +557,10 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
       "${{ steps.target.outputs.target == 'prod' && '1' || '' }}";
     expect(naruszenia(w)).toEqual(['VITE_MM_CUSTOMAPP_PSYCHON nie jest włączony w Preview']);
     const w2 = kopia();
-    zmienneBuildu(w2).VITE_MM_CUSTOMAPP_PSYCHON = WYRAZENIE_PREVIEW_I_PROD.replace("'prod'", "'none'");
+    zmienneBuildu(w2).VITE_MM_CUSTOMAPP_PSYCHON = WYRAZENIE_PREVIEW_I_PROD.replace(
+      "'prod'",
+      "'none'",
+    );
     const b = naruszenia(w2);
     expect(b).toContain('VITE_MM_CUSTOMAPP_PSYCHON: zła wartość na produkcji ("")');
     expect(b).toContain('VITE_MM_CUSTOMAPP_PSYCHON: zła wartość poza wdrożeniem ("1")');
@@ -571,7 +574,9 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     ]) {
       const w = kopia();
       zmienneBuildu(w).VITE_MM_CUSTOMAPP_PSYCHON = wyr;
-      expect(naruszenia(w).join('|')).toMatch(/VITE_MM_CUSTOMAPP_PSYCHON: nieznana postać wyrażenia/);
+      expect(naruszenia(w).join('|')).toMatch(
+        /VITE_MM_CUSTOMAPP_PSYCHON: nieznana postać wyrażenia/,
+      );
     }
   });
   it('MIX-2054: wyrażenie dwóch celów dla przełącznika wyceny (włącza produkcję) = naruszenie', () => {

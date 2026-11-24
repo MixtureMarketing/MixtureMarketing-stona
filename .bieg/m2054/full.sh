@@ -9,8 +9,7 @@ OUT=$D/full
 mkdir -p "$OUT"
 export VITE_SANITY_PROJECT_ID=azuef2ua VITE_SANITY_DATASET=production
 echo "HEAD=$(git rev-parse HEAD) dirty=$(git status --porcelain | grep -v '^??' | wc -l)"
-git merge-base --is-ancestor 96e91e9 HEAD; echo "ANC 96e91e9 rc=$?"
-echo "CIYML numstat od 8c067b9: $(git diff --numstat 8c067b9 HEAD -- .github/workflows/ci.yml)"
+# Kontrole gałęzi (merge-base, numstat ci.yml) lokalnie: klon biegu bywa płytki.
 step() { local n=$1; shift; "$@" > "$OUT/$n.log" 2>&1; local rc=$?; echo "STEP $n rc=$rc"; return 0; }
 clean() { sed 's/\x1b\[[0-9;]*m//g' "$OUT/$1.log"; }
 tests_line() { clean "$1" | grep -aE '^ *(Test Files|Tests) ' | sed "s/^/  $1: /"; }
