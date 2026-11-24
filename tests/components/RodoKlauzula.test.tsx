@@ -215,7 +215,9 @@ describe('RODO klauzula: flaga włączona', () => {
     expect(full).toHaveTextContent(
       'Jeśli w tym czasie zostaniesz naszym klientem, Twoich danych po 12 miesiącach nie usuwamy: przechowujemy je przez czas współpracy',
     );
-    expect(full).toHaveTextContent('przepisy (np. podatkowe i rachunkowe) lub do przedawnienia roszczeń.');
+    expect(full).toHaveTextContent(
+      'przepisy (np. podatkowe i rachunkowe) lub do przedawnienia roszczeń.',
+    );
     expect(full).not.toHaveTextContent('90 dni');
     expect(full).toHaveTextContent('Linear Orbit Inc.');
     expect(full).toHaveTextContent('Cloudflare, Inc.');
