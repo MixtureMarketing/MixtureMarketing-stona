@@ -1,0 +1,68 @@
+{
+  "_zrodlo": "Sanity azuef2ua/production, zapytanie HERO_PRICE_QUERY (scripts/lib/heroPriceSanity.mjs), migawka 2026-11-21 (MIX-1327)",
+  "result": [
+    {
+      "_id": "tOZJWBLgTaeICxCENa5kPn",
+      "category": "corporate-website",
+      "packages": [
+        {
+          "_id": "tOZJWBLgTaeICxCENa5kId",
+          "price": "5 500",
+          "title": "Business Card"
+        },
+        {
+          "_id": "7LzegKrHEKFtb3HP5QDzwb",
+          "price": "11 500",
+          "title": "Corporate Pro"
+        },
+        {
+          "_id": "Y8h7p9jmndm131lv54J7PC",
+          "price": "Wycena",
+          "title": "Enterprise Portal"
+        }
+      ]
+    },
+    {
+      "_id": "Y8h7p9jmndm131lv54J7dC",
+      "category": "ecommerce",
+      "packages": [
+        {
+          "_id": "tOZJWBLgTaeICxCENa5kUZ",
+          "price": "9 500",
+          "title": "WooCommerce Start"
+        },
+        {
+          "_id": "7LzegKrHEKFtb3HP5QE0LM",
+          "price": "14 500",
+          "title": "E-commerce Pro"
+        },
+        {
+          "_id": "Y8h7p9jmndm131lv54J7ZC",
+          "price": "Wycena",
+          "title": "B2B / Headless"
+        }
+      ]
+    },
+    {
+      "_id": "0bb96e0a-2a4f-45b2-aa1e-38b4146fb6ce",
+      "category": "landing-page",
+      "packages": [
+        {
+          "_id": "f5b37bc2-61a9-474c-abbf-e0ed557efe22",
+          "price": "2500",
+          "title": "Campaign Ready"
+        },
+        {
+          "_id": "3719efa1-14b1-4e47-a136-e21e1fce1eb7",
+          "price": "5500",
+          "title": "High Performance"
+        },
+        {
+          "_id": "a31e0288-cfcb-4cf9-874e-29491d0cc0ee",
+          "price": "Wycena",
+          "title": "Multi-Landing System"
+        }
+      ]
+    }
+  ]
+}
