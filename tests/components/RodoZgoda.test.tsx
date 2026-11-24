@@ -210,6 +210,7 @@ describe('MIX-847, flaga wyłączona: formularz jak przed zmianą', () => {
     expect(container.textContent).not.toContain('12 miesięcy');
     expect(container.textContent).not.toContain('90 dni');
     expect(container.textContent).not.toContain('Raport PDF z audytu');
+    expect(container.textContent).not.toContain('PDF z audytu strony przechowujemy');
   });
 });
 

@@ -50,6 +50,7 @@ mutant2() { # id plik sed opis; testy kasowania MIX-1820
   if [ $r -ne 0 ]; then echo "MUTANT $1 zabity ($4)"; zab=$((zab+1)); else echo "MUTANT $1 PRZEZYL ($4)"; prz=$((prz+1)); rc=1; fi
   cp "$OUT/kopia" "$2"
 }
+mutant m13 $F "s#^    intro: 'Przetwarzamy dane dobrowolnie podane w formularzach:'#    intro: 'Przetwarzamy dane dobrowolnie podane w formularzach (PDF z audytu strony przechowujemy 30 dni):'#" "wyciek zdania PDF MIX-1820 bez flagi (w8 weryfikatora)"
 R=functions/api/audit/_retencja.ts
 step retencja npx vitest run $T2; tl retencja
 mutant2 m11 $R "s#^export const DNI_PDF = 30;#export const DNI_PDF = 90;#" "kasowanie PDF po 90 dniach (rozjazd z polityka)"
