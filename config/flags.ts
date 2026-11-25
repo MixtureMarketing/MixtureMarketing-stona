@@ -95,3 +95,22 @@ export const isRealizacjaAiqpEnabled = (): boolean =>
  */
 export const isProcessTimelineEnabled = (): boolean =>
   import.meta.env.VITE_MM_PROCESS_TIMELINE === '1';
+
+/**
+ * Orientacyjna cena w hero strony głównej (MIX-1327, decyzja Jakuba 21.11: P2 A, P3 A, P4 A): jedna linia
+ * pod przyciskami z kwotami z config/heroPrice.ts i linkiem do /wycena/. Wyłączony (domyślnie) = strona
+ * główna bez zmian co do bajta (tests/seo/heroPrice.test.tsx). Preview buduje się z `VITE_MM_HERO_PRICE=1`
+ * (ci.yml); produkcja i PR puste do `TAK <SHA>`.
+ */
+export const isHeroPriceEnabled = (): boolean => import.meta.env.VITE_MM_HERO_PRICE === '1';
+
+/**
+ * Dwa artykuły sprzedażowe Bazy wiedzy o SEO (MIX-1856): „Ile kosztuje pozycjonowanie strony”
+ * i „SEO lokalne dla małej firmy” (treść: data/content/articles/sales-seo.ts). Czekają na akceptację
+ * Jakuba na Preview. Włączony: trasy, wpisy w rejestrze Bazy wiedzy (lista, „Powiązane”), adresy
+ * w sitemap.xml (routes.js) i linie w dist/llms.txt (scripts/apply-artykuly-sprzedaz-build.mjs).
+ * Wyłączony (domyślnie) = żadnego z tych śladów. `?.`: rejestr artykułów importuje też seed Sanity
+ * (studio-mixture-marketing/scripts/seed.ts), uruchamiany poza Vite, gdzie import.meta.env nie istnieje.
+ */
+export const isArtykulySprzedazEnabled = (): boolean =>
+  import.meta.env?.VITE_MM_ARTYKULY_SPRZEDAZ === '1';

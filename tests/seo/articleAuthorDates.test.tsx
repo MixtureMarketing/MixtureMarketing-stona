@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ModalProvider } from '../../context/ModalContext';
 import { NotificationProvider } from '../../context/NotificationContext';
 import { LEGACY_ARTICLES } from '../../services/cms/legacyArticles';
+import { artykulySprzedazRoutes } from '../../config/routes';
 import { normalizeTeamMember } from '../../utils/teamMember';
 import { FOUNDER_ID, FOUNDER_LINKEDIN, FOUNDER_NAME } from '../../utils/seo/organizationSchema';
 import { SanityTeamMember } from '../../types/sanity';
@@ -59,7 +60,11 @@ const findArticleLd = async (): Promise<Ld> => {
 const staticArticleRoutes = (): string[] => {
   const src = fs.readFileSync(path.join(ROOT, 'config/routes.tsx'), 'utf-8');
   // Od MIX-1680 nie ma artykułów ukrytych: każdy statyczny artykuł z tras jest w rejestrze dat.
-  return Array.from(src.matchAll(/path: '(\/baza-wiedzy\/[a-z0-9-]+)'/g)).map((m) => m[1]);
+  // Wyjątek: dwa artykuły MIX-1856 za przełącznikiem (w rejestrze tylko przy nim; test: artykulySprzedaz.test.tsx).
+  const zaPrzelacznikiem = new Set(artykulySprzedazRoutes(true).map((r) => r.path));
+  return Array.from(src.matchAll(/path: '(\/baza-wiedzy\/[a-z0-9-]+)'/g))
+    .map((m) => m[1])
+    .filter((p) => !zaPrzelacznikiem.has(p));
 };
 
 beforeEach(() => {

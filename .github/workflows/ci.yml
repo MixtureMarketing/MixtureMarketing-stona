@@ -146,12 +146,13 @@ jobs:
           VITE_MM_BOOKING_EMBED: ${{ steps.target.outputs.target == 'preview' && '1' || '' }} # MIX-1814: terminy pod wynikiem
           VITE_MM_CONFIG_LINK: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
           VITE_MM_CENNIK: ${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '1' || '' }} # MIX-1855/MIX-2077: strona /cennik/ (Preview i produkcja; PR pusty)
+          VITE_MM_ARTYKULY_SPRZEDAZ: ${{ steps.target.outputs.target == 'preview' && '1' || '' }} # MIX-1856: artykuly o SEO
           VITE_MM_CONFIG_PREVIEW: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
           VITE_MM_LEAD_CONFIG: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
           VITE_MM_LIVE_PRICE_BAR: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
           VITE_MM_NEW_CLIENT_TIMELINE: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
           VITE_MM_RESULT_CONTACT: ${{ steps.target.outputs.target == 'preview' && '1' || '' }} # MIX-1815: ekran wyniku i przejscie do kontaktu
-          VITE_MM_CUSTOMAPP_PSYCHON: ${{ steps.target.outputs.target == 'preview' && '1' || '' }} # MIX-1975: PsychON w sekcji dowodu /web-development/custom-app/
+          VITE_MM_CUSTOMAPP_PSYCHON: ${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '1' || '' }} # MIX-1975/MIX-2054: PsychON w sekcji dowodu /web-development/custom-app/ (Preview i produkcja; PR pusty)
           # MIX-1934: klucz strony Turnstile z allowlisty (straznik w vite.config.ts, cel z MM_DEPLOY_TARGET).
           # Klucz testowy Cloudflare "zawsze przechodzi" WYLACZNIE dla preview; main, PR i reszta = produkcyjny.
           # Wycofanie: usunac te dwie linie (build wraca do klucza produkcyjnego z config/turnstileKey.ts).
@@ -163,6 +164,8 @@ jobs:
           VITE_MM_REALIZACJA_AIQP: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
           # MIX-1317: K1 "Os procesu" w sekcjach procesu podstron uslug do akceptacji Jakuba na Preview.
           VITE_MM_PROCESS_TIMELINE: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
+          # MIX-1327: orientacyjna cena w hero strony glownej do akceptacji Jakuba na Preview.
+          VITE_MM_HERO_PRICE: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
         run: npm run build
 
       # MIX-1657: strażnik public/llms.txt (gramatyka linii, adresy tylko z sitemapy po buildzie,

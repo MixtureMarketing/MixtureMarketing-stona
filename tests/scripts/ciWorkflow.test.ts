@@ -68,26 +68,34 @@ const WYCENA_WYLACZONA_NA_PROD = [
 ];
 /** MIX-1275: realizacja AI Q-PLAST w portfolio czeka na akceptację Jakuba: Preview 1, produkcja i PR puste. */
 const REALIZACJA_AIQP_TYLKO_PREVIEW = ['VITE_MM_REALIZACJA_AIQP'];
-/** Wszystkie przełączniki tylko-Preview konfiguratora i realizacji AI Q-PLAST (posortowane jak lista z kodu). */
-const TYLKO_PREVIEW = [...WYCENA_WYLACZONA_NA_PROD, ...REALIZACJA_AIQP_TYLKO_PREVIEW].sort();
-/**
- * Strona /cennik/ (MIX-1855): od MIX-2077 (decyzja Jakuba MIX-2061 pkt 6A, 24.11) Preview 1
- * i produkcja 1, PR (cel none) pusty — wyrażenie WYRAZENIE_PREVIEW_I_PROD.
- */
-const WLACZONE_NA_PROD_BEZ_PR = new Set(['VITE_MM_CENNIK']);
-const WYRAZENIE_PREVIEW_I_PROD =
-  "${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '1' || '' }}";
+/** Artykuły o SEO czekające na akceptację treści (MIX-1856): Preview 1, produkcja i PR puste. */
+const ARTYKULY_WYLACZONE_NA_PROD = ['VITE_MM_ARTYKULY_SPRZEDAZ'];
+/** Wszystkie przełączniki tylko-Preview: konfigurator, AI Q-PLAST, artykuły o SEO (MIX-1856); posortowane. */
+const TYLKO_PREVIEW = [
+  ...WYCENA_WYLACZONA_NA_PROD,
+  ...REALIZACJA_AIQP_TYLKO_PREVIEW,
+  ...ARTYKULY_WYLACZONE_NA_PROD,
+].sort();
 /** Strona główna pod „systemy dedykowane” i AI (MIX-1269 r3): Preview 1, produkcja i PR puste do akceptacji Jakuba. */
 const HOME_SEO_WYLACZONY_NA_PROD = ['VITE_MM_HOME_SEO'];
-/** Wszystkie przełączniki wyłączone na produkcji (kolejność alfabetyczna jak lista z kodu). */
-/** PsychON w sekcji dowodu /web-development/custom-app/ (MIX-1975): Preview 1, produkcja i PR puste. */
-const PSYCHON_WYLACZONY_NA_PROD = ['VITE_MM_CUSTOMAPP_PSYCHON'];
 /** K1 „Oś procesu” w sekcjach procesu podstron usług (MIX-1317): Preview 1, produkcja i PR puste. */
 const PROCES_K1_WYLACZONY_NA_PROD = ['VITE_MM_PROCESS_TIMELINE'];
+/**
+ * Preview 1 i produkcja 1, PR (cel none) pusty — wyrażenie WYRAZENIE_PREVIEW_I_PROD:
+ * - strona /cennik/ (MIX-1855): od MIX-2077 (decyzja Jakuba MIX-2061 pkt 6A, 24.11);
+ * - PsychON w sekcji dowodu /web-development/custom-app/ (MIX-1975): od MIX-2054 (OK Jakuba 24.11).
+ */
+const WLACZONE_NA_PROD_BEZ_PR = new Set(['VITE_MM_CENNIK', 'VITE_MM_CUSTOMAPP_PSYCHON']);
+const WYRAZENIE_PREVIEW_I_PROD =
+  "${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '1' || '' }}";
+/** Orientacyjna cena w hero strony głównej (MIX-1327): Preview 1, produkcja i PR puste do akceptacji Jakuba. */
+const HERO_PRICE_WYLACZONY_NA_PROD = ['VITE_MM_HERO_PRICE'];
+/** Wszystkie przełączniki wyłączone na produkcji (kolejność alfabetyczna jak lista z kodu). */
 const WYLACZONE_NA_PROD = [
+  ...ARTYKULY_WYLACZONE_NA_PROD,
   ...HOME_SEO_WYLACZONY_NA_PROD,
+  ...HERO_PRICE_WYLACZONY_NA_PROD,
   ...PROCES_K1_WYLACZONY_NA_PROD,
-  ...PSYCHON_WYLACZONY_NA_PROD,
   ...WYCENA_WYLACZONA_NA_PROD,
   ...REALIZACJA_AIQP_TYLKO_PREVIEW,
 ].sort();
@@ -148,7 +156,7 @@ function wartoscFlagi(wyrazenie: unknown, cel: string): string {
   if (typeof wyrazenie !== 'string')
     throw new Error(`nieznana postać wyrażenia flagi: ${JSON.stringify(wyrazenie)} (nie napis)`);
   if (wyrazenie === '1') return '1';
-  // MIX-2077: dokładnie dwa cele (kolejność stała), np. preview i prod; inne postacie = błąd.
+  // MIX-2054/MIX-2077: dokładnie dwa cele (kolejność stała), np. preview i prod; inne postacie = błąd.
   const m2 =
     /^\$\{\{ \(steps\.target\.outputs\.target == '(\w+)' \|\| steps\.target\.outputs\.target == '(\w+)'\) && '1' \|\| '' \}\}$/.exec(
       wyrazenie,
@@ -392,7 +400,7 @@ describe('ci.yml: przełączniki VITE_MM_* (MIX-1411: Preview włączone; produk
     for (const f of przelacznikiZKodu()) expect(wartoscFlagi(zmienne[f], 'preview')).toBe('1');
   });
 
-  it('build produkcji i PR: puste poza WLACZONE_NA_PROD (MIX-1465, MIX-1833, MIX-1838); /cennik/ na produkcji, w PR pusty (MIX-2077)', () => {
+  it('build produkcji i PR: puste poza WLACZONE_NA_PROD (MIX-1465, MIX-1833, MIX-1838); /cennik/ (MIX-2077) i PsychON (MIX-2054) na produkcji, w PR puste', () => {
     const zmienne = zmienneBuildu(wczytaj());
     for (const f of przelacznikiZKodu()) {
       const naProd = WLACZONE_NA_PROD.has(f) || WLACZONE_NA_PROD_BEZ_PR.has(f) ? '1' : '';
@@ -536,16 +544,58 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     expect(b).toContain(`${f}: zła wartość na produkcji ("1")`);
     expect(b).toContain(`${f}: zła wartość poza wdrożeniem ("1")`);
   });
-  it.each(PSYCHON_WYLACZONY_NA_PROD)(
-    'MIX-1975: %s (PsychON w sekcji dowodu) włączony na produkcji = naruszenie',
-    (f) => {
+  it('MIX-2054: VITE_MM_CUSTOMAPP_PSYCHON w ci.yml = „Preview 1, produkcja 1, PR pusty”', () => {
+    const wyr = String(zmienneBuildu(wczytaj()).VITE_MM_CUSTOMAPP_PSYCHON);
+    expect(wyr).toBe(WYRAZENIE_PREVIEW_I_PROD);
+    expect(wartoscFlagi(wyr, 'preview')).toBe('1');
+    expect(wartoscFlagi(wyr, 'prod')).toBe('1');
+    expect(wartoscFlagi(wyr, 'none')).toBe('');
+    expect([...WLACZONE_NA_PROD_BEZ_PR]).toEqual(['VITE_MM_CENNIK', 'VITE_MM_CUSTOMAPP_PSYCHON']);
+    expect(WLACZONE_NA_PROD.has('VITE_MM_CUSTOMAPP_PSYCHON')).toBe(false);
+  });
+  it('MIX-2054: przywrócone wyrażenie tylko-Preview dla PsychON (produkcja pusta) = naruszenie', () => {
+    const w = kopia();
+    zmienneBuildu(w).VITE_MM_CUSTOMAPP_PSYCHON = WYRAZENIE_PREVIEW;
+    expect(naruszenia(w)).toEqual(['VITE_MM_CUSTOMAPP_PSYCHON: zła wartość na produkcji ("")']);
+  });
+  it('MIX-2054: PsychON jako stała 1 (włączony też w PR) = naruszenie', () => {
+    const w = kopia();
+    zmienneBuildu(w).VITE_MM_CUSTOMAPP_PSYCHON = '1';
+    expect(naruszenia(w)).toEqual(['VITE_MM_CUSTOMAPP_PSYCHON: zła wartość poza wdrożeniem ("1")']);
+  });
+  it('MIX-2054: PsychON tylko na produkcji (bez Preview) albo z PR zamiast produkcji = naruszenie', () => {
+    const w = kopia();
+    zmienneBuildu(w).VITE_MM_CUSTOMAPP_PSYCHON =
+      "${{ steps.target.outputs.target == 'prod' && '1' || '' }}";
+    expect(naruszenia(w)).toEqual(['VITE_MM_CUSTOMAPP_PSYCHON nie jest włączony w Preview']);
+    const w2 = kopia();
+    zmienneBuildu(w2).VITE_MM_CUSTOMAPP_PSYCHON = WYRAZENIE_PREVIEW_I_PROD.replace(
+      "'prod'",
+      "'none'",
+    );
+    const b = naruszenia(w2);
+    expect(b).toContain('VITE_MM_CUSTOMAPP_PSYCHON: zła wartość na produkcji ("")');
+    expect(b).toContain('VITE_MM_CUSTOMAPP_PSYCHON: zła wartość poza wdrożeniem ("1")');
+  });
+  it('MIX-2054: wyrażenie dwóch celów w innej postaci (spacje, != , trzy cele) = nieznana postać (fail-closed)', () => {
+    for (const wyr of [
+      "${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod')  && '1' || '' }}",
+      "${{ steps.target.outputs.target != 'none' && '1' || '' }}",
+      "${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod' || steps.target.outputs.target == 'none') && '1' || '' }}",
+      "${{ (steps.target.outputs.target == 'preview' || github.ref == 'refs/heads/main') && '1' || '' }}",
+    ]) {
       const w = kopia();
-      zmienneBuildu(w)[f] = '1';
-      const b = naruszenia(w);
-      expect(b).toContain(`${f}: zła wartość na produkcji ("1")`);
-      expect(b).toContain(`${f}: zła wartość poza wdrożeniem ("1")`);
-    },
-  );
+      zmienneBuildu(w).VITE_MM_CUSTOMAPP_PSYCHON = wyr;
+      expect(naruszenia(w).join('|')).toMatch(
+        /VITE_MM_CUSTOMAPP_PSYCHON: nieznana postać wyrażenia/,
+      );
+    }
+  });
+  it('MIX-2054: wyrażenie dwóch celów dla przełącznika wyceny (włącza produkcję) = naruszenie', () => {
+    const w = kopia();
+    zmienneBuildu(w).VITE_MM_LIVE_PRICE_BAR = WYRAZENIE_PREVIEW_I_PROD;
+    expect(naruszenia(w)).toEqual(['VITE_MM_LIVE_PRICE_BAR: zła wartość na produkcji ("1")']);
+  });
   it('MIX-2077: przywrócone wyrażenie tylko-Preview dla /cennik/ (produkcja pusta) = naruszenie', () => {
     const w = kopia();
     zmienneBuildu(w).VITE_MM_CENNIK = WYRAZENIE_PREVIEW;
@@ -623,6 +673,25 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     expect(przelacznikiZKodu()).toContain('VITE_MM_HOME_SEO');
     expect(WLACZONE_NA_PROD.has('VITE_MM_HOME_SEO')).toBe(false);
   });
+  it.each(HERO_PRICE_WYLACZONY_NA_PROD)(
+    'MIX-1327: %s (cena w hero) włączony na produkcji = naruszenie',
+    (f) => {
+      const w = kopia();
+      zmienneBuildu(w)[f] = '1';
+      const b = naruszenia(w);
+      expect(b).toContain(`${f}: zła wartość na produkcji ("1")`);
+      expect(b).toContain(`${f}: zła wartość poza wdrożeniem ("1")`);
+    },
+  );
+  it('MIX-1327: VITE_MM_HERO_PRICE w ci.yml to dokładnie wyrażenie „Preview 1, produkcja i PR puste”', () => {
+    const wyr = String(zmienneBuildu(wczytaj()).VITE_MM_HERO_PRICE);
+    expect(wyr).toBe(WYRAZENIE_PREVIEW);
+    expect(wartoscFlagi(wyr, 'preview')).toBe('1');
+    expect(wartoscFlagi(wyr, 'prod')).toBe('');
+    expect(wartoscFlagi(wyr, 'none')).toBe('');
+    expect(przelacznikiZKodu()).toContain('VITE_MM_HERO_PRICE');
+    expect(WLACZONE_NA_PROD.has('VITE_MM_HERO_PRICE')).toBe(false);
+  });
   it('MIX-2077: VITE_MM_CENNIK w ci.yml = „Preview 1, produkcja 1, PR pusty”', () => {
     const w = wczytaj();
     const wyr = String(zmienneBuildu(w).VITE_MM_CENNIK);
@@ -631,7 +700,7 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     expect(wartoscFlagi(wyr, 'prod')).toBe('1');
     expect(wartoscFlagi(wyr, 'none')).toBe('');
     expect(przelacznikiZKodu()).toContain('VITE_MM_CENNIK');
-    expect([...WLACZONE_NA_PROD_BEZ_PR]).toEqual(['VITE_MM_CENNIK']);
+    expect([...WLACZONE_NA_PROD_BEZ_PR]).toEqual(['VITE_MM_CENNIK', 'VITE_MM_CUSTOMAPP_PSYCHON']);
     expect(WLACZONE_NA_PROD.has('VITE_MM_CENNIK')).toBe(false);
   });
   it('MIX-1855: VITE_MM_CENNIK usunięty z buildu = naruszenie; wyłączony w Preview = naruszenie', () => {
@@ -642,7 +711,7 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     zmienneBuildu(w2).VITE_MM_CENNIK = '';
     expect(naruszenia(w2).join('|')).toMatch(/VITE_MM_CENNIK: nieznana postać wyrażenia/);
   });
-  it('MIX-1838/1896/2077: poza WLACZONE_NA_PROD i /cennik/ (MIX-2077) zostają dokładnie SEO strony głównej (MIX-1269), PsychON (MIX-1975) i konfigurator wyceny (filmy portfolio już na produkcji)', () => {
+  it('MIX-1838/1856/1896/2054/2077: poza WLACZONE_NA_PROD, /cennik/ (MIX-2077) i PsychON (MIX-2054) zostają dokładnie SEO strony głównej (MIX-1269), cena w hero (MIX-1327), artykuły o SEO (MIX-1856) i konfigurator wyceny (filmy portfolio już na produkcji)', () => {
     const inne = przelacznikiZKodu().filter(
       (x) => !WLACZONE_NA_PROD.has(x) && !WLACZONE_NA_PROD_BEZ_PR.has(x),
     );
@@ -661,7 +730,7 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     },
   );
   it('każdy przełącznik spoza WLACZONE_NA_PROD włączony na stałe jest wykrywany', () => {
-    // /cennik/ (MIX-2077) ma '1' na produkcji; jego stałą 1 łapie test „włączony też w PR”.
+    // /cennik/ (MIX-2077) i PsychON (MIX-2054) mają '1' na produkcji; ich stałą 1 łapią testy „włączony też w PR”.
     const inne = przelacznikiZKodu().filter(
       (x) => !WLACZONE_NA_PROD.has(x) && !WLACZONE_NA_PROD_BEZ_PR.has(x),
     );
