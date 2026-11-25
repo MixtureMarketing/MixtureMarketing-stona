@@ -246,12 +246,15 @@ export const TERMS_CONTENT = {
 
 const RODO_ADRES = `${ADRES_ULICA}, ${ADRES_KOD} ${ADRES_MIASTO}`;
 
-// Okresy przechowywania (decyzje właściciela MIX-627 A i MIX-1371 A z 16.11: PDF 30 dni): to samo brzmienie
-// w pkt 6 klauzuli formularzy i w pkt 3 polityki prywatności przy włączonej fladze. Automatyczne kasowanie
-// (PDF po 30 dniach, lead z audytu po 12 miesiącach od audytu bez statusu klienta, MIX-1842): functions/api/audit/_retencja.ts.
+// Okresy przechowywania: to samo brzmienie w pkt 6 klauzuli formularzy i w pkt 3 polityki
+// prywatności przy włączonej fladze. Leady: decyzja właściciela MIX-627 A. Audyt strony:
+// decyzja MIX-1371 A (16.11), zastępuje „PDF 90 dni” z MIX-627; doprecyzowanie MIX-1842 (16.11 10:23):
+// 12 miesięcy od audytu, dane klienta zostają. Automatyczne kasowanie (MIX-1820: PDF po 30 dniach,
+// lead z audytu po 12 miesiącach od audytu bez statusu klienta): functions/api/audit/_retencja.ts.
 const RODO_RETENCJA_LEADY =
   'Dane ze zgłoszenia przechowujemy 12 miesięcy od ostatniego kontaktu, a potem usuwamy lub anonimizujemy.';
-const RODO_RETENCJA_PDF = 'Raport PDF z audytu strony przechowujemy 30 dni.';
+const RODO_RETENCJA_AUDYT =
+  'Raport PDF z audytu strony przechowujemy 30 dni od jego przygotowania, a potem go usuwamy. Dane kontaktowe zostawione przy audycie strony przechowujemy 12 miesięcy od audytu, a potem je usuwamy. Jeśli w tym czasie zostaniesz naszym klientem, Twoich danych po 12 miesiącach nie usuwamy: przechowujemy je przez czas współpracy, a potem tak długo, jak wymagają tego przepisy (np. podatkowe i rachunkowe) lub do przedawnienia roszczeń.';
 
 // Klauzula informacyjna RODO formularzy (MIX-844). Pokazywana tylko przy włączonej fladze
 // VITE_RODO_KLAUZULA=1 (config/flags.ts). Tekst wg dodatku RODO MIX-627, odpowiedzi właściciela 2.11.
@@ -290,7 +293,7 @@ export const RODO_KLAUZULA_CONTENT = {
       },
       {
         title: 'Jak długo przechowujemy dane.',
-        text: `${RODO_RETENCJA_LEADY} ${RODO_RETENCJA_PDF} Techniczne znaczniki ochrony przed nadużyciami (liczniki zapytań, blokady powtórzeń) wygasają same po czasie od jednej godziny do 30 dni.`,
+        text: `${RODO_RETENCJA_LEADY} ${RODO_RETENCJA_AUDYT} Techniczne znaczniki ochrony przed nadużyciami (liczniki zapytań, blokady powtórzeń) wygasają same po czasie od jednej godziny do 30 dni.`,
       },
       {
         title: 'Twoje prawa.',
@@ -365,8 +368,8 @@ export const PRIVACY_POLICY_CONTENT = {
     retention: {
       title: 'Okres przechowywania:',
       text: 'Dane kontaktowe przechowujemy przez okres trwania korespondencji, a następnie do czasu przedawnienia ewentualnych roszczeń (zazwyczaj 3-6 lat) lub do momentu wycofania przez Ciebie zgody.',
-      // Przy fladze VITE_RODO_KLAUZULA=1 (decyzja MIX-627 A: bez okienka zgody, stałe okresy).
-      textRodo: `${RODO_RETENCJA_LEADY} ${RODO_RETENCJA_PDF}`,
+      // Przy fladze VITE_RODO_KLAUZULA=1 (decyzja MIX-627 A: bez okienka zgody, stałe okresy; audyt: MIX-1371 A).
+      textRodo: `${RODO_RETENCJA_LEADY} ${RODO_RETENCJA_AUDYT}`,
     },
   },
   cookies: {

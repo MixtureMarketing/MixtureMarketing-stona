@@ -65,7 +65,7 @@ vi.mock('../../components/common/Seo', () => ({ default: () => null }));
 const STARA_RETENCJA =
   'Dane kontaktowe przechowujemy przez okres trwania korespondencji, a następnie do czasu przedawnienia ewentualnych roszczeń (zazwyczaj 3-6 lat) lub do momentu wycofania przez Ciebie zgody.';
 const NOWA_RETENCJA =
-  'Dane ze zgłoszenia przechowujemy 12 miesięcy od ostatniego kontaktu, a potem usuwamy lub anonimizujemy. Raport PDF z audytu strony przechowujemy 30 dni.';
+  'Dane ze zgłoszenia przechowujemy 12 miesięcy od ostatniego kontaktu, a potem usuwamy lub anonimizujemy. Raport PDF z audytu strony przechowujemy 30 dni od jego przygotowania, a potem go usuwamy. Dane kontaktowe zostawione przy audycie strony przechowujemy 12 miesięcy od audytu, a potem je usuwamy. Jeśli w tym czasie zostaniesz naszym klientem, Twoich danych po 12 miesiącach nie usuwamy: przechowujemy je przez czas współpracy, a potem tak długo, jak wymagają tego przepisy (np. podatkowe i rachunkowe) lub do przedawnienia roszczeń.';
 
 /** Samo ContactStep1 w prawdziwym react-hook-form (bez reszty formularza). */
 const Step1Harness: React.FC = () => {
@@ -208,6 +208,8 @@ describe('MIX-847, flaga wyłączona: formularz jak przed zmianą', () => {
     );
     expect(screen.getByText(STARA_RETENCJA)).toBeInTheDocument();
     expect(container.textContent).not.toContain('12 miesięcy');
+    expect(container.textContent).not.toContain('90 dni');
+    expect(container.textContent).not.toContain('Raport PDF z audytu');
     expect(container.textContent).not.toContain('PDF z audytu strony przechowujemy');
   });
 });
@@ -257,7 +259,7 @@ describe('MIX-847, flaga włączona: bez okienka zgody', () => {
     expect(getContactSchema().safeParse({ email: 'jan@test.pl' }).success).toBe(false);
   });
 
-  it('polityka: pkt 3 podaje 12 miesięcy i 30 dni, bez „wycofania zgody”, zgodnie z klauzulą', () => {
+  it('polityka: pkt 3 podaje 12 miesięcy i okresy audytu (MIX-1371 A), bez „wycofania zgody”, zgodnie z klauzulą', () => {
     const { container } = render(
       <MemoryRouter>
         <PrivacyPolicy />
@@ -269,6 +271,12 @@ describe('MIX-847, flaga włączona: bez okienka zgody', () => {
     const pkt6 = RODO_KLAUZULA_CONTENT.full.items.find((i) => i.title.startsWith('Jak długo'));
     expect(pkt6?.text).toContain(NOWA_RETENCJA);
     expect(PRIVACY_POLICY_CONTENT.data.retention.textRodo).toBe(NOWA_RETENCJA);
+    // MIX-1371 A + MIX-1842: PDF 30 dni (nie 90 z MIX-627), kontakty z audytu 12 miesięcy od audytu, klient zostaje
+    expect(container.textContent).not.toContain('90 dni');
+    expect(screen.getAllByText(/Raport PDF z audytu strony przechowujemy 30 dni/)).toHaveLength(2);
+    expect(screen.getAllByText(/przechowujemy 12 miesięcy od audytu/)).toHaveLength(2);
+    expect(screen.getAllByText(/Jeśli w tym czasie zostaniesz naszym klientem/)).toHaveLength(2);
+    expect(container.textContent).not.toContain('jeśli nie zostaniesz naszym klientem');
   });
 });
 
