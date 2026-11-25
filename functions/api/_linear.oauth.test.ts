@@ -14,7 +14,8 @@ import { d1Sqlite } from '../../tests/helpers/d1Sqlite';
 import { createFakeKV } from '../../tests/helpers/fakeD1';
 
 type Json = Record<string, unknown>;
-type Spec = { status?: number; json?: unknown } | 'timeout' | 'siec' | (() => Promise<Spec>);
+type Spec =
+  { status?: number; json?: unknown } | 'timeout' | 'siec' | 'zepsuta' | (() => Promise<Spec>);
 
 const KLUCZ_API = ['lin_api', 'OSOBISTY', 'TESTOWY'].join('_');
 const ID_PROD = 'app-leady-prod';
@@ -36,6 +37,27 @@ function odpowiedz(s: { status?: number; json?: unknown }) {
     status: s.status ?? 200,
     headers: { 'Content-Type': 'application/json' },
   });
+}
+
+/** MIX-2183: tekst błędu z sekretem, tokenem i treścią odpowiedzi; nic z tego nie trafia do logu. */
+const TRESC_ODPOWIEDZI = ['tresc', 'odpowiedzi', 'oauth', 'NIE', 'LOGOWAC'].join('_');
+const TOKEN_W_BLEDZIE = ['tok', 'z', 'bledu', 'sieci', 'x9'].join('_');
+const komunikatBledu = () => `socket hang up ${SEKRET} ${TOKEN_W_BLEDZIE} ${TRESC_ODPOWIEDZI}`;
+
+/** MIX-2183: fetch zwraca uszkodzony obiekt; odczyt statusu rzuca poza try pobrania (gałąź catch). */
+function zepsutaOdpowiedz(): Response {
+  const rzuc = (): never => {
+    throw new TypeError(komunikatBledu());
+  };
+  return {
+    get ok() {
+      return rzuc();
+    },
+    get status() {
+      return rzuc();
+    },
+    json: () => Promise.reject(new TypeError(komunikatBledu())),
+  } as unknown as Response;
 }
 
 async function rozwin(s: Spec): Promise<Exclude<Spec, () => unknown>> {
@@ -81,7 +103,7 @@ beforeEach(() => {
   logi = [];
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-24T10:00:00Z'));
-  for (const k of ['log', 'warn', 'error', 'info'] as const) {
+  for (const k of ['log', 'warn', 'error', 'info', 'debug', 'trace'] as const) {
     vi.spyOn(console, k).mockImplementation((...a: unknown[]) => {
       logi.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
     });
@@ -112,6 +134,7 @@ beforeEach(() => {
         const s = await rozwin(spec);
         if (s === 'timeout') throw new DOMException('The operation timed out', 'TimeoutError');
         if (s === 'siec') throw new TypeError('fetch failed');
+        if (s === 'zepsuta') return zepsutaOdpowiedz();
         return odpowiedz(s);
       }
       expect(String(url)).toBe('https://api.linear.app/graphql');
@@ -124,7 +147,7 @@ beforeEach(() => {
       if (spec === undefined)
         return odpowiedz({ json: { data: domyslnaGql(body.operationName, body.variables) } });
       const s = await rozwin(spec);
-      if (s === 'timeout' || s === 'siec') throw new TypeError('fetch failed');
+      if (s === 'timeout' || s === 'siec' || s === 'zepsuta') throw new TypeError('fetch failed');
       return odpowiedz(s);
     }),
   );
@@ -696,5 +719,90 @@ describe('forma 11: token bez write → błąd zapisu w logu, lead w bazie', () 
     });
     expect(logi.join('\n')).toContain('errors:FORBIDDEN');
     expect(tokWyw).toHaveLength(1);
+  });
+});
+
+// MIX-2183 (uwaga U1/R10 weryfikatora MIX-2078): gałąź catch w tokenAplikacji.
+describe('MIX-2183: wyjątek przy pobraniu tokenu (gałąź catch) → tylko nazwa błędu w logu', () => {
+  const zakazane = () => [
+    SEKRET,
+    ID_PROD,
+    KLUCZ_API,
+    TOKEN_W_BLEDZIE,
+    TRESC_ODPOWIEDZI,
+    'socket hang up',
+    'tok_aplikacji',
+  ];
+  const wszystko = (db: Db) =>
+    [logi.join('\n'), JSON.stringify(db.prepare('SELECT * FROM linear_leady').all())].join('\n');
+
+  it('(−) błąd sieci poza try pobrania: log linear:oauth-wyjatek TypeError, bez sekretu, tokenu i treści; klucz osobisty niewysłany', async () => {
+    const { env, db, kv } = srodowisko({ LINEAR_API_KEY: KLUCZ_API });
+    const lead = dodajLead(db);
+    tokKolejka = ['zepsuta'];
+    await zglosLead(env, lead.id);
+
+    expect(tokWyw).toHaveLength(1);
+    // Komplet danych aplikacji wygrywa z LINEAR_API_KEY (K4): po wyjątku klucz nie idzie do Lineara.
+    expect(gqlWyw).toHaveLength(0);
+    const wyj = logi.filter((l) => l.startsWith('linear:oauth-wyjatek'));
+    expect(wyj).toEqual(['linear:oauth-wyjatek TypeError']);
+    expect(logi.join('\n')).not.toContain('linear:blad-wewnetrzny');
+    expect(maLead(db, lead.id)).toBe(true);
+    expect(wiersz(db, lead.id)).toMatchObject({
+      stan: 'kolejka',
+      proby: 1,
+      ostatni_blad: 'oauth:wyjatek',
+    });
+    expect(kluczeTokenu(kv)).toHaveLength(0);
+    for (const t of zakazane()) expect(wszystko(db)).not.toContain(t);
+  });
+
+  it('(−) wyjątek liczenia klucza KV (crypto): nazwa błędu w logu, komunikat z sekretem nie', async () => {
+    const { env } = srodowisko({ LINEAR_API_KEY: KLUCZ_API });
+    const blad = new Error(komunikatBledu());
+    blad.name = 'OperationError';
+    vi.spyOn(crypto.subtle, 'digest').mockRejectedValueOnce(blad);
+    const w = await tokenAplikacji(env, Date.now() + 10_000);
+    expect(w).toEqual({ ok: false, blad: 'oauth:wyjatek' });
+    expect(tokWyw).toHaveLength(0);
+    expect(logi).toEqual(['linear:oauth-wyjatek OperationError']);
+  });
+
+  it('(−) wyjątek nie-Error (tekst z sekretem): log linear:oauth-wyjatek nieznany', async () => {
+    const { env } = srodowisko();
+    vi.spyOn(crypto.subtle, 'digest').mockRejectedValueOnce(komunikatBledu());
+    const w = await tokenAplikacji(env, Date.now() + 10_000);
+    expect(w).toEqual({ ok: false, blad: 'oauth:wyjatek' });
+    expect(logi).toEqual(['linear:oauth-wyjatek nieznany']);
+  });
+
+  // Stan na 993ce2a (uwaga w RAPORT-MIX-2183): wyjątek w odnow() pomija kvDelete blokady, więc
+  // blokada zostaje w KV do swojego `do` (30 s). Lead nie ginie: oauth:blokada bez kary, kolejka.
+  it('(−) zaraz po wyjątku blokada odnowienia zostaje w KV: oauth:blokada bez kary, zero pobrań', async () => {
+    const { env, db } = srodowisko({ LINEAR_API_KEY: KLUCZ_API });
+    tokKolejka = ['zepsuta'];
+    await zglosLead(env, dodajLead(db).id);
+    _resetPamieciTokenu();
+    const w = await tokenAplikacji(env, Date.now() + 10_000);
+    expect(w).toEqual({ ok: false, blad: 'oauth:blokada', bezKary: true });
+    expect(tokWyw).toHaveLength(1);
+    expect(gqlWyw).toHaveLength(0);
+  });
+
+  it('(+) bliźniak: po wyjątku i wygaśnięciu blokady (31 s) następne wywołanie pobiera token i wysyła z Bearer', async () => {
+    const { env, db } = srodowisko({ LINEAR_API_KEY: KLUCZ_API });
+    const a = dodajLead(db);
+    tokKolejka = ['zepsuta'];
+    await zglosLead(env, a.id);
+    expect(wiersz(db, a.id)?.ostatni_blad).toBe('oauth:wyjatek');
+
+    vi.setSystemTime(Date.now() + 31_000);
+    const b = dodajLead(db);
+    await zglosLead(env, b.id);
+    expect(tokWyw).toHaveLength(2);
+    expect(gqlWyw.length).toBeGreaterThan(0);
+    expect(gqlWyw.every((g) => g.auth === `Bearer ${tokenNr(1)}`)).toBe(true);
+    expect(wiersz(db, b.id)).toMatchObject({ stan: 'wyslany', ostatni_blad: null });
   });
 });
