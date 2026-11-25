@@ -22,6 +22,7 @@ import { denialResponse, envInt, gateCaptcha, gateLimits, strictBump } from '../
 import { zglosLeadWTle, type LinearEnv } from '../_linear';
 import { markTestMode, turnstileMode } from '../_shared/turnstileMode';
 import { sprawdzTekst } from '../_shared/limity';
+import { czytajSkrotAudytu } from './_skrotAudytu';
 
 interface Env extends LinearEnv {
   DB: D1Database;
@@ -179,6 +180,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
     }
   }
 
+  // MIX-2194: skrót wyniku audytu dla Lineara wyłącznie z wyniku policzonego przez serwer
+  // (KV, klucz jak w run_audit, adres znormalizowany tak samo). Pola formularza (score, nazwa)
+  // nie wchodzą do skrótu. Brak/awaria/wynik częściowy = null, lead zapisuje się jak dotąd.
+  const audyt = await czytajSkrotAudytu(env.CACHE, url);
+
   const id = crypto.randomUUID();
   try {
     await env.DB.prepare(
@@ -192,7 +198,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
         companyName || null,
         url,
         url,
-        JSON.stringify({ score, pdf_key: r2Key }),
+        JSON.stringify({ score, pdf_key: r2Key, ...(audyt ? { audyt } : {}) }),
       )
       .run();
   } catch (e) {

@@ -488,17 +488,25 @@ describe('opisZadania', () => {
     expect(opisZadania(baza({ budget: 'enterprise' }))).toContain('powyżej 50 000 PLN');
   });
 
-  it('audyt: wynik, adres strony i klucz R2; kalkulator: widełki i odpowiedzi', () => {
+  it('audyt: wynik, adres strony, PDF bez klucza R2 (MIX-2194); kalkulator: widełki i odpowiedzi', () => {
+    const r2 = 'audit/1764091070123_3f2a9c1e-8b7d-4e6a-9f01-2c3d4e5f6a7b.pdf';
     const a = opisZadania(
       baza({
         source: 'audit',
         website: 'https://inna.pl',
-        details: JSON.stringify({ score: 61, pdf_key: 'audit/abc.pdf' }),
+        details: JSON.stringify({ score: 61, pdf_key: r2 }),
       }),
     );
     expect(a).toContain('**Wynik audytu:** 61/100');
     expect(a).toContain('**Adres strony:** https://inna.pl');
-    expect(a).toContain('audit/abc.pdf');
+    expect(a).toContain('**Raport PDF:** zapisany (usuwany po 30 dniach)');
+    for (const czesc of [r2, 'audit/', '1764091070123', '3f2a9c1e', 'klucz R2'])
+      expect(a).not.toContain(czesc);
+    // bez PDF (pdf_key null albo pusty) — bez linii o raporcie
+    for (const pdf_key of [null, ''])
+      expect(
+        opisZadania(baza({ source: 'audit', details: JSON.stringify({ score: 61, pdf_key }) })),
+      ).not.toContain('Raport PDF');
     const k = opisZadania(
       baza({
         source: 'calculator',
