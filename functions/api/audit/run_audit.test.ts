@@ -1,6 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { onRequestPost, TIMEOUTS_MS, PSI_RETRY_DELAY_MS, psiErrorReason } from './run_audit';
-import { safeHttpUrl, sha256Hex } from '../_shared/security';
+import {
+  onRequestPost,
+  TIMEOUTS_MS,
+  PSI_RETRY_DELAY_MS,
+  psiErrorReason,
+  isMissingAlt,
+  isStructuredDataType,
+} from './run_audit';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { safeHttpUrl } from '../_shared/security';
+import { AUDIT_CACHE_PREFIX, auditCacheKey } from '../_shared/auditCache';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
 
 type Handler = (ctx: never) => Promise<Response>;
@@ -32,6 +42,9 @@ let fetchMock: ReturnType<typeof vi.fn>;
 let dns: Record<string, string[] | 'FAIL'>;
 // Odpowiedzi scrape per URL (przekierowania); brak wpisu = strona HTML 200.
 let pages: Record<string, { status: number; location?: string }>;
+// Treść strony zwracana przez scrape (MIX-2200: fragmenty prawdziwych stron).
+const DEFAULT_HTML = '<html><title>Firma</title></html>';
+let scrapeHtml = DEFAULT_HTML;
 
 function respond(kind: 'scrape' | 'psi' | 'places', init?: RequestInit): Promise<Response> {
   const b = behaviour[kind];
@@ -46,10 +59,7 @@ function respond(kind: 'scrape' | 'psi' | 'places', init?: RequestInit): Promise
       s?.addEventListener('abort', () => rej(s.reason));
     });
   }
-  const body =
-    kind === 'scrape'
-      ? '<html><title>Firma</title></html>'
-      : JSON.stringify(kind === 'psi' ? PSI_OK : PLACES_OK);
+  const body = kind === 'scrape' ? scrapeHtml : JSON.stringify(kind === 'psi' ? PSI_OK : PLACES_OK);
   return Promise.resolve(new Response(body, { status: 200 }));
 }
 
@@ -80,6 +90,7 @@ beforeEach(() => {
   behaviour = { scrape: 'ok', psi: 'ok', places: 'ok' };
   dns = {};
   pages = {};
+  scrapeHtml = DEFAULT_HTML;
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     if (u.includes('challenges.cloudflare.com')) {
@@ -130,18 +141,18 @@ async function run(
   return { res, json: await res.json(), kv };
 }
 
-const cachedKeys = (kv: KV) => [...kv.store.keys()].filter((k) => k.startsWith('v8_live_'));
+const cachedKeys = (kv: KV) => [...kv.store.keys()].filter((k) => k.startsWith(AUDIT_CACHE_PREFIX));
 
 /** KV, w którym padają tylko zapisy/odczyty cache wyników (liczniki bramki działają). */
 function kvCacheFails(mode: 'put' | 'get'): KV {
   const kv = createFakeKV();
   const { get, put } = kv;
   kv.get = async (k: string, t?: 'json' | 'text') => {
-    if (mode === 'get' && k.startsWith('v8_live_')) throw new Error('KV GET failed');
+    if (mode === 'get' && k.startsWith(AUDIT_CACHE_PREFIX)) throw new Error('KV GET failed');
     return get(k, t);
   };
   kv.put = async (k: string, v: string) => {
-    if (mode === 'put' && k.startsWith('v8_live_')) throw new Error('KV PUT failed: 429');
+    if (mode === 'put' && k.startsWith(AUDIT_CACHE_PREFIX)) throw new Error('KV PUT failed: 429');
     return put(k, v);
   };
   return kv;
@@ -235,7 +246,7 @@ describe('audit/run_audit — odporność na awarie źródeł', () => {
 const TEST_URL = 'https://firma.pl';
 async function seedCache(kv: KV, value: unknown) {
   const normalized = safeHttpUrl(TEST_URL) as string;
-  kv.store.set(`v8_live_${await sha256Hex(normalized)}`, JSON.stringify(value));
+  kv.store.set(await auditCacheKey(normalized), JSON.stringify(value));
 }
 const CACHED = {
   client: {
@@ -263,7 +274,7 @@ async function kvStale(value: unknown): Promise<KV> {
   // Pierwszy odczyt KAŻDEGO klucza cache zawodzi (dla każdego adresu osobno).
   const seen = new Set<string>();
   kv.get = async (k: string, t?: 'json' | 'text') => {
-    if (k.startsWith('v8_live_') && !seen.has(k)) {
+    if (k.startsWith(AUDIT_CACHE_PREFIX) && !seen.has(k)) {
       seen.add(k);
       throw new Error('KV GET failed');
     }
@@ -856,5 +867,161 @@ describe('audit/run_audit — status PSI w logach i jedno ponowienie (MIX-1826)'
     expect(psiErrorReason('url ?key=obcyKlucz123&x=1 &key=drugiKlucz456 koniec', 'k1')).toBe(
       'url ?key=[klucz]&x=1 &key=[klucz] koniec',
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// MIX-2200: schema.org (ld+json) i alt="" w scrape.
+// HTMLRewriter działa tylko w Workers — MiniRewriter wywołuje handlery `element` dla
+// selektorów będących gołą nazwą tagu (img, script, „h1, h2, h3”), z getAttribute jak
+// w lol-html: brak atrybutu → null, goły atrybut lub "" → ''.
+type ElHandler = {
+  element?: (e: {
+    tagName: string;
+    getAttribute(n: string): string | null;
+    onEndTag(f: () => void): void;
+  }) => void;
+};
+class MiniRewriter {
+  private handlers: Array<{ tags: string[]; h: ElHandler }> = [];
+  on(sel: string, h: ElHandler) {
+    this.handlers.push({ tags: sel.split(',').map((s) => s.trim().toLowerCase()), h });
+    return this;
+  }
+  // Jak w Workers: transform zwraca Response od razu, handlery biegną przy czytaniu ciała.
+  transform(res: Response) {
+    const run = (html: string) => this.dispatch(html);
+    const stream = new ReadableStream<Uint8Array>({
+      async start(c) {
+        const html = await res.text();
+        run(html);
+        c.enqueue(new TextEncoder().encode(html));
+        c.close();
+      },
+    });
+    return new Response(stream);
+  }
+  private dispatch(html: string) {
+    // Komentarze HTML to nie elementy (lol-html ich nie dopasowuje do selektorów).
+    const body = html.replace(/<!--[\s\S]*?-->/g, '');
+    for (const m of body.matchAll(/<([a-zA-Z][a-zA-Z0-9]*)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/g)) {
+      const tag = m[1].toLowerCase();
+      const attrs = new Map<string, string>();
+      for (const a of m[2].matchAll(
+        /([^\s=/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g,
+      )) {
+        attrs.set(a[1].toLowerCase(), a[2] ?? a[3] ?? a[4] ?? '');
+      }
+      const el = {
+        tagName: tag,
+        getAttribute: (n: string) => attrs.get(n.toLowerCase()) ?? null,
+        onEndTag: () => {},
+      };
+      for (const { tags, h } of this.handlers) if (tags.includes(tag)) h.element?.(el);
+    }
+  }
+}
+const fixture = (name: string) =>
+  readFileSync(resolve(__dirname, '../../../tests/fixtures/mix2200', name), 'utf8');
+
+describe('audit/run_audit — schema.org i ALT (MIX-2200)', () => {
+  beforeEach(() => vi.stubGlobal('HTMLRewriter', MiniRewriter));
+
+  it('isStructuredDataType: ld+json w różnej wielkości liter i z parametrami; inne typy nie', () => {
+    for (const t of [
+      'application/ld+json',
+      'Application/LD+JSON',
+      '  application/ld+json  ',
+      'application/ld+json; charset=utf-8',
+    ]) {
+      expect(isStructuredDataType(t), t).toBe(true);
+    }
+    for (const t of [
+      null,
+      '',
+      'application/json',
+      'text/javascript',
+      'application/ld+jsonx',
+      'x-application/ld+json',
+    ]) {
+      expect(isStructuredDataType(t), String(t)).toBe(false);
+    }
+  });
+
+  it('isMissingAlt: brak atrybutu → brak opisu; "" i opis → nie', () => {
+    expect(isMissingAlt(null)).toBe(true);
+    expect(isMissingAlt('')).toBe(false);
+    expect(isMissingAlt('opis')).toBe(false);
+  });
+
+  it('strona z ld+json (atrybuty dodatkowe, wielkie litery) → schema_org true', async () => {
+    scrapeHtml =
+      '<html><script data-rh="true" TYPE="Application/LD+JSON">{}</script><h1>A</h1></html>';
+    const { json } = await run();
+    expect(json.data.client.tech.schema_org).toBe(true);
+  });
+
+  it('strona bez ld+json (inne skrypty) → schema_org false', async () => {
+    scrapeHtml =
+      '<html><script type="application/json">{}</script><script src="/a.js"></script></html>';
+    const { json } = await run();
+    expect(json.data.client.tech.schema_org).toBe(false);
+  });
+
+  it('scrape nieudany → schema_org nieobecne (nie „false”)', async () => {
+    behaviour.scrape = 'reject';
+    const { json } = await run();
+    expect(json.data.client.partial).toBe(true);
+    expect('schema_org' in json.data.client.tech).toBe(false);
+  });
+
+  it('obrazki: bez alt liczony, alt="" / goły alt / alt="opis" nie; images_count bez zmian', async () => {
+    scrapeHtml =
+      '<html><img src="/a.png"><img src="/b.png" alt=""><img src="/c.png" alt>' +
+      '<img src="/d.png" alt="opis"><img data-src="/e.png"></html>';
+    const { json } = await run();
+    const c = json.data.client;
+    expect(c.content.images_count).toBe(5);
+    expect(c.content.images_no_alt).toBe(2);
+    expect(c.content.details.images_missing_alt).toEqual(['/a.png', '/e.png']);
+    expect(c.audit_results.NO_ALTS).toBe(true);
+  });
+
+  it('tylko alt="" → bez kary NO_ALTS, wynik o 5 pkt wyższy niż z jednym brakiem alt', async () => {
+    scrapeHtml = '<html><h1>A</h1><img src="/a.png" alt=""></html>';
+    const ok = (await run(createFakeKV(), {}, { ip: '1.1.1.1' })).json.data.client;
+    scrapeHtml = '<html><h1>A</h1><img src="/a.png"></html>';
+    const bad = (await run(createFakeKV(), {}, { ip: '1.1.1.2' })).json.data.client;
+    expect(ok.audit_results.NO_ALTS).toBeUndefined();
+    expect(bad.audit_results.NO_ALTS).toBe(true);
+    expect(ok.total_score - bad.total_score).toBe(5);
+  });
+
+  it('świadek mixturemarketing.pl: schema TAK, 7 obrazków, 0 bez alt, bez NO_ALTS', async () => {
+    scrapeHtml = fixture('mixturemarketing-home.html');
+    const c = (await run()).json.data.client;
+    expect(c.tech.schema_org).toBe(true);
+    expect(c.content.images_count).toBe(7);
+    expect(c.content.images_no_alt).toBe(0);
+    expect(c.audit_results.NO_ALTS).toBeUndefined();
+  });
+
+  it('świadek biznesowefilmy.pl: schema TAK (2 bloki ld+json bez dodatkowych atrybutów)', async () => {
+    scrapeHtml = fixture('biznesowefilmy-home.html');
+    const c = (await run()).json.data.client;
+    expect(c.tech.schema_org).toBe(true);
+    expect(c.content.images_no_alt).toBe(0);
+  });
+
+  it('klucz cache v9: stary wpis v8 z błędnym wynikiem nie wraca, nowy zapis idzie pod v9_live_', async () => {
+    expect(AUDIT_CACHE_PREFIX).toBe('v9_live_');
+    const kv = createFakeKV();
+    const normalized = safeHttpUrl(TEST_URL) as string;
+    const v8 = (await auditCacheKey(normalized)).replace(AUDIT_CACHE_PREFIX, 'v8_live_');
+    kv.store.set(v8, JSON.stringify({ client: { url: TEST_URL, total_score: 1 } }));
+    const { json } = await run(kv);
+    expect(json.source).toBeUndefined();
+    expect(json.data.client.total_score).not.toBe(1);
+    expect(kv.store.has(await auditCacheKey(normalized))).toBe(true);
   });
 });

@@ -29,6 +29,7 @@ export interface AuditResult {
       pixel: boolean;
       analytics: boolean;
       ssl: boolean;
+      // Z run_audit (ld+json w HTML). Brak pola = nie zmierzono (scrape nieudany, MIX-2200).
       schema_org?: boolean;
       favicon?: boolean;
       is_ecommerce?: boolean;

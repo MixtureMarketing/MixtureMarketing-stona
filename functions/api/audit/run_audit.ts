@@ -18,7 +18,8 @@
  * przekierowaniami ręcznie, każdy skok sprawdzany allowlistą (_shared/publicUrl).
  */
 
-import { safeHttpUrl, sha256Hex } from '../_shared/security';
+import { safeHttpUrl } from '../_shared/security';
+import { auditCacheKey } from '../_shared/auditCache';
 import { serverError } from '../_shared/errors';
 import { kvGetJson, kvPut } from '../_shared/kv';
 import { denialResponse, envInt, gateCaptcha, gateLimits } from '../_shared/publicGate';
@@ -138,9 +139,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     );
     if (!captcha.ok) return denialResponse(captcha);
 
-    // v8 — klucz to pełny SHA-256 URL (v7 brał 40 znaków base64, więc różne adresy
-    // ze wspólnym początkiem dzieliły wpis cache i dostawały cudzy wynik).
-    const cacheKey = `v8_live_${await sha256Hex(normalizedUrl)}`;
+    // Prefiks i historia wersji klucza: _shared/auditCache (wspólne z MIX-2194).
+    const cacheKey = await auditCacheKey(normalizedUrl);
 
     // Cache: błąd odczytu = brak trafienia (dalej i tak obowiązują liczniki fail-closed).
     const cached = await kvGetJson<any>(env.CACHE, cacheKey);
@@ -286,6 +286,19 @@ function unsafeUrl(e: unknown): Response {
 
 const errText = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 
+/**
+ * Opisu obrazka brakuje tylko, gdy NIE MA atrybutu alt. `alt=""` (także goły `alt`)
+ * to obrazek dekoracyjny — poprawny wg WCAG (H67), bez kary NO_ALTS (MIX-2200).
+ */
+export function isMissingAlt(alt: string | null): boolean {
+  return alt === null;
+}
+
+/** `<script type="application/ld+json">` — dane strukturalne schema.org (wielkość liter, parametry). */
+export function isStructuredDataType(type: string | null): boolean {
+  return type !== null && /^\s*application\/ld\+json\s*(;.*)?$/i.test(type);
+}
+
 /** Pusty wynik scrape'a, gdy strona była niedostępna (wynik częściowy). */
 function emptyScrape(url: string): ScrapeResult {
   return {
@@ -307,7 +320,15 @@ function emptyScrape(url: string): ScrapeResult {
 
 interface ScrapeResult {
   seo: { title: string; h1: string; description: string; og_tags: boolean };
-  tech: { gtm: boolean; pixel: boolean; analytics: boolean; ssl: boolean; cms: string[] };
+  tech: {
+    gtm: boolean;
+    pixel: boolean;
+    analytics: boolean;
+    ssl: boolean;
+    cms: string[];
+    // Brak pola = nie zmierzono (scrape nieudany); PDF pokazuje wtedy „nie zmierzono”.
+    schema_org?: boolean;
+  };
   social: Record<string, boolean>;
   content: {
     images_count: number;
@@ -343,7 +364,14 @@ async function scrapePage(url: string): Promise<ScrapeResult> {
   const social: Record<string, boolean> = { og_tags: false };
   const result: ScrapeResult = {
     seo: { title: '', h1: '', description: '', og_tags: false },
-    tech: { gtm: false, pixel: false, analytics: false, ssl: url.startsWith('https'), cms: [] },
+    tech: {
+      gtm: false,
+      pixel: false,
+      analytics: false,
+      ssl: url.startsWith('https'),
+      cms: [],
+      schema_org: false,
+    },
     social,
     content: {
       images_count: 0,
@@ -444,7 +472,7 @@ async function scrapePage(url: string): Promise<ScrapeResult> {
     .on('img', {
       element(e) {
         result.content.images_count++;
-        if (!e.getAttribute('alt')) {
+        if (isMissingAlt(e.getAttribute('alt'))) {
           result.content.images_no_alt++;
           const src = e.getAttribute('src') || e.getAttribute('data-src') || '';
           if (src && result.content.details.images_missing_alt.length < 30) {
@@ -455,6 +483,7 @@ async function scrapePage(url: string): Promise<ScrapeResult> {
     })
     .on('script', {
       element(e) {
+        if (isStructuredDataType(e.getAttribute('type'))) result.tech.schema_org = true;
         const src = e.getAttribute('src') || '';
         if (src.includes('gtm.js') || src.includes('googletagmanager')) result.tech.gtm = true;
         if (src.includes('fbevents.js') || src.includes('connect.facebook'))
