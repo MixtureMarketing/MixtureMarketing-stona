@@ -14,13 +14,13 @@ export interface IndustryContextLink {
 
 export const INDUSTRY_CONTEXT_LINKS: Record<string, IndustryContextLink> = {
   'gabinety-psychologiczne-i-psychoterapia': {
-    to: '/abonament/professional/',
-    anchor: 'strona w abonamencie dla gabinetu, zgodna z RODO',
+    to: '/web-development/corporate/',
+    anchor: 'strona firmowa dla gabinetu, zgodna z RODO',
     lead: 'Zobacz też: ',
   },
   'prawo-finanse': {
-    to: '/abonament/professional/',
-    anchor: 'strona w abonamencie dla kancelarii',
+    to: '/web-development/corporate/',
+    anchor: 'strona firmowa dla kancelarii',
     lead: 'Zobacz też: ',
   },
 };

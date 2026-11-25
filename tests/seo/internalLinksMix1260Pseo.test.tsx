@@ -1,6 +1,6 @@
 /**
  * MIX-1260 (wiersze 14 i 15): PseoIndustryContent renderuje link kontekstowy do
- * /abonament/professional/ tylko dla dwóch branż z mapy INDUSTRY_CONTEXT_LINKS.
+ * /web-development/corporate/ tylko dla dwóch branż z mapy INDUSTRY_CONTEXT_LINKS.
  */
 import React from 'react';
 import { render, screen } from '@testing-library/react';
@@ -34,26 +34,29 @@ const renderIndustry = (slug: string | { current: string }) =>
     </MemoryRouter>,
   );
 
+// MIX-2202: /abonament/professional/ usunięta w MIX-1849, cel linku to strona firmowa.
+const CEL = '/web-development/corporate/';
+
 const hrefsTo = (container: HTMLElement, href: string) =>
   Array.from(container.querySelectorAll('a')).filter((a) => a.getAttribute('href') === href);
 
-describe('PseoIndustryContent — link do /abonament/professional/', () => {
+describe('PseoIndustryContent — link do /web-development/corporate/', () => {
   it.each([
-    ['gabinety-psychologiczne-i-psychoterapia', 'strona w abonamencie dla gabinetu, zgodna z RODO'],
-    ['prawo-finanse', 'strona w abonamencie dla kancelarii'],
+    ['gabinety-psychologiczne-i-psychoterapia', 'strona firmowa dla gabinetu, zgodna z RODO'],
+    ['prawo-finanse', 'strona firmowa dla kancelarii'],
   ])('slug %s → link z anchorem "%s"', (slug, anchor) => {
     const { container } = renderIndustry(slug);
-    const links = hrefsTo(container, '/abonament/professional/');
+    const links = hrefsTo(container, CEL);
     expect(links).toHaveLength(1);
     expect(links[0].textContent).toBe(anchor);
     expect(screen.getByRole('link', { name: anchor })).toBeInTheDocument();
   });
 
   it.each(['medycyna', 'usugi-b2b', 'e-commerce'])(
-    'slug %s → brak linku do /abonament/professional/',
+    'slug %s → brak linku do /web-development/corporate/',
     (slug) => {
       const { container } = renderIndustry(slug);
-      expect(hrefsTo(container, '/abonament/professional/')).toHaveLength(0);
+      expect(hrefsTo(container, CEL)).toHaveLength(0);
     },
   );
 });
@@ -61,14 +64,14 @@ describe('PseoIndustryContent — link do /abonament/professional/', () => {
 describe('PseoIndustryContent — postać sluga', () => {
   it('slug jako obiekt { current } też daje link', () => {
     const { container } = renderIndustry({ current: 'prawo-finanse' });
-    expect(hrefsTo(container, '/abonament/professional/')).toHaveLength(1);
+    expect(hrefsTo(container, CEL)).toHaveLength(1);
   });
 
   it.each(['', 'constructor', 'toString'])(
     'slug %j → brak linku (bez kluczy prototypu)',
     (slug) => {
       const { container } = renderIndustry(slug);
-      expect(hrefsTo(container, '/abonament/professional/')).toHaveLength(0);
+      expect(hrefsTo(container, CEL)).toHaveLength(0);
     },
   );
 });

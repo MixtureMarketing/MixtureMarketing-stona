@@ -415,7 +415,13 @@ const AgencjaInteraktywnaRzeszow: React.FC = () => {
                   </li>
                   <li className="flex gap-2">
                     <CheckCircle2 size={18} className="text-success flex-shrink-0 mt-0.5" />
-                    <span>Kancelarie prawne, gabinety medyczne, fizjoterapia</span>
+                    <span>
+                      Kancelarie prawne,{' '}
+                      <Link to="/branza/medycyna/" className="text-secondary hover:underline">
+                        gabinety medyczne
+                      </Link>
+                      , fizjoterapia
+                    </span>
                   </li>
                   <li className="flex gap-2">
                     <CheckCircle2 size={18} className="text-success flex-shrink-0 mt-0.5" />

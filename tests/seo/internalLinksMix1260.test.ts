@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INDUSTRY_CONTEXT_LINKS } from '../../data/industryContextLinks';
+import { routes } from '../../routes.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -57,22 +58,18 @@ const LINKS: [string, string, string, string][] = [
     'strony dla firm usługowych B2B',
   ],
   [
-    'A09-16',
-    'components/articles/IleKosztujeStronaRzeszowArticle.tsx',
-    '/abonament/vs-wix/',
-    'porównanie z abonamentem Wix',
-  ],
-  [
     'A09-17',
     'components/pages/GoogleAds.tsx',
     '/baza-wiedzy/google-ads-skalowanie-budzetu/',
     'skalować budżet Google Ads',
   ],
+  // A09-16 (/abonament/vs-wix/) i strona A09-19 (/abonament/professional/) usunięte w MIX-1849:
+  // A09-16 opuszczony, link A09-19 przeniesiony do strony agencji (MIX-2202).
   [
     'A09-19',
-    'components/pages/abonament/Professional.tsx',
+    'components/pages/AgencjaInteraktywnaRzeszow.tsx',
     '/branza/medycyna/',
-    'strony dla gabinetów lekarskich i stomatologicznych',
+    'gabinety medyczne',
   ],
   // A10 — /audyt-360/ i /wycena/ w treści 4 stron usług
   ['A10-seo-audyt', 'components/pages/MarketingSeo.tsx', '/audyt-360/', 'audyt SEO i UX'],
@@ -99,10 +96,10 @@ const LINKS: [string, string, string, string][] = [
 const INDUSTRY_EXPECTED: [string, string, string][] = [
   [
     'gabinety-psychologiczne-i-psychoterapia',
-    '/abonament/professional/',
-    'strona w abonamencie dla gabinetu, zgodna z RODO',
+    '/web-development/corporate/',
+    'strona firmowa dla gabinetu, zgodna z RODO',
   ],
-  ['prawo-finanse', '/abonament/professional/', 'strona w abonamencie dla kancelarii'],
+  ['prawo-finanse', '/web-development/corporate/', 'strona firmowa dla kancelarii'],
 ];
 
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -130,6 +127,18 @@ describe('MIX-1260: linki kontekstowe w treści (A09 + A10)', () => {
     expect(Object.keys(INDUSTRY_CONTEXT_LINKS).sort()).toEqual(
       INDUSTRY_EXPECTED.map(([slug]) => slug).sort(),
     );
+  });
+
+  // MIX-2202: po MIX-1849 żaden link MIX-1260 nie może prowadzić do usuniętej strony
+  // (/abonament/*, /strona-w-abonamencie/ itd.) — cel musi być żywą trasą z routes.js
+  // albo stroną branży /branza/<slug>/ z CMS.
+  it.each([
+    ...LINKS.map(([id, , href]) => [id, href] as const),
+    ...Object.entries(INDUSTRY_CONTEXT_LINKS).map(([slug, l]) => [`branża ${slug}`, l.to] as const),
+  ])('%s: cel %s to istniejąca trasa', (_id, href) => {
+    expect(href).not.toMatch(/abonament|abonamenc/);
+    const live = (routes as string[]).includes(href) || /^\/branza\/[a-z0-9-]+\/$/.test(href);
+    expect(live, `${href} nie ma trasy w routes.js`).toBe(true);
   });
 
   it('PseoIndustryContent renderuje link z mapy przez <Link to={contextLink.to}>', () => {
