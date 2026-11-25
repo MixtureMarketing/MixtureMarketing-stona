@@ -320,8 +320,85 @@ function listaPol(src: Json, pomin: (k: string) => boolean, max: number): string
   return out;
 }
 
+/**
+ * MIX-2195 (LEA-17): polskie etykiety pytań kalkulatora. Jedno źródło: tabela `est_questions`
+ * (seed `migrations/seed/questions.sql`), z której kalkulator bierze pytania i opcje. Bez drugiej,
+ * ręcznie kopiowanej listy w tym module.
+ */
+export interface PytanieKalkulatora {
+  tekst: string;
+  typ: string;
+  /** wartość opcji → polska etykieta (select/multiselect). */
+  opcje: Map<string, string>;
+}
+export type PytaniaKalkulatora = Map<string, PytanieKalkulatora>;
+
+/** Wiersze `est_questions` → mapa kod → pytanie. Zły wiersz albo zły JSON opcji pomijany bez błędu. */
+export function pytaniaZWierszy(wiersze: unknown[]): PytaniaKalkulatora {
+  const out: PytaniaKalkulatora = new Map();
+  for (const w of wiersze) {
+    if (!jestObj(w)) continue;
+    const { code, text, answer_type, options_json } = w as Json;
+    if (typeof code !== 'string' || typeof text !== 'string' || !text.trim()) continue;
+    const opcje = new Map<string, string>();
+    if (typeof options_json === 'string' && options_json) {
+      try {
+        const lista: unknown = JSON.parse(options_json);
+        if (Array.isArray(lista))
+          for (const o of lista)
+            if (jestObj(o) && typeof o.value === 'string' && typeof o.label === 'string')
+              opcje.set(o.value, o.label);
+      } catch {
+        /* zły JSON opcji: pytanie zostaje z polską treścią, wartości surowe */
+      }
+    }
+    out.set(code, { tekst: text, typ: typeof answer_type === 'string' ? answer_type : '', opcje });
+  }
+  return out;
+}
+
+/** Pytania kalkulatora z D1; awaria bazy = pusta mapa (opis jak dawniej), nigdy wyjątek. */
+export async function wczytajPytania(env: LinearEnv, leadId: string): Promise<PytaniaKalkulatora> {
+  try {
+    const r = await env.DB.prepare(
+      'SELECT code, text, answer_type, options_json FROM est_questions',
+    ).all();
+    return pytaniaZWierszy((r.results ?? []) as unknown[]);
+  } catch {
+    console.error(`[linear] lead ${leadId}: pytania-kalkulatora-niedostepne`);
+    return new Map();
+  }
+}
+
+/** Odpowiedź słowami: tak/nie, etykiety opcji po przecinku; nieznana opcja zostaje surowa. */
+function odpowiedzPoPolsku(p: PytanieKalkulatora, v: unknown): string {
+  const opcja = (x: unknown) => (typeof x === 'string' ? (p.opcje.get(x) ?? x) : wartoscTekst(x));
+  if (typeof v === 'boolean') return v ? 'tak' : 'nie';
+  if (jestObj(v) && v.unknown === true) return 'nie wiem';
+  if (Array.isArray(v)) return v.map(opcja).join(', ');
+  return opcja(v);
+}
+
+function listaOdpowiedzi(answers: Json, pytania: PytaniaKalkulatora, max: number): string[] {
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(answers)) {
+    if (out.length >= max) break;
+    const p = pytania.get(k);
+    if (!p) {
+      // Pytanie nieznane (np. usunięte z kalkulatora): linia surowa jak przed MIX-2195.
+      out.push(...listaPol({ [k]: v }, () => false, 1));
+      continue;
+    }
+    if (v === null || v === undefined || v === '') continue;
+    const tekst = czysc(p.tekst, 200);
+    const sep = /[?:]$/.test(tekst) ? ' ' : ': ';
+    out.push(`- ${tekst}${sep}${czysc(odpowiedzPoPolsku(p, v), 300)}`);
+  }
+  return out;
+}
+
 /** Opis zadania (Markdown, ≤ 10 000 zn.): nagłówek, tabela pól, cytat wiadomości, reszta szczegółów. */
-export function opisZadania(lead: LeadRow): string {
+export function opisZadania(lead: LeadRow, pytania: PytaniaKalkulatora = new Map()): string {
   const d = parsujDetails(lead.details);
   const zrodlo = ZRODLO_OPIS[lead.source ?? ''] ?? ZRODLO_OPIS.website;
   const linie: string[] = [
@@ -358,7 +435,7 @@ export function opisZadania(lead: LeadRow): string {
     if (typeof d.quote_ref === 'string' || typeof d.quote_ref === 'number')
       linie.push(`**Wycena:** ${czysc(d.quote_ref, 40)}`);
     if (jestObj(d.answers)) {
-      linie.push('', '**Odpowiedzi kalkulatora:**', ...listaPol(d.answers, () => false, 60));
+      linie.push('', '**Odpowiedzi kalkulatora:**', ...listaOdpowiedzi(d.answers, pytania, 60));
     }
   }
   if (lead.message) {
@@ -706,6 +783,9 @@ async function pelnaWysylka(
 ): Promise<{ blad: Porazka; maZadanie: boolean } | null> {
   const preview = env.SRODOWISKO === 'preview';
   const emailKlucz = `linear:dedup:${await sha256Hex(lead.email.trim().toLowerCase())}`;
+  // MIX-2195: polskie etykiety odpowiedzi kalkulatora (tylko leady z kalkulatora).
+  const pytania: PytaniaKalkulatora =
+    lead.source === 'calculator' ? await wczytajPytania(env, lead.id) : new Map();
 
   // 1) Dedup: drugi lead z tego adresu w ciągu godziny = komentarz w istniejącym zadaniu.
   const wczesniej = await kvGetJson<{ issue_id?: string; identifier?: string }>(
@@ -716,7 +796,7 @@ async function pelnaWysylka(
     const o = await gql(env, budzet, 'Komentarz', {
       input: {
         issueId: wczesniej.issue_id,
-        body: `**Kolejny lead z tego adresu e-mail (w ciągu godziny)**\n\n${opisZadania(lead)}`,
+        body: `**Kolejny lead z tego adresu e-mail (w ciągu godziny)**\n\n${opisZadania(lead, pytania)}`,
       },
     });
     if (o.ok) {
@@ -766,7 +846,7 @@ async function pelnaWysylka(
     id: lead.id,
     teamId: env.LINEAR_TEAM_LEADY_ID,
     title: tytulZadania(lead, { preview }),
-    description: opisZadania(lead),
+    description: opisZadania(lead, pytania),
     labelIds,
   };
   if (env.LINEAR_PROWADZACY_ID) input.assigneeId = env.LINEAR_PROWADZACY_ID;
