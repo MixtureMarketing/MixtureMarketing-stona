@@ -1,5 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { onRequestPost, TIMEOUTS_MS, PSI_RETRY_DELAY_MS, psiErrorReason } from './run_audit';
+import {
+  onRequestPost,
+  TIMEOUTS_MS,
+  PSI_RETRY_DELAY_MS,
+  PSI_DIAG_KEY,
+  PSI_DIAG_OK_KEY,
+  PSI_DIAG_TTL,
+  psiErrorReason,
+  psiReasonCode,
+  recordPsiDiag,
+} from './run_audit';
 import { safeHttpUrl, sha256Hex } from '../_shared/security';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
 
@@ -856,5 +866,316 @@ describe('audit/run_audit — status PSI w logach i jedno ponowienie (MIX-1826)'
     expect(psiErrorReason('url ?key=obcyKlucz123&x=1 &key=drugiKlucz456 koniec', 'k1')).toBe(
       'url ?key=[klucz]&x=1 &key=[klucz] koniec',
     );
+  });
+});
+
+// MIX-2198: trwały ślad ostatniego błędu PSI w KV (konsola Functions jest ulotna).
+// Wpis ma tylko: czas, status, kod Google z zamkniętej listy, dobę i licznik błędów doby.
+describe('audit/run_audit — ślad ostatniego błędu PSI w KV (MIX-2198)', () => {
+  const KEY = ['AIzaSy', 'TAJNY', 'KLUCZ', '2198'].join('_');
+  const AUDITED = 'https://tajna-strona-klienta.pl/sciezka?q=1';
+  const psiCalls = () =>
+    fetchMock.mock.calls.filter(([u]) => String(u).includes('pagespeedonline'));
+  /** Błąd Google w kształcie z API (ErrorInfo w details + errors[] + status). */
+  const googleErr = (
+    code: number,
+    o: { status?: string; reason?: string; legacy?: string; message?: string },
+  ) =>
+    new Response(
+      JSON.stringify({
+        error: {
+          code,
+          message: o.message ?? 'blad',
+          status: o.status,
+          errors: o.legacy ? [{ reason: o.legacy, message: o.message ?? '' }] : undefined,
+          details: o.reason
+            ? [
+                {
+                  '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
+                  reason: o.reason,
+                  domain: 'googleapis.com',
+                  metadata: { service: 'pagespeedonline.googleapis.com', consumer: KEY },
+                },
+              ]
+            : undefined,
+        },
+      }),
+      { status: code },
+    );
+  function psiSequence(...answers: Array<() => Response>) {
+    const inner = fetchMock.getMockImplementation()!;
+    let i = 0;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('pagespeedonline')) {
+        const a = answers[Math.min(i, answers.length - 1)];
+        i++;
+        return a();
+      }
+      return inner(url, init);
+    });
+  }
+  const ok = () => new Response(JSON.stringify(PSI_OK), { status: 200 });
+  /** KV z zapisem opcji put (TTL) — atrapa z helpers ich nie trzyma. */
+  function kvWithOpts() {
+    const kv = createFakeKV();
+    const opts = new Map<string, KVNamespacePutOptions | undefined>();
+    const { put } = kv;
+    kv.put = async (k: string, v: string, o?: KVNamespacePutOptions) => {
+      opts.set(k, o);
+      return put(k, v);
+    };
+    return Object.assign(kv, { opts });
+  }
+  const runKey = (kv: KV = createFakeKV(), url = 'https://firma.pl') =>
+    run(kv, { url }, { env: { GOOGLE_BACKEND_KEY: KEY } });
+  const entry = (kv: KV) => {
+    const raw = kv.store.get(PSI_DIAG_KEY);
+    return raw === undefined ? undefined : JSON.parse(raw);
+  };
+  const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+  it('429 RATE_LIMIT_EXCEEDED (obie próby) → wpis 429 + kod, licznik 1, TTL 7 dni', async () => {
+    psiSequence(() =>
+      googleErr(429, {
+        status: 'RESOURCE_EXHAUSTED',
+        reason: 'RATE_LIMIT_EXCEEDED',
+        legacy: 'rateLimitExceeded',
+      }),
+    );
+    const kv = kvWithOpts();
+    const { res } = await runKey(kv);
+    expect(res.status).toBe(503);
+    const e = entry(kv);
+    expect(e).toEqual({
+      czas: expect.stringMatching(ISO),
+      status: 429,
+      reason: 'RATE_LIMIT_EXCEEDED',
+      doba: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      bledy_doby: 1,
+    });
+    expect(Object.keys(e).sort()).toEqual(['bledy_doby', 'czas', 'doba', 'reason', 'status']);
+    expect(kv.opts.get(PSI_DIAG_KEY)).toEqual({ expirationTtl: PSI_DIAG_TTL });
+    expect(PSI_DIAG_TTL).toBe(7 * 86400);
+    expect(kv.store.has(PSI_DIAG_OK_KEY)).toBe(false);
+  });
+
+  it('kod tylko w errors[].reason (camelCase) → RATE_LIMIT_EXCEEDED', async () => {
+    psiSequence(() => googleErr(429, { legacy: 'rateLimitExceeded' }));
+    const kv = createFakeKV();
+    await runKey(kv);
+    expect(entry(kv)).toMatchObject({ status: 429, reason: 'RATE_LIMIT_EXCEEDED' });
+  });
+
+  it('atak: 403 z kluczem w treści, w URL i w metadata → wpis bez klucza i bez adresu strony', async () => {
+    psiSequence(() =>
+      googleErr(403, {
+        status: 'PERMISSION_DENIED',
+        reason: 'API_KEY_HTTP_REFERRER_BLOCKED',
+        legacy: 'forbidden',
+        message: `Requests from referer <empty> are blocked. key=${KEY} url https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(AUDITED)}&key=${KEY}`,
+      }),
+    );
+    const kv = createFakeKV();
+    const { res } = await runKey(kv, AUDITED);
+    expect(res.status).toBe(503);
+    const raw = kv.store.get(PSI_DIAG_KEY)!;
+    expect(JSON.parse(raw)).toMatchObject({
+      status: 403,
+      reason: 'API_KEY_HTTP_REFERRER_BLOCKED',
+    });
+    expect(raw).not.toContain(KEY);
+    expect(raw).not.toContain('AIza');
+    expect(raw).not.toContain('tajna-strona');
+    expect(raw).not.toContain('key=');
+    expect(raw).not.toContain('referer');
+    expect(raw).not.toContain('googleapis');
+  });
+
+  it('atak: klucz podany jako reason/status Google → „inny”, klucz nie trafia do KV', async () => {
+    psiSequence(() => googleErr(403, { status: KEY, reason: KEY, legacy: KEY }));
+    const kv = createFakeKV();
+    await runKey(kv, AUDITED);
+    const raw = kv.store.get(PSI_DIAG_KEY)!;
+    expect(JSON.parse(raw)).toMatchObject({ status: 403, reason: 'inny' });
+    expect(raw).not.toContain(KEY);
+  });
+
+  it('nieznany reason → „inny” (zamknięta lista, nie surowy tekst Google)', async () => {
+    psiSequence(() =>
+      googleErr(400, { status: 'SOMETHING_NEW', reason: 'BRAND_NEW_CODE', legacy: 'weirdThing' }),
+    );
+    const kv = createFakeKV();
+    await runKey(kv);
+    expect(entry(kv)).toMatchObject({ status: 400, reason: 'inny' });
+  });
+
+  it('treść nie-JSON (np. HTML bramki) → status liczbowy, reason „inny”', async () => {
+    psiSequence(() => new Response('<html>Bad Gateway</html>', { status: 502 }));
+    const kv = createFakeKV();
+    await runKey(kv);
+    expect(entry(kv)).toMatchObject({ status: 502, reason: 'inny' });
+  });
+
+  it('timeout PSI → status „timeout”, reason „timeout”', async () => {
+    behaviour.psi = 'hang';
+    abortAllTimeouts();
+    const kv = createFakeKV();
+    const { res } = await runKey(kv);
+    expect(res.status).toBe(503);
+    expect(entry(kv)).toMatchObject({ status: 'timeout', reason: 'timeout', bledy_doby: 1 });
+  });
+
+  it('błąd sieci PSI → status „blad”, reason „inny” (nie „timeout”)', async () => {
+    behaviour.psi = 'reject';
+    const kv = createFakeKV();
+    await runKey(kv);
+    expect(entry(kv)).toMatchObject({ status: 'blad', reason: 'inny' });
+  });
+
+  it('sukces → diag:psi:ostatni_ok z samym czasem (TTL 7 dni), bez wpisu błędu', async () => {
+    const kv = kvWithOpts();
+    const { res } = await runKey(kv);
+    expect(res.status).toBe(200);
+    expect(JSON.parse(kv.store.get(PSI_DIAG_OK_KEY)!)).toEqual({
+      czas: expect.stringMatching(ISO),
+    });
+    expect(kv.opts.get(PSI_DIAG_OK_KEY)).toEqual({ expirationTtl: PSI_DIAG_TTL });
+    expect(kv.store.has(PSI_DIAG_KEY)).toBe(false);
+  });
+
+  it('429, potem 200 (ponowienie) → sukces, bez wpisu błędu', async () => {
+    psiSequence(() => googleErr(429, { reason: 'RATE_LIMIT_EXCEEDED' }), ok);
+    const kv = createFakeKV();
+    const { res } = await runKey(kv);
+    expect(res.status).toBe(200);
+    expect(psiCalls()).toHaveLength(2);
+    expect(kv.store.has(PSI_DIAG_OK_KEY)).toBe(true);
+    expect(kv.store.has(PSI_DIAG_KEY)).toBe(false);
+  });
+
+  it('sukces nie kasuje ostatniego błędu (oba wpisy obok siebie)', async () => {
+    const kv = createFakeKV();
+    behaviour.psi = 'http500';
+    await runKey(kv);
+    behaviour.psi = 'ok';
+    await run(kv, { url: 'https://inna-firma.pl' }, { env: { GOOGLE_BACKEND_KEY: KEY } });
+    expect(entry(kv)).toMatchObject({ status: 500 });
+    expect(kv.store.has(PSI_DIAG_OK_KEY)).toBe(true);
+  });
+
+  it('licznik doby: dwa błędy tego samego dnia → 2; wpis z innej doby → od 1', async () => {
+    const kv = createFakeKV();
+    const d1 = new Date('2026-11-25T10:00:00Z');
+    await recordPsiDiag(kv, { ok: false, status: 429, reason: 'RATE_LIMIT_EXCEEDED' }, d1);
+    await recordPsiDiag(kv, { ok: false, status: 'timeout', reason: 'timeout' }, d1);
+    expect(entry(kv)).toMatchObject({ doba: '2026-11-25', bledy_doby: 2, status: 'timeout' });
+    // 23:30 UTC 25.11 = 00:30 26.11 w Polsce → nowa doba
+    await recordPsiDiag(
+      kv,
+      { ok: false, status: 403, reason: 'PERMISSION_DENIED' },
+      new Date('2026-11-25T23:30:00Z'),
+    );
+    expect(entry(kv)).toMatchObject({ doba: '2026-11-26', bledy_doby: 1 });
+  });
+
+  it('licznik: uszkodzony poprzedni wpis (tekst zamiast liczby) → od 1', async () => {
+    const kv = createFakeKV();
+    kv.store.set(PSI_DIAG_KEY, JSON.stringify({ doba: '2026-11-25', bledy_doby: 'x' }));
+    await recordPsiDiag(
+      kv,
+      { ok: false, status: 500, reason: 'inny' },
+      new Date('2026-11-25T10:00:00Z'),
+    );
+    expect(entry(kv)).toMatchObject({ bledy_doby: 1 });
+  });
+
+  it('recordPsiDiag: reason spoza listy i status nie-liczbowy → „inny” / „blad”', async () => {
+    const kv = createFakeKV();
+    await recordPsiDiag(kv, {
+      ok: false,
+      status: `?key=${KEY}` as unknown as number,
+      reason: `${KEY} ${AUDITED}`,
+    });
+    const raw = kv.store.get(PSI_DIAG_KEY)!;
+    expect(JSON.parse(raw)).toMatchObject({ status: 'blad', reason: 'inny' });
+    expect(raw).not.toContain(KEY);
+    expect(raw).not.toContain('tajna-strona');
+  });
+
+  it('psiReasonCode: priorytet details > errors > status; lista zamknięta', () => {
+    expect(
+      psiReasonCode(
+        JSON.stringify({
+          error: {
+            status: 'PERMISSION_DENIED',
+            errors: [{ reason: 'forbidden' }],
+            details: [{ reason: 'SERVICE_DISABLED' }],
+          },
+        }),
+      ),
+    ).toBe('SERVICE_DISABLED');
+    expect(psiReasonCode(JSON.stringify({ error: { status: 'PERMISSION_DENIED' } }))).toBe(
+      'PERMISSION_DENIED',
+    );
+    expect(
+      psiReasonCode(JSON.stringify({ error: { details: [{ reason: 'BILLING_DISABLED' }] } })),
+    ).toBe('BILLING_DISABLED');
+    expect(
+      psiReasonCode(JSON.stringify({ error: { details: [{ reason: 'API_KEY_INVALID' }] } })),
+    ).toBe('API_KEY_INVALID');
+    expect(psiReasonCode('')).toBe('inny');
+    expect(psiReasonCode('null')).toBe('inny');
+    expect(psiReasonCode(JSON.stringify({ error: 'tekst' }))).toBe('inny');
+    expect(psiReasonCode(JSON.stringify({ error: { status: 'rate_limit_exceeded_x' } }))).toBe(
+      'inny',
+    );
+  });
+
+  it('fail-open: zapis śladu do KV rzuca → odpowiedź audytu bez zmian (503 i 200)', async () => {
+    const failing = () => {
+      const kv = createFakeKV();
+      const { put, get } = kv;
+      kv.put = async (k: string, v: string) => {
+        if (k.startsWith('diag:')) throw new Error('KV PUT failed: 429');
+        return put(k, v);
+      };
+      kv.get = async (k: string, t?: 'json' | 'text') => {
+        if (k.startsWith('diag:')) throw new Error('KV GET failed');
+        return get(k, t);
+      };
+      return kv;
+    };
+    behaviour.psi = 'http500';
+    const bad = await runKey(failing());
+    expect(bad.res.status).toBe(503);
+    expect(bad.json.message).toMatch(/PageSpeed Insights\) chwilowo niedostępny/);
+    behaviour.psi = 'ok';
+    const good = await runKey(failing());
+    expect(good.res.status).toBe(200);
+    expect(good.json.status).toBe('success');
+  });
+
+  it('waitUntil: zawieszony zapis śladu nie wstrzymuje odpowiedzi; zapis jest w waitUntil', async () => {
+    const kv = createFakeKV();
+    const { put } = kv;
+    let diagPuts = 0;
+    kv.put = (k: string, v: string) => {
+      if (k.startsWith('diag:')) {
+        diagPuts++;
+        return new Promise<void>(() => {}); // nigdy się nie kończy
+      }
+      return put(k, v);
+    };
+    behaviour.psi = 'http500';
+    const ctx = fnContext({
+      env: { CACHE: kv, GOOGLE_BACKEND_KEY: KEY, DB: {}, TURNSTILE_SECRET: 'secret' },
+      body: { url: 'https://firma.pl', companyName: 'Firma', captcha_token: 'good' },
+      headers: { 'cf-connecting-ip': '9.9.9.9' },
+    }) as { _waitUntil: Promise<unknown>[] };
+    const res = await (onRequestPost as unknown as Handler)(ctx as never);
+    expect(res.status).toBe(503);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(diagPuts).toBe(1);
+    expect(ctx._waitUntil.length).toBeGreaterThanOrEqual(1);
   });
 });
