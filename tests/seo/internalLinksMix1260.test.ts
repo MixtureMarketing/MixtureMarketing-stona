@@ -54,7 +54,7 @@ const LINKS: [string, string, string, string][] = [
   [
     'A09-13',
     'components/pages/CorporateWebsite.tsx',
-    '/branza/usugi-b2b/',
+    '/branza/uslugi-b2b/',
     'strony dla firm usługowych B2B',
   ],
   [

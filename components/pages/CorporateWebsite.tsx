@@ -206,7 +206,7 @@ const CorporateWebsite: React.FC = () => {
       <section className="bg-white py-10">
         <p className="mx-auto max-w-3xl px-4 text-center text-lg leading-relaxed text-gray-700">
           Reprezentujesz firmę z sektora usług? Zobacz{' '}
-          <Link to="/branza/usugi-b2b/" className="font-bold text-secondary hover:underline">
+          <Link to="/branza/uslugi-b2b/" className="font-bold text-secondary hover:underline">
             strony dla firm usługowych B2B
           </Link>
           .
