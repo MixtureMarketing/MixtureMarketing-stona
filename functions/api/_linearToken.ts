@@ -205,16 +205,18 @@ async function odnow(
       return czekaj();
   }
 
-  const w = await pobierzZLineara(env, koniec - Date.now());
-  if (typeof w === 'string') {
+  // Blokada jest nasza: zwalniamy ją zawsze, także po wyjątku (MIX-2190), żeby inne izolaty nie
+  // czekały do jej `do` (30 s). kvDelete nie rzuca, więc finally nie zasłania wyjątku.
+  try {
+    const w = await pobierzZLineara(env, koniec - Date.now());
+    if (typeof w === 'string') return { ok: false, blad: w };
+    pamiec.set(klucz, w);
+    const ttl = Math.max(60, Math.floor((w.wygasa - Date.now()) / 1000));
+    await kvPut(env.CACHE, klucz, JSON.stringify(w), { expirationTtl: ttl });
+    return { ok: true, token: w.t };
+  } finally {
     await kvDelete(env.CACHE, kBlokady);
-    return { ok: false, blad: w };
   }
-  pamiec.set(klucz, w);
-  const ttl = Math.max(60, Math.floor((w.wygasa - Date.now()) / 1000));
-  await kvPut(env.CACHE, klucz, JSON.stringify(w), { expirationTtl: ttl });
-  await kvDelete(env.CACHE, kBlokady);
-  return { ok: true, token: w.t };
 }
 
 /**
