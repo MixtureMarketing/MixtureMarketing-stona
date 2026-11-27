@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { Fingerprint } from 'lucide-react';
 import Seo from '../common/Seo';
 import StandardHero from '../common/StandardHero';
@@ -70,6 +71,17 @@ const VisualAudit: React.FC = () => {
       {/* --- HEURISTIC ANALYSIS --- */}
       <section className="py-24 bg-white relative z-10">
         <HeuristicsGrid />
+      </section>
+
+      {/* Link kontekstowy w treści (MIX-1260) */}
+      <section className="bg-white pb-16">
+        <p className="mx-auto max-w-3xl px-4 text-center text-lg leading-relaxed text-gray-700">
+          Wolisz zacząć od szerszego przeglądu strony? Sprawdź{' '}
+          <Link to="/audyt-360/" className="font-bold text-secondary hover:underline">
+            darmowy audyt SEO + UX (Mixture Audit 360)
+          </Link>
+          .
+        </p>
       </section>
 
       {/* --- FAQ SECTION --- */}

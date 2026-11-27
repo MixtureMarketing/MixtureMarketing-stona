@@ -10,7 +10,7 @@ import {
   Lock,
   ShieldCheck,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import AnimateOnScroll from '../common/AnimateOnScroll';
 import SectionHeader from '../common/SectionHeader';
 import GlassCard from '../common/GlassCard';
@@ -201,6 +201,17 @@ const CorporateWebsite: React.FC = () => {
           />
         </LazyHydrate>
       )}
+
+      {/* Link kontekstowy w treści (MIX-1260) */}
+      <section className="bg-white py-10">
+        <p className="mx-auto max-w-3xl px-4 text-center text-lg leading-relaxed text-gray-700">
+          Reprezentujesz firmę z sektora usług? Zobacz{' '}
+          <Link to="/branza/uslugi-b2b/" className="font-bold text-secondary hover:underline">
+            strony dla firm usługowych B2B
+          </Link>
+          .
+        </p>
+      </section>
 
       {/* --- FOUNDER TRUST + SPOKE CROSS-LINKS --- */}
       <WebDevSpokeFooter

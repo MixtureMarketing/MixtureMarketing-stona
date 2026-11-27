@@ -415,7 +415,13 @@ const AgencjaInteraktywnaRzeszow: React.FC = () => {
                   </li>
                   <li className="flex gap-2">
                     <CheckCircle2 size={18} className="text-success flex-shrink-0 mt-0.5" />
-                    <span>Kancelarie prawne, gabinety medyczne, fizjoterapia</span>
+                    <span>
+                      Kancelarie prawne,{' '}
+                      <Link to="/branza/medycyna/" className="text-secondary hover:underline">
+                        gabinety medyczne
+                      </Link>
+                      , fizjoterapia
+                    </span>
                   </li>
                   <li className="flex gap-2">
                     <CheckCircle2 size={18} className="text-success flex-shrink-0 mt-0.5" />
@@ -478,6 +484,22 @@ const AgencjaInteraktywnaRzeszow: React.FC = () => {
                       className="text-secondary hover:underline font-semibold inline-flex items-center gap-2"
                     >
                       → Pozycjonowanie stron Rzeszów
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      to="/audyt-360/"
+                      className="text-secondary hover:underline font-semibold inline-flex items-center gap-2"
+                    >
+                      → Bezpłatny audyt 360 strony
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      to="/wycena/"
+                      className="text-secondary hover:underline font-semibold inline-flex items-center gap-2"
+                    >
+                      → Wycena projektu online
                     </Link>
                   </li>
                 </ul>

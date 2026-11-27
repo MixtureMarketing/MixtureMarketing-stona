@@ -159,6 +159,19 @@ const Ecommerce: React.FC = () => {
 
       <EcommerceExisting onConsult={openConsult} />
 
+      {/* Link kontekstowy w treści (MIX-1260) */}
+      <section className="bg-white pt-4 pb-10">
+        <Container>
+          <p className="mx-auto max-w-3xl text-center text-lg leading-relaxed text-gray-700">
+            Prowadzisz sprzedaż online i szukasz podejścia dopasowanego do swojego sektora? Zobacz{' '}
+            <Link to="/branza/e-commerce/" className="font-bold text-secondary hover:underline">
+              rozwiązania dla branży e-commerce
+            </Link>
+            .
+          </p>
+        </Container>
+      </section>
+
       <FaqSection title="Najczęstsze pytania" items={CONTENT.faqs} bgClassName="bg-white" />
 
       <WebDevSpokeFooter
