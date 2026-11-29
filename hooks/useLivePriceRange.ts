@@ -14,7 +14,11 @@ import {
   answersHash,
 } from '../components/features/calculator/livePrice';
 
-export type LivePriceStatus = 'idle' | 'loading' | 'ok' | 'rateLimited' | 'error';
+export type LivePriceStatus = 'idle' | 'loading' | 'ok' | 'rateLimited' | 'error' | 'captcha';
+
+/** MIX-1864/MIX-2405: błąd pobrania tokenu Turnstile (TURNSTILE_NOT_READY, _TIMEOUT, _EMPTY_TOKEN, ...). */
+const isTurnstileFailure = (e: unknown): boolean =>
+  e instanceof Error && e.message.startsWith('TURNSTILE_');
 
 export interface LivePriceState {
   status: LivePriceStatus;
@@ -104,8 +108,10 @@ export function useLivePriceRange({ enabled, answers, getCaptchaToken }: Options
           const status = res.status === 429 ? 'rateLimited' : 'error';
           setState({ status, priceRange: null });
         }
-      } catch {
-        if (!cancelled) setState({ status: 'error', priceRange: null });
+      } catch (e) {
+        if (!cancelled) {
+          setState({ status: isTurnstileFailure(e) ? 'captcha' : 'error', priceRange: null });
+        }
       }
     }, LIVE_PRICE_DEBOUNCE_MS);
 

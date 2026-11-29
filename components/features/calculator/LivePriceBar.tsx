@@ -9,6 +9,7 @@
 // klasą `bottom-4` z warstwy utilities). Pasek niczego nie klika, więc nie ma celów dotyku.
 import React, { useEffect, useRef } from 'react';
 import { previewMessage } from './livePrice';
+import { CAPTCHA_START_ERROR } from './calcUi';
 import type { LivePriceState } from '../../../hooks/useLivePriceRange';
 
 const pln = (n: number) => new Intl.NumberFormat('pl-PL').format(Math.round(n));
@@ -65,7 +66,7 @@ const LivePriceBar: React.FC<{ state: LivePriceState }> = ({ state }) => {
 
   if (!visible) return null;
 
-  const problem = status === 'rateLimited' || status === 'error';
+  const problem = status === 'rateLimited' || status === 'error' || status === 'captcha';
 
   return (
     <div
@@ -89,7 +90,9 @@ const LivePriceBar: React.FC<{ state: LivePriceState }> = ({ state }) => {
       {!priceRange && status === 'loading' && <p className="text-base text-gray-300">Liczę…</p>}
       {problem && (
         <p className="mt-1 text-sm text-gray-300">
-          {previewMessage(status === 'rateLimited' ? 429 : 500)}
+          {status === 'captcha'
+            ? CAPTCHA_START_ERROR
+            : previewMessage(status === 'rateLimited' ? 429 : 500)}
         </p>
       )}
       {!problem && priceRange && (
