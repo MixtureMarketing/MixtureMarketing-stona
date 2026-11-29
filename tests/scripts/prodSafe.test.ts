@@ -366,7 +366,8 @@ describe('każdy skrypt przeglądarkowy używa blokady albo jest lokalny', () =>
 
 // ---------------------------------------------------------------- prawdziwa przeglądarka
 describe('Puppeteer + prawdziwy Chrome: Zaraz z własnej domeny nie wychodzi', () => {
-  it('blokuje /cdn-cgi/zaraz/* na tym samym hoście, przepuszcza /cdn-cgi/image i API', async () => {
+  // MIX-2404: brak Chrome = test POMINIĘTY w sumach vitest (ctx.skip), nie cicho zaliczony.
+  it('blokuje /cdn-cgi/zaraz/* na tym samym hoście, przepuszcza /cdn-cgi/image i API', async (ctx) => {
     const hits: string[] = [];
     const server = http.createServer((req, res) => {
       hits.push(req.url || '');
@@ -392,7 +393,7 @@ describe('Puppeteer + prawdziwy Chrome: Zaraz z własnej domeny nie wychodzi', (
       try {
         browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
       } catch (e) {
-        console.warn('Chrome niedostępny, pomijam test integracyjny:', String(e).slice(0, 120));
+        ctx.skip(`Chrome niedostępny, test integracyjny pominięty: ${String(e).slice(0, 120)}`);
         return;
       }
       const safe = createProdSafe(base, { log: silent });
