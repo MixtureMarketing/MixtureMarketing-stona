@@ -16,7 +16,8 @@ try {
 let chromeJest = false;
 try {
   const puppeteer = (await import('puppeteer')).default;
-  chromeJest = fs.existsSync(puppeteer.executablePath());
+  // puppeteer >= 22: executablePath() zwraca Promise; honoruje PUPPETEER_EXECUTABLE_PATH.
+  chromeJest = fs.existsSync(String(await Promise.resolve(puppeteer.executablePath())));
 } catch {
   chromeJest = false;
 }

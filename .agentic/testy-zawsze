@@ -2,14 +2,16 @@
 # A change of this file on a task branch = rc 1 of sprawdz-raport (a list change is a separate card).
 # One command per line, /bin/bash -c from the repo root, env -i, first red line stops the run.
 # A step writes only to $TMPDIR: every line copies the tree to $TMPDIR/w and runs npm ci there with the npm cache
-# in $TMPDIR/npm. PUPPETEER_SKIP_DOWNLOAD=1: no Chrome download to ~/.cache. Without Chrome the real-Chrome test in
-# tests/scripts/prodSafe.test.ts is SKIPPED (ctx.skip, MIX-2404): the vitest totals show it as "1 skipped".
+# in $TMPDIR/npm. PUPPETEER_SKIP_DOWNLOAD=1: no Chrome download to ~/.cache. The real-Chrome test in
+# tests/scripts/prodSafe.test.ts runs where puppeteer finds Chrome (cloud runner: Chrome 156 in ~/.cache/puppeteer, run
+# 261129184632-mixt-04bab8); without Chrome it is SKIPPED (ctx.skip, MIX-2404) and the totals show "1 skipped".
 # Steps as in .github/workflows/ci.yml: eslint, tsc root + tsc functions/, the FULL vitest suite (2 workers), build.
 # The vitest line makes a throwaway git repo with one commit in its copy: the snapshot has no .git and
 # tests/seo/realizacjaAiqp.test.tsx calls scripts/lib/lastmod.js (git log) (1 of 6939 red in run 261129111740-mixt-b7e366).
 # Test floor (MIX-2404): scripts/vitest-prog.mjs reads the vitest JSON report and makes the vitest line red when
 # vitest reports fewer PASSED tests than PROG (numPassedTests), or when the real-Chrome test PASSED although no Chrome
-# exists (silent skip back), or when that test is missing. PROG = measured passed count minus a small margin.
+# exists (silent skip back), or when that test is missing. PROG = measured passed count minus a small margin
+# (7064 passed in run 261129184632-mixt-04bab8, PROG 7044).
 # Raise it in a separate list card when the suite grows: take "passed=N" from the "prog testow:" line of the last
 # green full check log and replace the number after vitest.json (the floor, PROG) with N minus about 20.
 # Build line = `npm run build` (vite build, apply-cennik-build.mjs, apply-artykuly-sprzedaz-build.mjs, sitemap,
@@ -22,5 +24,5 @@
 # needs a Chrome download (PUPPETEER_SKIP_DOWNLOAD=1).
 W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npm run lint
 W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npx tsc --noEmit -p tsconfig.json && npx tsc --noEmit -p functions/tsconfig.json
-W="$TMPDIR/w"; cp -a . "$W" && git -C "$W" init -q && git -C "$W" add -A && git -C "$W" -c user.name=pk -c user.email=pk@noreply.invalid commit -qm pk && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npx vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile.json="$TMPDIR/vitest.json" && node scripts/vitest-prog.mjs "$TMPDIR/vitest.json" 0
+W="$TMPDIR/w"; cp -a . "$W" && git -C "$W" init -q && git -C "$W" add -A && git -C "$W" -c user.name=pk -c user.email=pk@noreply.invalid commit -qm pk && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npx vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile.json="$TMPDIR/vitest.json" && node scripts/vitest-prog.mjs "$TMPDIR/vitest.json" 7044
 W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && export VITE_MM_CENNIK=1 VITE_MM_ARTYKULY_SPRZEDAZ=1 && npm run images && npx vite build && node scripts/apply-cennik-build.mjs && node scripts/apply-artykuly-sprzedaz-build.mjs && grep -qF '/cennik/): ' dist/llms.txt && ! grep -qE '^/cennik/?[[:space:]]' dist/_redirects && grep -qF '/ile-kosztuje-pozycjonowanie-strony/)' dist/llms.txt && node scripts/seo-gate.js dist && npx size-limit

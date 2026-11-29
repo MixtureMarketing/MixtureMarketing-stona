@@ -13,7 +13,10 @@ const raport = (passed: number, chromeStatus: string | null, pending = 0) => ({
   numTodoTests: 0,
   numFailedTests: 0,
   testResults: [
-    { name: '/tmp/w/tests/inny.test.ts', assertionResults: [{ title: CHROME_TEST_TITLE, status: 'passed' }] },
+    {
+      name: '/tmp/w/tests/inny.test.ts',
+      assertionResults: [{ title: CHROME_TEST_TITLE, status: 'passed' }],
+    },
     {
       name: `/tmp/w/${CHROME_TEST_FILE}`,
       assertionResults: [
