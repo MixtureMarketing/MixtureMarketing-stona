@@ -522,7 +522,7 @@ describe('audit/capture-lead — skrót audytu z KV (MIX-2194)', () => {
       ...over,
     },
   });
-  const kluczWyniku = async (url: string) => `v8_live_${await sha256Hex(url)}`;
+  const kluczWyniku = async (url: string) => `v9_live_${await sha256Hex(url)}`;
   const wpisz = async (e: E, url: string, v: unknown) =>
     e.CACHE.store.set(await kluczWyniku(url), JSON.stringify(v));
   const details = (inserts: unknown[][]) => JSON.parse(String(inserts[0][6]));
@@ -584,7 +584,7 @@ describe('audit/capture-lead — skrót audytu z KV (MIX-2194)', () => {
     const zepsuty = {
       ...kv,
       get: async (k: string) => {
-        if (k.startsWith('v8_live_')) throw new RangeError('TAJNE https://firma.pl/');
+        if (k.startsWith('v9_live_')) throw new RangeError('TAJNE https://firma.pl/');
         return kv.get(k);
       },
     };
