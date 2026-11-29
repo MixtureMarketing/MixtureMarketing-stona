@@ -1,6 +1,8 @@
 // MIX-2409 (SPEC-MIX-1315 Z1): formy ataku A7 (własne hosty) i A13 (warianty adresu a klucz
 // cache) na publicznym endpointcie audytu. Każda forma ma test ataku i dozwolonego bliźniaka;
 // przy odmowie liczymy WSZYSTKIE wywołania fetch (szpieg na globalnym fetch) — ma być 0.
+// Runda 2: lista dodatkowa AUDYT_HOSTY_WLASNE_DOD i fail-closed bez niej. Tu tylko neutralne
+// hosty przykładowe; prawdziwa lista z wrangler.toml: tests/audit/hostyWlasneDod.test.ts.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { onRequestPost } from './run_audit';
 import { AUDIT_CACHE_PREFIX, auditCacheKey, canonicalAuditUrl } from '../_shared/auditCache';
@@ -11,6 +13,9 @@ import {
   assertPublicUrl,
   assertUrlShape,
   isOwnHost,
+  normalizeOwnHost,
+  ownHostsFromEnv,
+  safePublicFetch,
 } from '../_shared/publicUrl';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
 
@@ -77,9 +82,19 @@ type AuditJson = {
   data?: { client?: { url?: string } };
 };
 
-async function run(kv: KV, url: string) {
+// Dodatkowe własne hosty (neutralne przykłady) — w środowisku jak w panelu Pages.
+const EXTRA = 'wlasny-przyklad.example,drugi.wlasny.test';
+
+async function run(kv: KV, url: string, envOver: Record<string, unknown> = {}) {
   const ctx = fnContext({
-    env: { CACHE: kv, GOOGLE_BACKEND_KEY: 'key', DB: {}, TURNSTILE_SECRET: 'secret' },
+    env: {
+      CACHE: kv,
+      GOOGLE_BACKEND_KEY: 'key',
+      DB: {},
+      TURNSTILE_SECRET: 'secret',
+      AUDYT_HOSTY_WLASNE_DOD: EXTRA,
+      ...envOver,
+    },
     body: { url, captcha_token: 'good' },
     headers: { 'cf-connecting-ip': '9.9.9.9' },
   }) as { _waitUntil: Promise<unknown>[] };
@@ -216,6 +231,13 @@ describe('A13: warianty adresu = jeden klucz cache (MIX-2409)', () => {
     // Pomiar szedł pod adres kanoniczny, nie pod wariant z parametrami.
     expect(calledUrls()).toContain('https://firma.pl/oferta');
     expect(calledUrls().some((u) => u.includes('utm_source=kampania'))).toBe(false);
+    // PSI dostaje adres w parametrze `url=` ZAKODOWANYM (utm_source%3D…): sprawdzamy obie formy.
+    const psi = calledUrls().filter((u) => u.includes('pagespeedonline'));
+    expect(psi.length).toBeGreaterThan(0);
+    for (const u of psi) {
+      expect(u).not.toContain('utm_source%3D');
+      expect(new URL(u).searchParams.get('url')).toBe('https://firma.pl/oferta');
+    }
     fetchMock.mockClear();
     for (const v of ['https://FIRMA.pl./oferta/', 'https://firma.pl:443/oferta?x=2#a']) {
       const again = await run(kv, v);
@@ -234,5 +256,152 @@ describe('A13: warianty adresu = jeden klucz cache (MIX-2409)', () => {
     expect(other.json.source).toBeUndefined();
     expect(googleCalls().length).toBeGreaterThan(0);
     expect(cacheKeys(kv)).toHaveLength(2);
+  });
+});
+
+describe('A7 r2: dodatkowe własne hosty z AUDYT_HOSTY_WLASNE_DOD (MIX-2409)', () => {
+  it.each([
+    ['host z listy', 'https://wlasny-przyklad.example/'],
+    ['wielkie litery i kropka końcowa', 'HTTPS://WLASNY-PRZYKLAD.EXAMPLE./api/'],
+    ['poddomena', 'https://panel.wlasny-przyklad.example/'],
+    ['drugi wpis listy', 'https://drugi.wlasny.test/x'],
+    ['poddomena drugiego wpisu', 'https://a.b.drugi.wlasny.test/'],
+    ['host z kodu nadal odrzucony (scalenie, nie zamiana)', 'https://mixturemarketing.pl/'],
+  ])('atak: %s → 400, 0 żądań, 0 operacji KV', async (_n, url) => {
+    const kv = createFakeKV();
+    const { res, json } = await run(kv, url);
+    expect(res.status).toBe(400);
+    expect(json.reason).toBe('url');
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+    expect(kv.ops).toEqual({ get: 0, put: 0, delete: 0 });
+  });
+
+  it.each([
+    ['rodzic wpisu (wpis to poddomena)', 'https://wlasny.test/'],
+    ['nazwa z wpisem jako przedrostkiem', 'https://wlasny-przyklad.example.firma.pl/'],
+    ['sufiks bez kropki', 'https://niewlasny-przyklad.example/'],
+  ])('bliźniak: %s → 200 (pomiar idzie)', async (_n, url) => {
+    const { res } = await run(createFakeKV(), url);
+    expect(res.status).toBe(200);
+    expect(googleCalls().length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['host z listy', 'https://wlasny-przyklad.example/api/admin'],
+    ['poddomena, wielkie litery, kropka', 'https://A.WLASNY-PRZYKLAD.EXAMPLE./x'],
+  ])('atak: przekierowanie na %s → scrape tam nie idzie', async (_n, location) => {
+    pages['https://firma.pl/'] = { status: 302, location };
+    const { res, json } = await run(createFakeKV(), 'https://firma.pl/');
+    expect(res.status).toBe(200);
+    expect(json.partial).toBe(true);
+    expect(calledUrls()).toContain('https://firma.pl/');
+    expect(calledUrls().some((u) => u.toLowerCase().includes('wlasny-przyklad.example'))).toBe(
+      false,
+    );
+  });
+
+  it('bliźniak: przekierowanie na cudzy host → scrape idzie dalej', async () => {
+    pages['https://firma.pl/'] = { status: 302, location: 'https://www.firma.pl/' };
+    const { json } = await run(createFakeKV(), 'https://firma.pl/');
+    expect(json.partial).toBeFalsy();
+    expect(calledUrls()).toContain('https://www.firma.pl/');
+  });
+
+  it('normalizacja wpisów: wielkie litery, kropka końcowa, spacje, IDN → punycode; złe wpisy pominięte', async () => {
+    const raw =
+      ' WLASNY-PRZYKLAD.EXAMPLE. ,*.zly1.example,https://zly2.example,zly3.example:8443,' +
+      'zly4.example/x,user@zly5.example,zly6,żabka-własna.example';
+    const own = ownHostsFromEnv(raw);
+    expect(own).toEqual([
+      ...OWN_HOSTS,
+      'wlasny-przyklad.example',
+      new URL('https://żabka-własna.example/').hostname,
+    ]);
+    const env = { AUDYT_HOSTY_WLASNE_DOD: raw };
+    for (const url of ['https://wlasny-przyklad.example/', 'https://żabka-własna.example/']) {
+      const { res } = await run(createFakeKV(), url, env);
+      expect(res.status).toBe(400);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+    for (const n of [1, 2, 3, 4, 5]) {
+      const { res } = await run(createFakeKV(), `https://zly${n}.example/`, env);
+      expect(res.status).toBe(200);
+    }
+  });
+
+  it.each([
+    ['gwiazdka', '*.a.example'],
+    ['schemat', 'https://a.example'],
+    ['port', 'a.example:443'],
+    ['ścieżka', 'a.example/x'],
+    ['dane logowania', 'u@a.example'],
+    ['jedna etykieta', 'example'],
+    ['pusta etykieta', 'a..example'],
+    ['pusty', '  '],
+    ['IPv6', '[::1]'],
+  ])('normalizeOwnHost: %s → null', (_n, entry) => {
+    expect(normalizeOwnHost(entry)).toBeNull();
+  });
+
+  it('normalizeOwnHost: postać jak checkedHostname (małe litery, bez kropki, punycode)', () => {
+    expect(normalizeOwnHost(' Panel.Example. ')).toBe('panel.example');
+    expect(normalizeOwnHost('żabka.example')).toBe('xn--abka-99a.example');
+    expect(normalizeOwnHost('ｐａｎｅｌ.example')).toBe('panel.example');
+  });
+
+  it('assertPublicUrl i safePublicFetch z listą: host z listy = odmowa przed DNS i fetch', async () => {
+    const own = ownHostsFromEnv(EXTRA)!;
+    const f = vi.fn();
+    await expect(assertPublicUrl('https://x.drugi.wlasny.test/', f, own)).rejects.toThrow(
+      'własny host',
+    );
+    await expect(safePublicFetch('https://WLASNY-PRZYKLAD.EXAMPLE./', {}, f, own)).rejects.toThrow(
+      'własny host',
+    );
+    expect(f).toHaveBeenCalledTimes(0);
+    expect(isOwnHost('panel.wlasny-przyklad.example', own)).toBe(true);
+    expect(isOwnHost('panel.wlasny-przyklad.example')).toBe(false);
+  });
+});
+
+describe('A7 r2: fail-closed bez AUDYT_HOSTY_WLASNE_DOD (MIX-2409)', () => {
+  it.each([
+    ['brak zmiennej', undefined],
+    ['pusta', ''],
+    ['same spacje i przecinki', ' , ,'],
+    ['same złe wpisy', '*.a.example,https://b.example,c.example:8443'],
+    ['nie-tekst', 42],
+  ])('%s → 503, 0 żądań (Turnstile, DNS, scrape, PSI), 0 KV', async (_n, v) => {
+    const kv = createFakeKV();
+    const { res, json } = await run(kv, 'https://firma.pl/', { AUDYT_HOSTY_WLASNE_DOD: v });
+    expect(res.status).toBe(503);
+    expect(json).toEqual({
+      status: 'error',
+      message: 'Audyt jest chwilowo niedostępny. Spróbuj później.',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+    expect(kv.ops).toEqual({ get: 0, put: 0, delete: 0 });
+    expect(kv.store.size).toBe(0);
+    expect(console.error).toHaveBeenCalledWith(
+      '[gate:audit-run] odmowa 503: brak AUDYT_HOSTY_WLASNE_DOD (konfiguracja)',
+    );
+  });
+
+  it('bliźniak: jeden poprawny wpis wystarcza → 200, pomiar idzie', async () => {
+    const { res } = await run(createFakeKV(), 'https://firma.pl/', {
+      AUDYT_HOSTY_WLASNE_DOD: '*.zly.example, ok.example',
+    });
+    expect(res.status).toBe(200);
+    expect(googleCalls().length).toBeGreaterThan(0);
+  });
+
+  it('ownHostsFromEnv: brak/pusta/same złe = null; poprawna = OWN_HOSTS + dodatkowe, bez powtórzeń', () => {
+    for (const v of [undefined, null, '', ' ', ',', '*.a.example', 7, ['a.example']]) {
+      expect(ownHostsFromEnv(v)).toBeNull();
+    }
+    expect(ownHostsFromEnv('a.example,A.EXAMPLE.,mixturemarketing.pl')).toEqual([
+      ...OWN_HOSTS,
+      'a.example',
+    ]);
   });
 });

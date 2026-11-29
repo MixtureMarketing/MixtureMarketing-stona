@@ -30,6 +30,17 @@ describe('displayHost (A14)', () => {
     expect(shown).toBe('firma.pl/%E2%80%AEgnp.exe');
   });
 
+  it.each([
+    ['https://google.com@apple.com/', 'apple.com'],
+    ['https://google.com:haslo@apple.com/oferta', 'apple.com/oferta'],
+    ['google.com@apple.com', 'apple.com'],
+  ])('atak: dane logowania przed hostem (%s) → sam host, bez „@”', (input, expected) => {
+    const shown = displayHost(input);
+    expect(shown).toBe(expected);
+    expect(shown).not.toContain('@');
+    expect(shown).not.toContain('google');
+  });
+
   it('napis nie do sparsowania: tylko drukowalne ASCII', () => {
     expect(displayHost('https://а b c')).toMatch(/^[\x20-\x7e]*$/);
   });
@@ -40,6 +51,15 @@ describe('ekrany audytu pokazują host w punycode (A14)', () => {
     const { container } = render(<AuditHeader url={HOMOGRAPH} onReset={() => {}} />);
     expect(screen.getByText(new RegExp(HOMOGRAPH_ASCII))).toBeTruthy();
     expect(container.textContent).not.toContain('аpple');
+  });
+
+  it('atak: nagłówek wyniku z danymi logowania udającymi markę → widać tylko prawdziwy host', () => {
+    const { container } = render(
+      <AuditHeader url="https://google.com@apple.com/" onReset={() => {}} />,
+    );
+    expect(container.textContent).toContain('apple.com');
+    expect(container.textContent).not.toContain('@');
+    expect(container.textContent).not.toContain('google.com');
   });
 
   it('bliźniak: zwykła nazwa w nagłówku bez zmian', () => {

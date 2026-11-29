@@ -136,6 +136,7 @@ async function run(
       GOOGLE_BACKEND_KEY: 'key',
       DB: {},
       TURNSTILE_SECRET: 'secret',
+      AUDYT_HOSTY_WLASNE_DOD: 'wlasny-przyklad.example',
       ...opts.env,
     },
     body: { url: 'https://firma.pl', companyName: 'Firma', captcha_token: 'good', ...body },
@@ -1353,7 +1354,13 @@ describe('audit/run_audit — ślad ostatniego błędu PSI w KV (MIX-2198)', () 
     };
     behaviour.psi = 'http500';
     const ctx = fnContext({
-      env: { CACHE: kv, GOOGLE_BACKEND_KEY: KEY, DB: {}, TURNSTILE_SECRET: 'secret' },
+      env: {
+        CACHE: kv,
+        GOOGLE_BACKEND_KEY: KEY,
+        DB: {},
+        TURNSTILE_SECRET: 'secret',
+        AUDYT_HOSTY_WLASNE_DOD: 'wlasny-przyklad.example',
+      },
       body: { url: 'https://firma.pl', companyName: 'Firma', captcha_token: 'good' },
       headers: { 'cf-connecting-ip': '9.9.9.9' },
     }) as { _waitUntil: Promise<unknown>[] };

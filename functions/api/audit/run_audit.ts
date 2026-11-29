@@ -16,6 +16,8 @@
  * DNS (tylko adresy publiczne) → limit IP (/64 dla IPv6) + dzienny budżet (fail-closed)
  * → audyt. Parametr `force` (pomijał cache) usunięty — ignorowany. Scrape idzie za
  * przekierowaniami ręcznie, każdy skok sprawdzany allowlistą (_shared/publicUrl).
+ * MIX-2409: przed tym wszystkim lista własnych hostów (OWN_HOSTS + AUDYT_HOSTY_WLASNE_DOD);
+ * brak zmiennej = 503 bez żadnego żądania i bez KV. Własny host (także w przekierowaniu) = 400.
  */
 
 import { safeHttpUrl } from '../_shared/security';
@@ -28,6 +30,7 @@ import {
   assertNotOwnHost,
   assertPublicUrl,
   assertUrlShape,
+  ownHostsFromEnv,
   safePublicFetch,
 } from '../_shared/publicUrl';
 
@@ -53,6 +56,9 @@ interface Env {
   GOOGLE_BACKEND_KEY: string; // sekret CF Pages (PageSpeed Insights API + Places API)
   TURNSTILE_SECRET?: string;
   AUDIT_DAILY_BUDGET?: string;
+  // MIX-2409 (A7): dodatkowe własne hosty, lista po przecinku (panel Pages; lokalnie
+  // wrangler.toml [vars]). Brak, pusta albo bez poprawnego wpisu = audyt odmawia (503).
+  AUDYT_HOSTY_WLASNE_DOD?: string;
   CACHE: KVNamespace;
   DB: D1Database;
 }
@@ -112,6 +118,17 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
 
   try {
+    // A7 (MIX-2409): pełna lista własnych hostów (OWN_HOSTS + AUDYT_HOSTY_WLASNE_DOD).
+    // Fail-closed przed czymkolwiek innym: bez niej 0 żądań (Turnstile, DNS, scrape, PSI) i 0 KV.
+    const ownHosts = ownHostsFromEnv(env.AUDYT_HOSTY_WLASNE_DOD);
+    if (!ownHosts) {
+      console.error('[gate:audit-run] odmowa 503: brak AUDYT_HOSTY_WLASNE_DOD (konfiguracja)');
+      return json(
+        { status: 'error', message: 'Audyt jest chwilowo niedostępny. Spróbuj później.' },
+        503,
+      );
+    }
+
     const input = (await request.json()) as {
       url: string;
       companyName?: string;
@@ -134,7 +151,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const normalizedUrl = canonicalAuditUrl(safeUrl);
     try {
       // A7 (MIX-2409): własny host odrzucony przed Turnstile, DNS i licznikami.
-      assertNotOwnHost(assertUrlShape(normalizedUrl));
+      assertNotOwnHost(assertUrlShape(normalizedUrl), ownHosts);
     } catch (e) {
       return unsafeUrl(e);
     }
@@ -159,7 +176,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     // DNS przed licznikami: adres prywatny nie zużywa limitu, a PSI nie dostaje
     // adresu, którego i tak nie wolno nam pobrać.
     try {
-      await assertPublicUrl(normalizedUrl);
+      await assertPublicUrl(normalizedUrl, fetch, ownHosts);
     } catch (e) {
       return unsafeUrl(e);
     }
@@ -180,7 +197,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const psiFail: PsiFail = {};
     const psiStart = Date.now();
     const [scrapeRes, psiRes, placesRes] = await Promise.allSettled([
-      scrapePage(normalizedUrl),
+      scrapePage(normalizedUrl, ownHosts),
       fetchPSI(normalizedUrl, env.GOOGLE_BACKEND_KEY, psiFail).finally(() => {
         psiFail.czas_ms = Date.now() - psiStart;
       }),
@@ -369,14 +386,20 @@ interface ScrapeResult {
 /**
  * Streaming scraper (HTMLRewriter) — jeden przebieg po HTML.
  */
-async function scrapePage(url: string): Promise<ScrapeResult> {
-  // Każdy skok (adres i przekierowania) sprawdzany allowlistą; limit przekierowań.
-  const response = await safePublicFetch(url, {
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (compatible; MixtureBot/1.0; +https://mixturemarketing.pl)',
+async function scrapePage(url: string, ownHosts: readonly string[]): Promise<ScrapeResult> {
+  // Każdy skok (adres i przekierowania) sprawdzany allowlistą i listą własnych hostów (A7);
+  // limit przekierowań.
+  const response = await safePublicFetch(
+    url,
+    {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; MixtureBot/1.0; +https://mixturemarketing.pl)',
+      },
+      signal: AbortSignal.timeout(TIMEOUTS_MS.scrape),
     },
-    signal: AbortSignal.timeout(TIMEOUTS_MS.scrape),
-  });
+    fetch,
+    ownHosts,
+  );
   // Strona błędu (403 od WAF, 404, 5xx) to nie treść klienta — analiza takiego HTML-a
   // dawała zmyślone braki (H1, analityka). Traktujemy jako niedostępne źródło.
   if (!response.ok) throw new Error(`scrape HTTP ${response.status}`);
