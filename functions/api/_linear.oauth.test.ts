@@ -29,6 +29,14 @@ let gqlKolejka: Spec[] = [];
 let tokKolejka: Spec[] = [];
 let licznikTokenow = 0;
 let logi: string[] = [];
+let logiWg: Record<string, string[]> = {};
+type ConsoleRec = Record<string, (...a: unknown[]) => void>;
+
+/** Wszystkie metody obiektu console (bez konstruktora Console). */
+const metodyConsole = () =>
+  Object.keys(console).filter(
+    (k) => k !== 'Console' && typeof (console as unknown as Json)[k] === 'function',
+  );
 
 const tokenNr = (n: number) => `tok_aplikacji_${n}_x9`;
 
@@ -103,9 +111,14 @@ beforeEach(() => {
   logi = [];
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-24T10:00:00Z'));
-  for (const k of ['log', 'warn', 'error', 'info', 'debug', 'trace'] as const) {
-    vi.spyOn(console, k).mockImplementation((...a: unknown[]) => {
-      logi.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
+  logiWg = {};
+  // MIX-2190 (uwaga U3 z MIX-2183): szpieg na KAŻDEJ metodzie console (dir, table, group, …),
+  // nie na wybranej liście; logi[] zbiera wszystko, logiWg[] osobno dla każdej metody.
+  for (const k of metodyConsole()) {
+    vi.spyOn(console as unknown as ConsoleRec, k).mockImplementation((...a: unknown[]) => {
+      const l = a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ');
+      logi.push(l);
+      (logiWg[k] ??= []).push(l);
     });
   }
   vi.stubGlobal(
@@ -777,17 +790,94 @@ describe('MIX-2183: wyjątek przy pobraniu tokenu (gałąź catch) → tylko naz
     expect(logi).toEqual(['linear:oauth-wyjatek nieznany']);
   });
 
-  // Stan na 993ce2a (uwaga w RAPORT-MIX-2183): wyjątek w odnow() pomija kvDelete blokady, więc
-  // blokada zostaje w KV do swojego `do` (30 s). Lead nie ginie: oauth:blokada bez kary, kolejka.
-  it('(−) zaraz po wyjątku blokada odnowienia zostaje w KV: oauth:blokada bez kary, zero pobrań', async () => {
+  // MIX-2190 (odwrócony test uwagi U1 z MIX-2183): wyjątek w odnow() zwalnia blokadę w finally.
+  it('(+) K1: zaraz po wyjątku (bez czekania 30 s) blokady nie ma w KV, następne wywołanie pobiera token od razu', async () => {
+    const { env, db, kv } = srodowisko({ LINEAR_API_KEY: KLUCZ_API });
+    const klucze = () => [...kv.store.keys()].filter((k) => k.endsWith(':blokada'));
+    const a = dodajLead(db);
+    tokKolejka = ['zepsuta'];
+    await zglosLead(env, a.id);
+    expect(wiersz(db, a.id)).toMatchObject({ stan: 'kolejka', ostatni_blad: 'oauth:wyjatek' });
+    expect(klucze()).toEqual([]);
+
+    _resetPamieciTokenu(); // inny izolat, ten sam KV, ta sama chwila (Date bez przesunięcia)
+    const w = await tokenAplikacji(env, Date.now() + 10_000);
+    expect(w).toEqual({ ok: true, token: tokenNr(1) });
+    expect(tokWyw).toHaveLength(2);
+    expect(klucze()).toEqual([]);
+  });
+
+  it('(+) K1 pełna ścieżka: lead zgłoszony zaraz po wyjątku idzie z Bearer, klucz osobisty niewysłany', async () => {
     const { env, db } = srodowisko({ LINEAR_API_KEY: KLUCZ_API });
     tokKolejka = ['zepsuta'];
     await zglosLead(env, dodajLead(db).id);
     _resetPamieciTokenu();
-    const w = await tokenAplikacji(env, Date.now() + 10_000);
+    const b = dodajLead(db);
+    await zglosLead(env, b.id);
+    expect(tokWyw).toHaveLength(2);
+    expect(gqlWyw.length).toBeGreaterThan(0);
+    expect(gqlWyw.every((g) => g.auth === `Bearer ${tokenNr(1)}`)).toBe(true);
+    expect(gqlWyw.some((g) => g.auth.includes(KLUCZ_API))).toBe(false);
+    expect(wiersz(db, b.id)).toMatchObject({ stan: 'wyslany', ostatni_blad: null });
+  });
+
+  it('(−) cudza blokada wykryta przy potwierdzeniu: odnow() jej nie usuwa (finally tylko dla własnej)', async () => {
+    const kv = createFakeKV();
+    const put = kv.put.bind(kv);
+    kv.put = async (k: string, v: string) => {
+      await put(k, v);
+      // Inny izolat nadpisuje blokadę między naszym zapisem a potwierdzeniem.
+      if (k.endsWith(':blokada'))
+        kv.store.set(k, JSON.stringify({ kto: 'inny', do: Date.now() + 30_000 }));
+    };
+    const { env } = srodowisko({}, kv);
+    const w = await tokenAplikacji(env, Date.now() + 1_500);
     expect(w).toEqual({ ok: false, blad: 'oauth:blokada', bezKary: true });
-    expect(tokWyw).toHaveLength(1);
-    expect(gqlWyw).toHaveLength(0);
+    expect(tokWyw).toHaveLength(0);
+    const blokady = [...kv.store.entries()].filter(([k]) => k.endsWith(':blokada'));
+    expect(blokady).toHaveLength(1);
+    expect(JSON.parse(blokady[0][1])).toMatchObject({ kto: 'inny' });
+  });
+
+  it('(+) K2: udane pobranie zwalnia blokadę i zapisuje token w KV', async () => {
+    const { env, kv } = srodowisko();
+    const w = await tokenAplikacji(env, Date.now() + 10_000);
+    expect(w).toEqual({ ok: true, token: tokenNr(1) });
+    expect([...kv.store.keys()].filter((k) => k.endsWith(':blokada'))).toEqual([]);
+    expect(kluczeTokenu(kv)).toHaveLength(1);
+  });
+
+  it('(+) K2: błąd z Lineara (kod, bez wyjątku) też zwalnia blokadę', async () => {
+    const { env, kv } = srodowisko();
+    tokKolejka = [{ status: 500, json: {} }];
+    const w = await tokenAplikacji(env, Date.now() + 10_000);
+    expect(w.ok).toBe(false);
+    expect([...kv.store.keys()].filter((k) => k.endsWith(':blokada'))).toEqual([]);
+  });
+
+  it('(−) K3: szpieg obejmuje każdą metodę console; po wyjątku żadna nie niesie sekretu ani tokenu', async () => {
+    const metody = metodyConsole();
+    const wymagane = ['log', 'warn', 'error', 'info', 'debug', 'trace', 'dir', 'table', 'group'];
+    expect(metody).toEqual(expect.arrayContaining(wymagane));
+    for (const k of metody)
+      expect(vi.isMockFunction((console as unknown as Json)[k]), `console.${k}`).toBe(true);
+
+    // Kontrola dodatnia: wpis przez console.dir trafia do logi i logiWg.dir.
+    console.dir('proba_dir');
+    expect(logiWg.dir).toEqual(['proba_dir']);
+    expect(logi).toContain('proba_dir');
+    logi = [];
+    logiWg = {};
+
+    const { env, db } = srodowisko({ LINEAR_API_KEY: KLUCZ_API });
+    tokKolejka = ['zepsuta'];
+    await zglosLead(env, dodajLead(db).id);
+    _resetPamieciTokenu();
+    await zglosLead(env, dodajLead(db).id);
+    expect(logi.length).toBeGreaterThan(0);
+    for (const k of metody)
+      for (const t of [...zakazane(), tokenNr(1)])
+        expect((logiWg[k] ?? []).join('\n'), `console.${k}`).not.toContain(t);
   });
 
   it('(+) bliźniak: po wyjątku i wygaśnięciu blokady (31 s) następne wywołanie pobiera token i wysyła z Bearer', async () => {
