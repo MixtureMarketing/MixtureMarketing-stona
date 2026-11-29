@@ -1350,7 +1350,13 @@ describe('scripts/check-llms.mjs: kod wyjścia i tekst odmowy', () => {
 });
 
 describe('CI: strażnik llms.txt jest wołany w workflow po buildzie i blokuje', () => {
-  type Krok = { name?: string; run?: string; if?: string; 'continue-on-error'?: boolean };
+  type Krok = {
+    name?: string;
+    run?: string;
+    uses?: string;
+    if?: string;
+    'continue-on-error'?: boolean;
+  };
   const w = parse(fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8')) as {
     jobs: { ci: { steps: Krok[] } };
   };
@@ -1367,7 +1373,9 @@ describe('CI: strażnik llms.txt jest wołany w workflow po buildzie i blokuje',
     expect(iLlms).toBeGreaterThan(iBuild);
     expect(kroki[iLlms].if).toBeUndefined();
     expect(kroki[iLlms]['continue-on-error']).toBeUndefined();
-    const iDeploy = kroki.findIndex((k) => /Deploy/.test(k.name ?? ''));
+    // MIX-1976: wdrożenia są w jobach deploy-preview/deploy-prod (needs: ci); w jobie ci strażnik
+    // poprzedza przekazanie dist do nich (upload-artifact).
+    const iDeploy = kroki.findIndex((k) => (k.uses ?? '').startsWith('actions/upload-artifact'));
     expect(iDeploy).toBeGreaterThan(iLlms);
   });
 });

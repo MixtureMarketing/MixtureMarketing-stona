@@ -31,19 +31,21 @@ env:
 
 jobs:
   # ============================================================
-  # JEDEN JOB: quality + build + deploy (main = produkcja, dev = Preview).
-  # Scalone z 3 osobnych jobow (2026-07-11) — usuwa 2x spin-up runnera,
-  # 2x checkout, 1x npm ci oraz caly upload/download artefaktu dist.
+  # JOB ci: quality + build. Wdrozenia sa w osobnych jobach ze srodowiskami (MIX-1976):
+  # Preview (dev) w deploy-preview, produkcja (main) w deploy-prod. Job ci biegnie tez dla PR
+  # i main, wiec nie ma srodowiska ani zadnego tokenu Cloudflare (tokeny sa sekretami srodowisk).
   # ============================================================
   ci:
-    name: 🚀 CI (quality + build + deploy)
+    name: 🚀 CI (quality + build)
     runs-on: ubuntu-latest
     # Typowy run to 5-7 min. Bez limitu zawieszony prerender (Puppeteer / preview na 4173)
     # mielił do domyślnych 6 h minut runnera i blokował kolejne deploye (concurrency).
     timeout-minutes: 30
     permissions:
       contents: read
-      deployments: write
+    # Cel wdrożenia dla jobów deploy-prod i deploy-preview (prod | preview | none, z kroku „Resolve deploy target”).
+    outputs:
+      target: ${{ steps.target.outputs.target }}
     steps:
       - name: 📥 Checkout
         uses: actions/checkout@v7
@@ -182,67 +184,175 @@ jobs:
         run: npm run audit:health
         continue-on-error: true
 
-      # --- DEPLOY: tylko push na main (target=prod, patrz krok „Resolve deploy target”) ---
-      # Strażnik powtórek (MIX-1613 r2): ponowne uruchomienie starego biegu (re-run, token z
-      # Actions:write) ma SHA starego pusha na main. Wdrażamy wyłącznie SHA będące bieżącym końcem
-      # main w GitHub (`git ls-remote`); inaczej krok kończy się kodem 1 z linią powodu i deploy
-      # nie startuje. Fail-closed: brak odpowiedzi, brak SHA albo niejednoznaczny wynik = odmowa.
-      - name: 🔒 Replay guard (SHA = koniec main)
+      # --- PRODUKCJA (target=prod): zbudowany dist przechodzi do joba deploy-prod (MIX-1976) ---
+      # Samo wdrożenie produkcji jest w osobnym jobie ze środowiskiem `production` (wymagana
+      # akceptacja, token w sekrecie środowiska), więc build i testy idą od razu, a wgranie czeka.
+      - name: 📦 Upload dist (production)
         if: steps.target.outputs.target == 'prod'
-        run: bash scripts/ci-deploy-guard.sh main-tip
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-production
+          path: dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+      # --- PREVIEW (target=preview): zbudowany dist przechodzi do joba deploy-preview (MIX-1976) ---
+      - name: 📦 Upload dist (preview)
+        if: steps.target.outputs.target == 'preview'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-preview
+          path: dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  # ============================================================
+  # WDROŻENIE PREVIEW (MIX-1976): push na dev albo reczne uruchomienie (workflow_dispatch) na dev
+  # (alias dev.mixturemarketing-stona.pages.dev). MIX-1613: webhook Sanity po publikacji uruchamia
+  # ten workflow na dev, zeby Preview odswiezyl zrzuty list CMS. Pull requesty nigdy nie wdrazaja.
+  # Ref `dev` rozstrzyga skrypt (case-sensitive): `DEV` i `Dev` nie wdrazaja (krok „Resolve deploy
+  # target” konczy sie kodem 1). Token Cloudflare jest sekretem SRODOWISKA `preview` (wdrozenia
+  # tylko z galezi dev, bez recenzenta), nie sekretem repo: bieg z innej galezi go nie dostanie.
+  # ============================================================
+  deploy-preview:
+    name: 🚀 Deploy Preview (dev)
+    needs: ci
+    if: needs.ci.outputs.target == 'preview'
+    runs-on: ubuntu-latest
+    environment: preview
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      # Pełne drzewo tego samego SHA: wrangler bierze Pages Functions z functions/ i wrangler.toml.
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 📦 Download dist (preview)
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-preview
+          path: dist
+
+      # Fail-closed: pusty sekret środowiska (środowisko bez sekretu albo bieg spoza dev) = rc 1
+      # z linią powodu. Token tylko przez env, wartość nigdy nie jest wypisywana.
+      - name: 🔑 Token check (sekret środowiska preview)
+        id: token
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}
+        run: |
+          if [ -z "${CF_TOKEN:-}" ]; then echo "ci-token: ODMOWA: brak sekretu środowiska preview CLOUDFLARE_API_TOKEN_PREVIEW" >&2; exit 1; fi
+          case "$CF_TOKEN" in *[[:space:]]*) echo "ci-token: ODMOWA: sekret środowiska preview CLOUDFLARE_API_TOKEN_PREVIEW zawiera biały znak" >&2; exit 1;; esac
+          echo "ci-token: sekret środowiska preview obecny"
 
       # Sanityzacja commit message — wrangler ma bug z UTF-8 w commit msg (code 8000111).
-      - name: 🧹 Sanitize commit message
-        id: commit
-        if: steps.target.outputs.target == 'prod'
-        run: |
-          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
-          echo "msg=CI deploy $SHORT_SHA (main)" >> $GITHUB_OUTPUT
-
-      # MIX-1934: straznik Turnstile przed wdrozeniem produkcji: srodowisko Cloudflare z API
-      # (production_branch), galaz main, dist bez klucza testowego i z kluczem produkcyjnym. Fail-closed.
-      - name: 🛡️ Turnstile guard (Production)
-        if: steps.target.outputs.target == 'prod'
-        env:
-          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: bash scripts/ci-turnstile-deploy.sh prod main
-
-      - name: 🚀 Deploy to Cloudflare Pages
-        if: steps.target.outputs.target == 'prod'
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          wranglerVersion: '4'
-          # Bindingi D1/KV/R2 skonfigurowane na projekcie Pages (dashboard).
-          command: pages deploy dist --project-name=mixturemarketing-stona --branch=main --commit-dirty=true --commit-message="${{ steps.commit.outputs.msg }}" --commit-hash=${{ github.sha }}
-
-      # --- DEPLOY Preview: push na dev albo reczne uruchomienie (workflow_dispatch) na dev ---
-      # (alias dev.mixturemarketing-stona.pages.dev). MIX-1613: webhook Sanity po publikacji
-      # uruchamia ten workflow na dev, zeby Preview odswiezyl zrzuty list CMS. main: wylacznie push.
-      # Pull requesty nigdy nie wdrazaja; produkcja (main) bez zmian. Ref `dev` rozstrzyga skrypt
-      # (case-sensitive): `DEV` i `Dev` nie wdrazaja (krok „Resolve deploy target” konczy sie kodem 1).
       - name: 🧹 Sanitize commit message (dev)
         id: commit_dev
-        if: steps.target.outputs.target == 'preview'
         run: |
           SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
           echo "msg=CI deploy $SHORT_SHA (dev)" >> $GITHUB_OUTPUT
 
       # MIX-1934: straznik Turnstile przed wdrozeniem Preview: galaz dev NIE moze trafic do Production.
+      # MIX-1976 r3: token z sekretu środowiska preview (jak wgranie), nie z sekretu repo; job działa
+      # tylko dla celu preview, więc krok nie ma własnego warunku (steps.target tu nie istnieje).
       - name: 🛡️ Turnstile guard (Preview)
-        if: steps.target.outputs.target == 'preview'
         env:
-          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: bash scripts/ci-turnstile-deploy.sh preview dev
 
       - name: 🚀 Deploy to Cloudflare Pages (Preview dev)
-        if: steps.target.outputs.target == 'preview'
         uses: cloudflare/wrangler-action@v4
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: '4'
           command: pages deploy dist --project-name=mixturemarketing-stona --branch=dev --commit-dirty=true --commit-message="${{ steps.commit_dev.outputs.msg }}" --commit-hash=${{ github.sha }}
+
+  # ============================================================
+  # WDROŻENIE PRODUKCJI (MIX-1976): tylko po akceptacji w środowisku GitHub `production`
+  # (wymagany recenzent, wdrożenia tylko z gałęzi main, administratorzy nie omijają reguły).
+  # Akceptację klika lider przez API skryptem scripts/akceptacja-produkcji.mjs dopiero po
+  # komentarzu `TAK <pełne SHA>` Jakuba albo Karola w zadaniu „Wdrożenie: …”, przy SHA równym
+  # SHA biegu. Token Cloudflare jest sekretem ŚRODOWISKA production (CLOUDFLARE_API_TOKEN_PRODUCTION),
+  # więc dostaje go tylko ten job, po akceptacji, z gałęzi main. Ponowne uruchomienie biegu na TYM
+  # pliku czeka na akceptację, a po niej strażnik powtórek (SHA = koniec main) odmawia starego SHA.
+  # Biegi na starym ci.yml (bez środowiska) i gałęzie tego repo ze zmienionym ci.yml tracą token
+  # dopiero po usunięciu sekretu repo (krok ręczny iv w docs/wdrozenie/srodowisko-production.md).
+  # Wycofanie: docs/wdrozenie/srodowisko-production.md, sekcja „Wycofanie”.
+  # ============================================================
+  deploy-prod:
+    name: 🚀 Deploy produkcji (po akceptacji)
+    needs: ci
+    if: needs.ci.outputs.target == 'prod'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      deployments: write
+      actions: read # odczyt reguł środowiska production (strażnik środowiska)
+    steps:
+      # Pełne drzewo tego samego SHA: wrangler bierze Pages Functions z functions/ i wrangler.toml.
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 📦 Download dist (production)
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-production
+          path: dist
+
+      # Strażnik środowiska (MIX-1976): gdy production nie ma reguł (wymagany recenzent, tylko main,
+      # bez omijania przez adminów), akceptacja nie była wymagana, więc wgranie = odmowa (rc 1).
+      - name: 🔐 Environment guard (production wymaga akceptacji)
+        run: node scripts/ci-env-guard.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      # Strażnik powtórek (MIX-1613 r2): ponowne uruchomienie starego biegu (re-run, token z
+      # Actions:write) ma SHA starego pusha na main. Wdrażamy wyłącznie SHA będące bieżącym końcem
+      # main w GitHub (`git ls-remote`); inaczej krok kończy się kodem 1 z linią powodu i deploy
+      # nie startuje. Fail-closed: brak odpowiedzi, brak SHA albo niejednoznaczny wynik = odmowa.
+      # Sprawdzany PO akceptacji, tuż przed wgraniem.
+      - name: 🔒 Replay guard (SHA = koniec main)
+        run: bash scripts/ci-deploy-guard.sh main-tip
+
+      # Sanityzacja commit message — wrangler ma bug z UTF-8 w commit msg (code 8000111).
+      - name: 🧹 Sanitize commit message
+        id: commit
+        run: |
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          echo "msg=CI deploy $SHORT_SHA (main)" >> $GITHUB_OUTPUT
+
+      # Fail-closed: pusty sekret środowiska production = rc 1 z linią powodu (bez wgrania).
+      # Token tylko przez env, wartość nigdy nie jest wypisywana.
+      - name: 🔑 Token check (sekret środowiska production)
+        id: token
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_PRODUCTION }}
+        run: |
+          if [ -z "${CF_TOKEN:-}" ]; then echo "ci-token: ODMOWA: brak sekretu środowiska production CLOUDFLARE_API_TOKEN_PRODUCTION" >&2; exit 1; fi
+          case "$CF_TOKEN" in *[[:space:]]*) echo "ci-token: ODMOWA: sekret środowiska production CLOUDFLARE_API_TOKEN_PRODUCTION zawiera biały znak" >&2; exit 1;; esac
+          echo "ci-token: sekret środowiska production obecny"
+
+      # MIX-1934: straznik Turnstile przed wdrozeniem produkcji: srodowisko Cloudflare z API
+      # (production_branch), galaz main, dist bez klucza testowego i z kluczem produkcyjnym. Fail-closed.
+      # MIX-1976 r3: token z sekretu środowiska production (po akceptacji), nie z sekretu repo.
+      - name: 🛡️ Turnstile guard (Production)
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_PRODUCTION }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash scripts/ci-turnstile-deploy.sh prod main
+
+      - name: 🚀 Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN_PRODUCTION }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4'
+          # Bindingi D1/KV/R2 skonfigurowane na projekcie Pages (dashboard).
+          command: pages deploy dist --project-name=mixturemarketing-stona --branch=main --commit-dirty=true --commit-message="${{ steps.commit.outputs.msg }}" --commit-hash=${{ github.sha }}

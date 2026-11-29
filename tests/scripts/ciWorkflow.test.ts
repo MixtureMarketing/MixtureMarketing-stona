@@ -1,10 +1,13 @@
 // Kontrola workflow CI (.github/workflows/ci.yml): push na dev i ręczne uruchomienie na dev wdrażają
-// Preview, main tylko po push i po strażniku powtórek, pull requesty nigdy nie wdrażają, a Preview
+// Preview (job deploy-preview, środowisko preview), main tylko po push, akceptacji (job deploy-prod,
+// środowisko production) i strażniku powtórek; tokeny Cloudflare wyłącznie w sekretach środowisk
+// (MIX-1976 r2); pull requesty nigdy nie wdrażają, a Preview
 // buduje się ze WSZYSTKIMI przełącznikami VITE_MM_* włączonymi (MIX-1411), produkcja tylko z tymi
 // z WLACZONE_NA_PROD (MIX-1465, MIX-1833, MIX-1838, MIX-1896); konfigurator wyceny (MIX-1377) na produkcji wyłączony.
 // Cel wdrożenia wyznacza skrypt scripts/ci-deploy-guard.sh (czuły na wielkość liter; jego testy:
 // tests/scripts/ciDeployGuard.test.ts). Tu: prawdziwy plik YAML, też na wariantach psutych celowo
 // (każda odmowa ma swojego dozwolonego bliźniaka).
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
@@ -23,11 +26,22 @@ type Krok = {
   with?: Record<string, string>;
   'continue-on-error'?: boolean;
 };
-type Zadanie = { env?: Record<string, string>; steps: Krok[]; [k: string]: unknown };
+type Zadanie = {
+  env?: Record<string, string>;
+  steps: Krok[];
+  needs?: string | string[];
+  if?: string;
+  environment?: unknown;
+  outputs?: Record<string, string>;
+  [k: string]: unknown;
+};
 type Workflow = {
   on: { push: { branches: string[] }; pull_request?: { branches?: string[] } };
   env?: Record<string, string>;
-  jobs: { ci: Zadanie } & Record<string, Zadanie>;
+  jobs: { ci: Zadanie; 'deploy-prod': Zadanie; 'deploy-preview': Zadanie } & Record<
+    string,
+    Zadanie
+  >;
 };
 
 const wczytaj = (): Workflow => parse(fs.readFileSync(plik, 'utf8')) as Workflow;
@@ -36,10 +50,51 @@ const IF_PROD = "steps.target.outputs.target == 'prod'";
 const IF_PREVIEW = "steps.target.outputs.target == 'preview'";
 const RUN_TARGET = 'bash scripts/ci-deploy-guard.sh target >> "$GITHUB_OUTPUT"';
 const RUN_GUARD = 'bash scripts/ci-deploy-guard.sh main-tip';
+/** MIX-1976: wdrożenie produkcji w osobnym jobie ze środowiskiem production (wymagana akceptacja). */
+const JOB_PROD = 'deploy-prod';
+const IF_JOB_PROD = "needs.ci.outputs.target == 'prod'";
+const OUTPUT_TARGET = '${{ steps.target.outputs.target }}';
+const ARTEFAKT = 'dist-production';
+const RUN_ENV_GUARD = 'node scripts/ci-env-guard.mjs';
+const UPRAWNIENIA_PROD = { contents: 'read', deployments: 'write', actions: 'read' };
 const KOMENDA_MAIN =
   'pages deploy dist --project-name=mixturemarketing-stona --branch=main --commit-dirty=true --commit-message="${{ steps.commit.outputs.msg }}" --commit-hash=${{ github.sha }}';
 const KOMENDA_DEV =
   'pages deploy dist --project-name=mixturemarketing-stona --branch=dev --commit-dirty=true --commit-message="${{ steps.commit_dev.outputs.msg }}" --commit-hash=${{ github.sha }}';
+/** MIX-1976 r2: wdrożenie Preview w osobnym jobie ze środowiskiem preview (token w sekrecie środowiska). */
+const JOB_PREVIEW = 'deploy-preview';
+const IF_JOB_PREVIEW = "needs.ci.outputs.target == 'preview'";
+const ARTEFAKT_PREVIEW = 'dist-preview';
+const UPRAWNIENIA_PREVIEW = { contents: 'read', deployments: 'write' };
+/** Tokeny Cloudflare: wyłącznie sekrety środowisk (sekret repo CLOUDFLARE_API_TOKEN = naruszenie). */
+const SEKRET_REPO = 'CLOUDFLARE_API_TOKEN';
+const SEKRET_PROD = 'CLOUDFLARE_API_TOKEN_PRODUCTION';
+const SEKRET_PREVIEW = 'CLOUDFLARE_API_TOKEN_PREVIEW';
+/** Sekret Cloudflare -> jedyne środowisko, w którym wolno go użyć. */
+const SRODOWISKO_SEKRETU: Record<string, string> = {
+  [SEKRET_PROD]: 'production',
+  [SEKRET_PREVIEW]: 'preview',
+};
+/** Allowlista sekretów per job (nazwy wielkimi literami; nieznany job = pusta lista). */
+const SEKRETY_JOBU: Record<string, string[]> = {
+  ci: [
+    'GITHUB_TOKEN',
+    'VITE_MM_PREONBOARD_KEY',
+    'VITE_SANITY_PROJECT_ID',
+    'VITE_STRIPE_PUBLISHABLE_KEY',
+  ],
+  [JOB_PREVIEW]: ['CLOUDFLARE_ACCOUNT_ID', SEKRET_PREVIEW],
+  [JOB_PROD]: ['CLOUDFLARE_ACCOUNT_ID', SEKRET_PROD],
+};
+const API_TOKEN = (sekret: string) => `\${{ secrets.${sekret} }}`;
+/** Krok sprawdzenia tokenu (fail-closed): dokładna treść dla środowiska i sekretu. */
+const RUN_TOKEN = (env: string, sekret: string) =>
+  [
+    `if [ -z "\${CF_TOKEN:-}" ]; then echo "ci-token: ODMOWA: brak sekretu środowiska ${env} ${sekret}" >&2; exit 1; fi`,
+    `case "$CF_TOKEN" in *[[:space:]]*) echo "ci-token: ODMOWA: sekret środowiska ${env} ${sekret} zawiera biały znak" >&2; exit 1;; esac`,
+    `echo "ci-token: sekret środowiska ${env} obecny"`,
+    '',
+  ].join('\n');
 
 /** Zmienne VITE_MM_*, które są wartościami konfiguracji, nie przełącznikami funkcji. */
 const NIE_PRZELACZNIKI = new Set(['VITE_MM_HUB_URL', 'VITE_MM_PREONBOARD_KEY']);
@@ -101,11 +156,15 @@ const WYLACZONE_NA_PROD = [
 ].sort();
 const WYRAZENIE_PREVIEW = "${{ steps.target.outputs.target == 'preview' && '1' || '' }}";
 
+const jestWdrozeniem = (k: Krok) => (k.uses ?? '').startsWith('cloudflare/wrangler-action');
+/** Wdrożenia ze WSZYSTKICH jobów (MIX-1976: produkcja w deploy-prod, Preview w deploy-preview). */
 const wdrozenia = (w: Workflow) =>
-  w.jobs.ci.steps.filter((k) => (k.uses ?? '').startsWith('cloudflare/wrangler-action'));
+  Object.values(w.jobs ?? {}).flatMap((z) => (z.steps ?? []).filter(jestWdrozeniem));
 // Kroki wdrożeń rozpoznajemy po nazwie (komenda bywa psuta w testach, więc nie po niej).
 const wdrozenieMain = (w: Workflow) =>
   wdrozenia(w).find((k) => !(k.name ?? '').includes('Preview dev'));
+const krokiProd = (w: Workflow) => w.jobs[JOB_PROD]?.steps ?? [];
+const krokiPreview = (w: Workflow) => w.jobs[JOB_PREVIEW]?.steps ?? [];
 const wdrozenieDev = (w: Workflow) =>
   wdrozenia(w).find((k) => (k.name ?? '').includes('Preview dev'));
 const krokBuild = (w: Workflow) => w.jobs.ci.steps.find((k) => k.run === 'npm run build')!;
@@ -220,6 +279,191 @@ function naruszeniaZasiegu(w: Workflow): string[] {
   return bledy;
 }
 
+const jestUploadem = (k: Krok) => (k.uses ?? '').startsWith('actions/upload-artifact');
+// Przekazania dist rozpoznajemy po nazwie kroku (nazwa artefaktu bywa psuta w testach).
+const artefaktProd = (w: Workflow) =>
+  w.jobs.ci.steps.find((k) => jestUploadem(k) && (k.name ?? '').includes('(production)'));
+const artefaktPreview = (w: Workflow) =>
+  w.jobs.ci.steps.find((k) => jestUploadem(k) && (k.name ?? '').includes('(preview)'));
+/** Krok sprawdzenia tokenu (id `token`) w jobie wdrożenia. */
+const krokTokenu = (kroki: Krok[]) => kroki.find((k) => k.id === 'token');
+
+/**
+ * MIX-1976 r2 (fail-closed): krok sprawdzenia tokenu w jobie wdrożenia — dokładna treść, token
+ * wyłącznie przez env CF_TOKEN z sekretu środowiska, przed wdrożeniem, bez warunku i bez
+ * continue-on-error. `etykieta` = „job produkcji” | „job Preview”.
+ */
+function naruszeniaTokenu(kroki: Krok[], env: string, sekret: string, etykieta: string): string[] {
+  const bledy: string[] = [];
+  const t = krokTokenu(kroki);
+  if (!t) return [`${etykieta}: brak kroku sprawdzenia tokenu`];
+  if (t.run !== RUN_TOKEN(env, sekret))
+    bledy.push(`${etykieta}: krok sprawdzenia tokenu zmieniony`);
+  if (JSON.stringify(t.env) !== JSON.stringify({ CF_TOKEN: API_TOKEN(sekret) }))
+    bledy.push(`${etykieta}: krok sprawdzenia tokenu nie bierze ${sekret} przez env`);
+  if (t.if !== undefined) bledy.push(`${etykieta}: krok sprawdzenia tokenu ma warunek`);
+  if ('continue-on-error' in t) bledy.push(`${etykieta}: krok sprawdzenia tokenu nieblokujący`);
+  const iWd = kroki.findIndex(jestWdrozeniem);
+  if (iWd >= 0 && kroki.indexOf(t) > iWd)
+    bledy.push(`${etykieta}: sprawdzenie tokenu po wdrożeniu`);
+  return bledy;
+}
+
+/**
+ * MIX-1976 r2 (allowlista, fail-closed): Preview wdraża się wyłącznie w jobie deploy-preview ze
+ * środowiskiem `preview` (wdrożenia tylko z dev), po jobie ci, tylko na celu preview, z artefaktu
+ * dist-preview, tokenem z sekretu środowiska preview i po kroku sprawdzenia tokenu.
+ */
+function naruszeniaPreview(w: Workflow): string[] {
+  const bledy: string[] = [];
+  const up = artefaktPreview(w);
+  if (!up) bledy.push('brak przekazania dist do joba Preview');
+  else {
+    if (up.if !== IF_PREVIEW) bledy.push('przekazanie dist Preview nie wymaga target=preview');
+    if (up.with?.name !== ARTEFAKT_PREVIEW || up.with?.path !== 'dist')
+      bledy.push('przekazanie dist Preview: zła nazwa albo ścieżka');
+  }
+  const p = w.jobs[JOB_PREVIEW];
+  if (!p) {
+    bledy.push(`brak joba ${JOB_PREVIEW}`);
+    return bledy;
+  }
+  if (p.environment !== 'preview') bledy.push('job Preview bez środowiska preview');
+  const needs = Array.isArray(p.needs) ? p.needs : [p.needs];
+  if (JSON.stringify(needs) !== JSON.stringify(['ci'])) bledy.push('job Preview nie czeka na ci');
+  if (p.if !== IF_JOB_PREVIEW) bledy.push('wdrożenie dev nie wymaga target=preview');
+  if ('continue-on-error' in p) bledy.push('job Preview z continue-on-error');
+  const kp = p.steps ?? [];
+  for (const k of kp) {
+    if (k.if !== undefined) bledy.push(`job Preview: krok „${k.name}” ma warunek`);
+    if ('continue-on-error' in k) bledy.push(`job Preview: krok „${k.name}” nieblokujący`);
+  }
+  const iDown = kp.findIndex((k) => (k.uses ?? '').startsWith('actions/download-artifact'));
+  const iWd = kp.findIndex(jestWdrozeniem);
+  if (iDown < 0) bledy.push('job Preview nie pobiera dist');
+  else if (kp[iDown].with?.name !== ARTEFAKT_PREVIEW || kp[iDown].with?.path !== 'dist')
+    bledy.push('job Preview pobiera zły artefakt');
+  if (iWd >= 0 && iDown > iWd) bledy.push('job Preview wdraża przed pobraniem dist');
+  if (kp.filter(jestWdrozeniem).length !== 1) bledy.push('job Preview: liczba wdrożeń ≠ 1');
+  if (JSON.stringify(p.permissions) !== JSON.stringify(UPRAWNIENIA_PREVIEW))
+    bledy.push('job Preview: inne uprawnienia tokenu');
+  bledy.push(...naruszeniaTokenu(kp, 'preview', SEKRET_PREVIEW, 'job Preview'));
+  const dev = kp.find(jestWdrozeniem);
+  if (dev) {
+    if (dev.with?.command !== KOMENDA_DEV) bledy.push('wdrożenie dev: komenda inna niż dokładna');
+    if (dev.with?.apiToken !== API_TOKEN(SEKRET_PREVIEW))
+      bledy.push('wdrożenie dev: apiToken inny niż sekret środowiska preview');
+  }
+  return bledy;
+}
+
+/** Napisy z wyrażeniami (całe zadanie / reszta workflow) do przeszukania pod kątem `secrets`. */
+const tekst = (x: unknown) => JSON.stringify(x ?? null);
+/** Odwołania nazwane `secrets.NAZWA` (nazwa wielkimi literami, jak w GitHub). */
+const nazwySekretow = (s: string) =>
+  [...s.matchAll(/\bsecrets\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)/gi)].map((m) => m[1].toUpperCase());
+/** Każde wystąpienie słowa `secrets`, po którym NIE idzie `.NAZWA` (secrets[…], toJSON(secrets), secrets: inherit). */
+const dostepDynamiczny = (s: string) =>
+  [...s.matchAll(/\bsecrets\b(?!\s*\.\s*[A-Za-z_])/gi)].length > 0;
+
+/**
+ * MIX-1976 r2 (allowlista, fail-closed): tokeny Cloudflare wyłącznie jako sekrety środowisk.
+ * (a) sekret repo `CLOUDFLARE_API_TOKEN` gdziekolwiek = naruszenie; (b)/(c) job Preview z sekretem
+ * produkcji i odwrotnie; (d) sekret Cloudflare w jobie bez pasującego środowiska (także w ci);
+ * (f) dynamiczny dostęp do `secrets`; poza tym każdy job ma allowlistę nazw sekretów.
+ * Ochrona przed re-runem starych biegów i gałęziami ze zmienionym ci.yml NIE wynika z tego pliku:
+ * daje ją brak sekretu repo (krok ręczny iv) i reguły gałęzi środowisk; tu sprawdzamy tylko, że
+ * nowy ci.yml nie odwołuje się do sekretu repo (forma A-RERUN niżej).
+ */
+function naruszeniaSekretow(w: Workflow): string[] {
+  const bledy: string[] = [];
+  const { jobs, ...reszta } = w;
+  const poza = tekst(reszta);
+  if (nazwySekretow(poza).length > 0 || dostepDynamiczny(poza))
+    bledy.push('workflow: sekret poza jobem');
+  for (const [id, zad] of Object.entries(jobs ?? {})) {
+    const s = tekst(zad);
+    if (dostepDynamiczny(s)) bledy.push(`job „${id}”: dynamiczny dostęp do secrets`);
+    const dozwolone = SEKRETY_JOBU[id] ?? [];
+    for (const n of new Set(nazwySekretow(s))) {
+      if (n === SEKRET_REPO)
+        bledy.push(`job „${id}”: sekret repo ${SEKRET_REPO} (dozwolone tylko sekrety środowisk)`);
+      if (id === JOB_PREVIEW && n === SEKRET_PROD)
+        bledy.push(`job Preview używa sekretu produkcji ${SEKRET_PROD}`);
+      if (id === JOB_PROD && n === SEKRET_PREVIEW)
+        bledy.push(`job produkcji używa sekretu Preview ${SEKRET_PREVIEW}`);
+      const env = SRODOWISKO_SEKRETU[n];
+      if (env !== undefined && zad.environment !== env)
+        bledy.push(`job „${id}” używa sekretu ${n} bez środowiska ${env}`);
+      if (!dozwolone.includes(n)) bledy.push(`job „${id}”: sekret ${n} spoza listy`);
+    }
+  }
+  return bledy;
+}
+
+/**
+ * MIX-1976 (allowlista, fail-closed): produkcja wdraża się wyłącznie w jobie deploy-prod ze
+ * środowiskiem `production` (wymagana akceptacja w GitHub), po jobie ci i tylko na celu prod.
+ * Jedyne joby to ci, deploy-preview i deploy-prod; środowisko ma tylko deploy-prod (production)
+ * i deploy-preview (preview), job ci (PR, main, dev) nie; żaden krok joba produkcji nie ma
+ * własnego warunku ani continue-on-error.
+ */
+function naruszeniaProd(w: Workflow): string[] {
+  const bledy: string[] = [];
+  const nazwy = Object.keys(w.jobs ?? {}).sort();
+  if (JSON.stringify(nazwy) !== JSON.stringify(['ci', JOB_PREVIEW, JOB_PROD].sort()))
+    bledy.push(`joby inne niż ci, ${JOB_PREVIEW} i ${JOB_PROD}: ${nazwy.join(',')}`);
+  for (const [id, zad] of Object.entries(w.jobs ?? {}))
+    if (id !== JOB_PROD && id !== JOB_PREVIEW && zad.environment !== undefined)
+      bledy.push(`job „${id}” ma środowisko (PR i main biegną w nim bez akceptacji)`);
+  const ci = w.jobs.ci;
+  if (ci.outputs?.target !== OUTPUT_TARGET) bledy.push('job ci nie wystawia celu (outputs.target)');
+  if (ci.steps.some((k) => k.run === RUN_GUARD)) bledy.push('strażnik powtórek w jobie ci');
+  if (ci.steps.some(jestWdrozeniem)) bledy.push('job ci wdraża (bez środowiska)');
+  if (JSON.stringify(ci.permissions) !== JSON.stringify({ contents: 'read' }))
+    bledy.push('job ci: inne uprawnienia tokenu niż contents: read');
+  if (ci.steps.filter(jestUploadem).length !== 2) bledy.push('job ci: liczba przekazań dist ≠ 2');
+  const up = artefaktProd(w);
+  if (!up) bledy.push('brak przekazania dist do joba produkcji');
+  else {
+    if (up.if !== IF_PROD) bledy.push('przekazanie dist nie wymaga target=prod');
+    if (up.with?.name !== ARTEFAKT || up.with?.path !== 'dist')
+      bledy.push('przekazanie dist: zła nazwa albo ścieżka');
+  }
+  const p = w.jobs[JOB_PROD];
+  if (!p) {
+    bledy.push(`brak joba ${JOB_PROD}`);
+    return bledy;
+  }
+  if (p.environment !== 'production') bledy.push('job produkcji bez środowiska production');
+  const needs = Array.isArray(p.needs) ? p.needs : [p.needs];
+  if (JSON.stringify(needs) !== JSON.stringify(['ci'])) bledy.push('job produkcji nie czeka na ci');
+  if (p.if !== IF_JOB_PROD) bledy.push('job produkcji nie wymaga target=prod');
+  if ('continue-on-error' in p) bledy.push('job produkcji z continue-on-error');
+  const kp = p.steps ?? [];
+  for (const k of kp) {
+    if (k.if !== undefined) bledy.push(`job produkcji: krok „${k.name}” ma warunek`);
+    if (k['continue-on-error']) bledy.push(`job produkcji: krok „${k.name}” nieblokujący`);
+  }
+  const iDown = kp.findIndex((k) => (k.uses ?? '').startsWith('actions/download-artifact'));
+  const iMain = kp.findIndex(jestWdrozeniem);
+  if (iDown < 0) bledy.push('job produkcji nie pobiera dist');
+  else if (kp[iDown].with?.name !== ARTEFAKT || kp[iDown].with?.path !== 'dist')
+    bledy.push('job produkcji pobiera zły artefakt');
+  if (iMain >= 0 && iDown > iMain) bledy.push('job produkcji wdraża przed pobraniem dist');
+  if (kp.filter(jestWdrozeniem).length !== 1) bledy.push('job produkcji: liczba wdrożeń ≠ 1');
+  const iEnv = kp.findIndex((k) => k.run === RUN_ENV_GUARD);
+  if (iEnv < 0) bledy.push('brak strażnika środowiska (ci-env-guard)');
+  else if (iMain >= 0 && iEnv > iMain) bledy.push('strażnik środowiska po wdrożeniu main');
+  if (JSON.stringify(p.permissions) !== JSON.stringify(UPRAWNIENIA_PROD))
+    bledy.push('job produkcji: inne uprawnienia tokenu');
+  bledy.push(...naruszeniaTokenu(kp, 'production', SEKRET_PROD, 'job produkcji'));
+  const m = kp.find(jestWdrozeniem);
+  if (m && m.with?.apiToken !== API_TOKEN(SEKRET_PROD))
+    bledy.push('wdrożenie main: apiToken inny niż sekret środowiska production');
+  return bledy;
+}
+
 /** Lista naruszeń reguł CI (pusta = poprawne). */
 function naruszenia(w: Workflow): string[] {
   const bledy: string[] = [];
@@ -230,11 +474,17 @@ function naruszenia(w: Workflow): string[] {
   if ((w.on.pull_request?.branches ?? []).includes('dev'))
     bledy.push('PR na dev uruchamia CI z wdrożeniem');
   // Żaden warunek nie może sam porównywać ref/zdarzenia: `==` w Actions ignoruje wielkość liter.
-  for (const k of kroki)
-    if (/github\.(ref|event_name)/.test(k.if ?? ''))
+  for (const [id, zad] of Object.entries(w.jobs ?? {})) {
+    if (/github\.(ref|event_name)/.test(String(zad.if ?? '')))
       bledy.push(
-        `krok „${k.name}”: warunek na github.ref/event_name (bez rozróżnienia wielkości liter)`,
+        `job „${id}”: warunek na github.ref/event_name (bez rozróżnienia wielkości liter)`,
       );
+    for (const k of zad.steps ?? [])
+      if (/github\.(ref|event_name)/.test(k.if ?? ''))
+        bledy.push(
+          `krok „${k.name}”: warunek na github.ref/event_name (bez rozróżnienia wielkości liter)`,
+        );
+  }
   const iTarget = kroki.findIndex((k) => k.id === 'target');
   if (iTarget < 0) bledy.push('brak kroku target');
   else {
@@ -247,13 +497,18 @@ function naruszenia(w: Workflow): string[] {
   const dev = wdrozenieDev(w);
   if (!main) bledy.push('brak wdrożenia main');
   else {
-    if (main.if !== IF_PROD) bledy.push('wdrożenie main nie wymaga target=prod');
+    if (!krokiProd(w).includes(main)) bledy.push(`wdrożenie main poza jobem ${JOB_PROD}`);
+    if (main.if !== undefined) bledy.push('wdrożenie main ma własny warunek (cel ustala job)');
     if (main.with?.command.includes('--branch=dev'))
       bledy.push('wdrożenie main używa --branch=dev');
   }
+  if (dev && !krokiPreview(w).includes(dev)) bledy.push(`wdrożenie dev poza jobem ${JOB_PREVIEW}`);
+  bledy.push(...naruszeniaProd(w));
+  bledy.push(...naruszeniaPreview(w));
+  bledy.push(...naruszeniaSekretow(w));
   if (!dev) bledy.push('brak wdrożenia dev');
   else {
-    if (dev.if !== IF_PREVIEW) bledy.push('wdrożenie dev nie wymaga target=preview');
+    if (dev.if !== undefined) bledy.push('wdrożenie dev ma własny warunek (cel ustala job)');
     if (dev.with?.command.includes('--branch=main'))
       bledy.push('wdrożenie na dev nie używa --branch=dev');
   }
@@ -264,18 +519,21 @@ function naruszenia(w: Workflow): string[] {
       )
     )
       bledy.push(`wdrożenie „${k.name}”: zła komenda`);
-    if (kroki.indexOf(k) < iTarget) bledy.push(`wdrożenie „${k.name}” przed krokiem target`);
+    if (kroki.includes(k) && kroki.indexOf(k) < iTarget)
+      bledy.push(`wdrożenie „${k.name}” przed krokiem target`);
   }
-  // Strażnik powtórek: przed wdrożeniem produkcji, ten sam warunek, bez continue-on-error.
-  const strazPos = kroki.findIndex((k) => k.run === RUN_GUARD);
+  // Strażnik powtórek: w jobie produkcji przed wdrożeniem, bez warunku i bez continue-on-error.
+  const kp = krokiProd(w);
+  const strazPos = kp.findIndex((k) => k.run === RUN_GUARD);
   if (strazPos < 0) bledy.push('brak strażnika powtórek (main-tip)');
   else {
-    const s = kroki[strazPos];
-    if (s.if !== IF_PROD) bledy.push('strażnik powtórek nie wymaga target=prod');
+    const s = kp[strazPos];
+    if (s.if !== undefined) bledy.push('strażnik powtórek ma warunek');
     if (s['continue-on-error']) bledy.push('strażnik powtórek nie blokuje (continue-on-error)');
-    if (main && strazPos > kroki.indexOf(main)) bledy.push('strażnik powtórek po wdrożeniu main');
+    if (main && kp.includes(main) && strazPos > kp.indexOf(main))
+      bledy.push('strażnik powtórek po wdrożeniu main');
   }
-  // Kroki jakości (bez `if`, więc idą też na dev) poprzedzają oba wdrożenia.
+  // Kroki jakości (bez `if`, więc idą też na dev) poprzedzają oba przekazania dist do wdrożeń.
   const jakosc = [
     ['npm run lint', 'lint'],
     ['npx tsc --noEmit -p tsconfig.json', 'tsc'],
@@ -288,8 +546,9 @@ function naruszenia(w: Workflow): string[] {
     if (i < 0) bledy.push(`brak kroku ${nazwa}`);
     else {
       if (kroki[i].if) bledy.push(`krok ${nazwa} ma warunek (nie pójdzie na dev)`);
-      for (const d of [main, dev])
-        if (d && kroki.indexOf(d) < i) bledy.push(`wdrożenie przed krokiem ${nazwa}`);
+      for (const d of [artefaktPreview(w), artefaktProd(w)])
+        if (d && kroki.includes(d) && kroki.indexOf(d) < i)
+          bledy.push(`wdrożenie przed krokiem ${nazwa}`);
     }
   }
   // Przełączniki: każdy z kodu jest w buildzie; w Preview '1', na produkcji i w PR puste (poza MIX-1465).
@@ -345,35 +604,47 @@ describe('ci.yml: wdrożenie Preview z gałęzi dev i produkcji z main', () => {
     expect(k?.if).toBeUndefined();
   });
 
-  it('wdrożenie dev: target=preview i dokładna komenda', () => {
-    const dev = wdrozenieDev(wczytaj());
-    expect(dev?.if).toBe(IF_PREVIEW);
+  it('wdrożenie dev: job deploy-preview (target=preview), dokładna komenda, token środowiska preview', () => {
+    const w = wczytaj();
+    const dev = wdrozenieDev(w);
+    expect(w.jobs[JOB_PREVIEW].if).toBe(IF_JOB_PREVIEW);
+    expect(krokiPreview(w)).toContain(dev);
+    expect(dev?.if).toBeUndefined();
     expect(dev?.with?.command).toBe(KOMENDA_DEV);
+    expect(dev?.with?.apiToken).toBe('${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}');
   });
 
-  it('wdrożenie main: target=prod, dokładna komenda, strażnik powtórek przed nim', () => {
+  it('wdrożenie main: job deploy-prod (target=prod), dokładna komenda, strażnik powtórek przed nim', () => {
     const w = wczytaj();
     const main = wdrozenieMain(w)!;
-    expect(main.if).toBe(IF_PROD);
+    expect(w.jobs[JOB_PROD].if).toBe(IF_JOB_PROD);
+    expect(main.if).toBeUndefined();
     expect(main.with?.command).toBe(KOMENDA_MAIN);
     expect(main.with?.wranglerVersion).toBe('4');
-    const kroki = w.jobs.ci.steps;
+    const kroki = krokiProd(w);
     const straz = kroki.find((k) => k.run === RUN_GUARD)!;
-    expect(straz.if).toBe(IF_PROD);
+    expect(straz.if).toBeUndefined();
     expect(kroki.indexOf(straz)).toBeLessThan(kroki.indexOf(main));
   });
 
-  it('kroki sanityzacji: main tylko dla prod, dev tylko dla preview', () => {
-    const kroki = wczytaj().jobs.ci.steps;
-    expect(kroki.find((x) => x.id === 'commit')?.if).toBe(IF_PROD);
-    const dev = kroki.find((x) => x.id === 'commit_dev');
-    expect(dev?.if).toBe(IF_PREVIEW);
+  it('kroki sanityzacji: main tylko w jobie produkcji, dev tylko w jobie Preview', () => {
+    const w = wczytaj();
+    const kroki = w.jobs.ci.steps;
+    expect(kroki.find((x) => x.id === 'commit')).toBeUndefined();
+    expect(kroki.find((x) => x.id === 'commit_dev')).toBeUndefined();
+    expect(krokiProd(w).find((x) => x.id === 'commit')?.run).toContain('(main)');
+    const dev = krokiPreview(w).find((x) => x.id === 'commit_dev');
+    expect(dev?.if).toBeUndefined();
     expect(dev?.run).toContain('(dev)');
   });
 
   it('żaden warunek nie porównuje github.ref ani github.event_name', () => {
-    for (const k of wczytaj().jobs.ci.steps)
-      expect(k.if ?? '').not.toMatch(/github\.(ref|event_name)/);
+    const w = wczytaj();
+    expect(Object.keys(w.jobs).length).toBe(3);
+    for (const z of Object.values(w.jobs)) {
+      expect(String(z.if ?? '')).not.toMatch(/github\.(ref|event_name)/);
+      for (const k of z.steps) expect(k.if ?? '').not.toMatch(/github\.(ref|event_name)/);
+    }
   });
 });
 
@@ -417,21 +688,30 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     w.on.push.branches = ['main', 'master'];
     expect(naruszenia(w)).toContain('push nie obejmuje dev');
   });
-  it('wdrożenie dev bez żadnego warunku', () => {
+  it('(h) job Preview bez żadnego warunku', () => {
     const w = kopia();
-    delete wdrozenieDev(w)!.if;
+    delete w.jobs[JOB_PREVIEW].if;
     expect(naruszenia(w)).toContain('wdrożenie dev nie wymaga target=preview');
   });
-  it('wdrożenie dev z warunkiem na github.ref (bez rozróżnienia wielkości liter)', () => {
+  it('job Preview z warunkiem na github.ref (bez rozróżnienia wielkości liter)', () => {
     const w = kopia();
-    wdrozenieDev(w)!.if = "github.event_name == 'push' && github.ref == 'refs/heads/dev'";
+    w.jobs[JOB_PREVIEW].if = "github.event_name == 'push' && github.ref == 'refs/heads/dev'";
     const b = naruszenia(w).join('|');
-    expect(b).toMatch(/warunek na github\.ref\/event_name/);
+    expect(b).toMatch(/job „deploy-preview”: warunek na github\.ref\/event_name/);
     expect(b).toMatch(/wdrożenie dev nie wymaga target=preview/);
   });
-  it('wdrożenie dev na celu prod', () => {
+  it('krok wdrożenia dev z warunkiem na github.ref', () => {
     const w = kopia();
-    wdrozenieDev(w)!.if = IF_PROD;
+    wdrozenieDev(w)!.if = "github.ref == 'refs/heads/dev'";
+    const b = naruszenia(w).join('|');
+    expect(b).toMatch(
+      /krok „🚀 Deploy to Cloudflare Pages \(Preview dev\)”: warunek na github\.ref/,
+    );
+    expect(b).toMatch(/wdrożenie dev ma własny warunek/);
+  });
+  it('(h) job Preview na celu prod', () => {
+    const w = kopia();
+    w.jobs[JOB_PREVIEW].if = IF_JOB_PROD;
     expect(naruszenia(w)).toContain('wdrożenie dev nie wymaga target=preview');
   });
   it('wdrożenie dev pushuje na --branch=main (nadpisałoby produkcję)', () => {
@@ -440,15 +720,20 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     dev.with!.command = dev.with!.command.replace('--branch=dev', '--branch=main');
     expect(naruszenia(w).join('|')).toMatch(/wdrożenie na dev nie używa --branch=dev/);
   });
-  it('wdrożenie main na celu preview (produkcja z Preview)', () => {
+  it('job produkcji na celu preview (produkcja z Preview)', () => {
     const w = kopia();
-    wdrozenieMain(w)!.if = IF_PREVIEW;
-    expect(naruszenia(w)).toContain('wdrożenie main nie wymaga target=prod');
+    w.jobs[JOB_PROD].if = "needs.ci.outputs.target == 'preview'";
+    expect(naruszenia(w)).toContain('job produkcji nie wymaga target=prod');
   });
-  it('wdrożenie main z warunkiem alternatywnym', () => {
+  it('job produkcji z warunkiem alternatywnym', () => {
     const w = kopia();
-    wdrozenieMain(w)!.if = `${IF_PROD} || ${IF_PREVIEW}`;
-    expect(naruszenia(w)).toContain('wdrożenie main nie wymaga target=prod');
+    w.jobs[JOB_PROD].if = `${IF_JOB_PROD} || needs.ci.outputs.target == 'preview'`;
+    expect(naruszenia(w)).toContain('job produkcji nie wymaga target=prod');
+  });
+  it('wdrożenie main z własnym warunkiem', () => {
+    const w = kopia();
+    wdrozenieMain(w)!.if = 'always()';
+    expect(naruszenia(w)).toContain('wdrożenie main ma własny warunek (cel ustala job)');
   });
   it('brak kroku target', () => {
     const w = kopia();
@@ -462,12 +747,24 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
   });
   it('brak strażnika powtórek', () => {
     const w = kopia();
-    w.jobs.ci.steps = w.jobs.ci.steps.filter((k) => k.run !== RUN_GUARD);
+    w.jobs[JOB_PROD].steps = krokiProd(w).filter((k) => k.run !== RUN_GUARD);
     expect(naruszenia(w)).toContain('brak strażnika powtórek (main-tip)');
+  });
+  it('strażnik powtórek przeniesiony do joba ci (przed akceptacją)', () => {
+    const w = kopia();
+    const kp = krokiProd(w);
+    const [s] = kp.splice(
+      kp.findIndex((k) => k.run === RUN_GUARD),
+      1,
+    );
+    wstawPoBuildzie(w, s);
+    const n = naruszenia(w);
+    expect(n).toContain('brak strażnika powtórek (main-tip)');
+    expect(n).toContain('strażnik powtórek w jobie ci');
   });
   it('strażnik powtórek po wdrożeniu main', () => {
     const w = kopia();
-    const kroki = w.jobs.ci.steps;
+    const kroki = krokiProd(w);
     const [s] = kroki.splice(
       kroki.findIndex((k) => k.run === RUN_GUARD),
       1,
@@ -477,13 +774,13 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
   });
   it('strażnik powtórek nieblokujący (continue-on-error)', () => {
     const w = kopia();
-    w.jobs.ci.steps.find((k) => k.run === RUN_GUARD)!['continue-on-error'] = true;
+    krokiProd(w).find((k) => k.run === RUN_GUARD)!['continue-on-error'] = true;
     expect(naruszenia(w)).toContain('strażnik powtórek nie blokuje (continue-on-error)');
   });
-  it('strażnik powtórek na celu preview', () => {
+  it('strażnik powtórek z warunkiem (pomijany)', () => {
     const w = kopia();
-    w.jobs.ci.steps.find((k) => k.run === RUN_GUARD)!.if = IF_PREVIEW;
-    expect(naruszenia(w)).toContain('strażnik powtórek nie wymaga target=prod');
+    krokiProd(w).find((k) => k.run === RUN_GUARD)!.if = IF_PREVIEW;
+    expect(naruszenia(w)).toContain('strażnik powtórek ma warunek');
   });
   it('PR na dev uruchamia CI', () => {
     const w = kopia();
@@ -500,7 +797,7 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     w.jobs.ci.steps = w.jobs.ci.steps.filter((k) => k.run !== 'npm run test -- --run');
     expect(naruszenia(w)).toContain('brak kroku testy');
   });
-  it('wdrożenie przed krokiem build', () => {
+  it('przekazanie dist do wdrożenia przed krokiem build', () => {
     const w = kopia();
     const kroki = w.jobs.ci.steps;
     const [build] = kroki.splice(
@@ -517,7 +814,9 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
       uses: 'cloudflare/wrangler-action@v4',
       with: { command: 'pages deploy dist' },
     });
-    expect(naruszenia(w).join('|')).toMatch(/oczekiwano 2 wdrożeń/);
+    const b = naruszenia(w).join('|');
+    expect(b).toMatch(/oczekiwano 2 wdrożeń/);
+    expect(b).toMatch(/job ci wdraża \(bez środowiska\)/);
   });
   it('przełącznik usunięty z buildu', () => {
     const w = kopia();
@@ -906,18 +1205,23 @@ describe('MIX-1846: zasięg przełączników — wszystkie kroki, zadania i work
     expect(naruszenia(w)).toEqual([]);
   });
 
-  it.each([
-    ['1'],
-    ['abc'],
-    ['${{ vars.VITE_MM_PREONBOARD_KEY }}'],
-    ['${{ secrets.VITE_MM_PREONBOARD_KEY_TEST }}'],
-    ["${{ secrets.VITE_MM_PREONBOARD_KEY || 'x' }}"],
-    [' ${{ secrets.VITE_MM_PREONBOARD_KEY }}'],
-    [''],
-  ])('A10: VITE_MM_PREONBOARD_KEY w postaci %j = naruszenie', (v) => {
+  it.each<[string, string[]]>([
+    ['1', []],
+    ['abc', []],
+    ['${{ vars.VITE_MM_PREONBOARD_KEY }}', []],
+    // MIX-1976 r2: sekret spoza allowlisty joba ci jest też naruszeniem reguły sekretów.
+    [
+      '${{ secrets.VITE_MM_PREONBOARD_KEY_TEST }}',
+      ['job „ci”: sekret VITE_MM_PREONBOARD_KEY_TEST spoza listy'],
+    ],
+    ["${{ secrets.VITE_MM_PREONBOARD_KEY || 'x' }}", []],
+    [' ${{ secrets.VITE_MM_PREONBOARD_KEY }}', []],
+    ['', []],
+  ])('A10: VITE_MM_PREONBOARD_KEY w postaci %j = naruszenie', (v, dodatkowe) => {
     const w = kopia();
     zmienneBuildu(w).VITE_MM_PREONBOARD_KEY = v;
     expect(naruszenia(w)).toEqual([
+      ...dodatkowe,
       'VITE_MM_PREONBOARD_KEY: zmieniona postać (przypięta do sekretu/zmiennej)',
     ]);
   });
@@ -991,5 +1295,599 @@ describe('MIX-1846: package.json nie ustawia przełączników poza ci.yml', () =
     expect(Object.keys(pkg.scripts).length).toBeGreaterThan(5);
     for (const [n, s] of Object.entries(pkg.scripts))
       expect(`${n}: ${s}`).not.toMatch(WZOR_VITE_MM);
+  });
+});
+
+// MIX-1976: wdrożenie produkcji tylko po akceptacji (środowisko GitHub `production`).
+// Kryterium 1: job produkcji ma `environment: production`; job ci (PR, main, dev) nie ma środowiska;
+// Preview wdraża job deploy-preview ze środowiskiem `preview` (r2: token w sekrecie środowiska).
+// Każda negatywna noga ma bliźniaka: prawdziwy plik (pierwszy test) przechodzi bez naruszeń.
+describe('ci.yml: MIX-1976 produkcja tylko przez środowisko production', () => {
+  it('prawdziwy plik: deploy-prod ze środowiskiem production, po ci, tylko na celu prod', () => {
+    const w = wczytaj();
+    expect(Object.keys(w.jobs).sort()).toEqual(['ci', JOB_PREVIEW, JOB_PROD]);
+    expect(w.jobs[JOB_PROD].environment).toBe('production');
+    expect(w.jobs[JOB_PROD].needs).toBe('ci');
+    expect(w.jobs[JOB_PROD].if).toBe(IF_JOB_PROD);
+    expect(w.jobs.ci.outputs?.target).toBe(OUTPUT_TARGET);
+    expect(naruszeniaProd(w)).toEqual([]);
+  });
+  it('PR i main w jobie ci bez środowiska; Preview w deploy-preview ze środowiskiem preview', () => {
+    const w = wczytaj();
+    expect(w.jobs.ci.environment).toBeUndefined();
+    expect(w.jobs[JOB_PREVIEW].environment).toBe('preview');
+    expect(krokiPreview(w)).toContain(wdrozenieDev(w));
+    expect(w.jobs.ci.steps.some((k) => k.run === RUN_GUARD)).toBe(false);
+    expect(wdrozenia(w).filter((k) => w.jobs.ci.steps.includes(k))).toHaveLength(0);
+    expect(naruszeniaPreview(w)).toEqual([]);
+  });
+  it('PR i workflow_dispatch na main dają cel none, więc job produkcji się nie uruchamia', () => {
+    // Cel liczy ci-deploy-guard.sh (testy: ciDeployGuard.test.ts); tu: job produkcji zależy WYŁĄCZNIE od niego.
+    const w = wczytaj();
+    expect(w.jobs[JOB_PROD].if).not.toMatch(/github\./);
+    expect(JSON.stringify(w.on.pull_request)).not.toMatch(/target/);
+  });
+
+  const zmien = (f: (w: Workflow) => void) => {
+    const w = kopia();
+    f(w);
+    return naruszenia(w);
+  };
+  it.each<[string, (w: Workflow) => void, string]>([
+    [
+      'bez environment',
+      (w) => delete w.jobs[JOB_PROD].environment,
+      'job produkcji bez środowiska production',
+    ],
+    [
+      'environment staging',
+      (w) => (w.jobs[JOB_PROD].environment = 'staging'),
+      'job produkcji bez środowiska production',
+    ],
+    [
+      'environment z wyrażeniem',
+      (w) => (w.jobs[JOB_PROD].environment = "${{ 'production' }}"),
+      'job produkcji bez środowiska production',
+    ],
+    [
+      'environment jako pusta nazwa',
+      (w) => (w.jobs[JOB_PROD].environment = ''),
+      'job produkcji bez środowiska production',
+    ],
+    [
+      '(e) environment production w jobie ci (PR i main dostałyby sekret środowiska)',
+      (w) => (w.jobs.ci.environment = 'production'),
+      'job „ci” ma środowisko (PR i main biegną w nim bez akceptacji)',
+    ],
+    [
+      '(e) environment preview w jobie ci',
+      (w) => (w.jobs.ci.environment = 'preview'),
+      'job „ci” ma środowisko (PR i main biegną w nim bez akceptacji)',
+    ],
+    [
+      'job produkcji bez needs',
+      (w) => delete w.jobs[JOB_PROD].needs,
+      'job produkcji nie czeka na ci',
+    ],
+    [
+      'job produkcji bez warunku',
+      (w) => delete w.jobs[JOB_PROD].if,
+      'job produkcji nie wymaga target=prod',
+    ],
+    [
+      'job produkcji z warunkiem always()',
+      (w) => (w.jobs[JOB_PROD].if = `always() && ${IF_JOB_PROD}`),
+      'job produkcji nie wymaga target=prod',
+    ],
+    [
+      'job produkcji z continue-on-error',
+      (w) => (w.jobs[JOB_PROD]['continue-on-error'] = true),
+      'job produkcji z continue-on-error',
+    ],
+    [
+      'job ci bez outputs.target',
+      (w) => delete w.jobs.ci.outputs,
+      'job ci nie wystawia celu (outputs.target)',
+    ],
+    [
+      'dodatkowy job z wdrożeniem',
+      (w) => (w.jobs.obejscie = { steps: [{ ...wdrozenieMain(w)! }] }),
+      'joby inne niż ci, deploy-preview i deploy-prod: ci,deploy-preview,deploy-prod,obejscie',
+    ],
+    [
+      'brak przekazania dist',
+      (w) =>
+        (w.jobs.ci.steps = w.jobs.ci.steps.filter(
+          (k) => !(k.uses ?? '').startsWith('actions/upload-artifact'),
+        )),
+      'brak przekazania dist do joba produkcji',
+    ],
+    [
+      'przekazanie dist bez warunku prod',
+      (w) => delete artefaktProd(w)!.if,
+      'przekazanie dist nie wymaga target=prod',
+    ],
+    [
+      'pobranie złego artefaktu',
+      (w) =>
+        (krokiProd(w).find((k) =>
+          (k.uses ?? '').startsWith('actions/download-artifact'),
+        )!.with!.name = 'dist-preview'),
+      'job produkcji pobiera zły artefakt',
+    ],
+    [
+      'brak pobrania dist',
+      (w) =>
+        (w.jobs[JOB_PROD].steps = krokiProd(w).filter(
+          (k) => !(k.uses ?? '').startsWith('actions/download-artifact'),
+        )),
+      'job produkcji nie pobiera dist',
+    ],
+    [
+      'krok sanityzacji produkcji z warunkiem',
+      (w) => (krokiProd(w).find((k) => k.id === 'commit')!.if = 'false'),
+      'job produkcji: krok „🧹 Sanitize commit message” ma warunek',
+    ],
+  ])('naruszenie: %s', (_n, f, oczekiwane) => {
+    expect(zmien(f)).toContain(oczekiwane);
+  });
+  it('wdrożenie main przeniesione z powrotem do joba ci (bez akceptacji) = naruszenie', () => {
+    const n = zmien((w) => {
+      const kp = krokiProd(w);
+      const [m] = kp.splice(kp.findIndex(jestWdrozeniem), 1);
+      w.jobs.ci.steps.push(m);
+    });
+    expect(n).toContain('wdrożenie main poza jobem deploy-prod');
+    expect(n).toContain('job produkcji: liczba wdrożeń ≠ 1');
+  });
+  it('drugie wdrożenie w jobie produkcji = naruszenie', () => {
+    const n = zmien((w) => krokiProd(w).push({ ...wdrozenieMain(w)! }));
+    expect(n).toContain('job produkcji: liczba wdrożeń ≠ 1');
+  });
+  it('brak strażnika środowiska = naruszenie', () => {
+    const n = zmien(
+      (w) => (w.jobs[JOB_PROD].steps = krokiProd(w).filter((k) => k.run !== RUN_ENV_GUARD)),
+    );
+    expect(n).toContain('brak strażnika środowiska (ci-env-guard)');
+  });
+  it('strażnik środowiska po wdrożeniu = naruszenie', () => {
+    const n = zmien((w) => {
+      const kp = krokiProd(w);
+      const [g] = kp.splice(
+        kp.findIndex((k) => k.run === RUN_ENV_GUARD),
+        1,
+      );
+      kp.push(g);
+    });
+    expect(n).toContain('strażnik środowiska po wdrożeniu main');
+  });
+  it('job produkcji z szerszymi uprawnieniami tokenu = naruszenie', () => {
+    const n = zmien(
+      (w) => ((w.jobs[JOB_PROD].permissions as Record<string, string>).contents = 'write'),
+    );
+    expect(n).toContain('job produkcji: inne uprawnienia tokenu');
+  });
+  it('wdrożenie przed pobraniem dist = naruszenie', () => {
+    const n = zmien((w) => {
+      const kp = krokiProd(w);
+      const [d] = kp.splice(
+        kp.findIndex((k) => (k.uses ?? '').startsWith('actions/download-artifact')),
+        1,
+      );
+      kp.push(d);
+    });
+    expect(n).toContain('job produkcji wdraża przed pobraniem dist');
+  });
+});
+
+// MIX-1976 r2 (F1 weryfikatora): tokeny Cloudflare wyłącznie w sekretach środowisk. Job ci (PR, main,
+// dev) nie ma środowiska ani tokenu; Preview wdraża job deploy-preview (środowisko preview, sekret
+// CLOUDFLARE_API_TOKEN_PREVIEW), produkcję job deploy-prod (środowisko production, sekret
+// CLOUDFLARE_API_TOKEN_PRODUCTION). Każda forma ataku ma dozwolonego bliźniaka (zero naruszeń).
+describe('ci.yml: MIX-1976 r2 tokeny Cloudflare tylko w sekretach środowisk', () => {
+  const zmien = (f: (w: Workflow) => void) => {
+    const w = kopia();
+    f(w);
+    return naruszenia(w);
+  };
+  const wdProd = (w: Workflow) => krokiProd(w).find(jestWdrozeniem)!;
+  const wdPrev = (w: Workflow) => krokiPreview(w).find(jestWdrozeniem)!;
+  const tokProd = (w: Workflow) => krokTokenu(krokiProd(w))!;
+  const tokPrev = (w: Workflow) => krokTokenu(krokiPreview(w))!;
+  const S = (n: string) => `\${{ secrets.${n} }}`;
+  /** Nowy krok w jobie ci po buildzie (bliźniak bez sekretu Cloudflare przechodzi). */
+  const krokCi = (w: Workflow, k: Krok) => wstawPoBuildzie(w, { name: 'Dodatkowy', ...k });
+  const przenies = (kroki: Krok[], skad: number, dokad: number) => {
+    const [k] = kroki.splice(skad, 1);
+    kroki.splice(dokad, 0, k);
+  };
+
+  it('prawdziwy plik: zero naruszeń reguły sekretów, Preview i produkcji', () => {
+    const w = wczytaj();
+    expect(naruszeniaSekretow(w)).toEqual([]);
+    expect(naruszeniaPreview(w)).toEqual([]);
+    expect(naruszenia(w)).toEqual([]);
+    expect(wdProd(w).with?.apiToken).toBe(S(SEKRET_PROD));
+    expect(wdPrev(w).with?.apiToken).toBe(S(SEKRET_PREVIEW));
+    expect(tokProd(w).env).toEqual({ CF_TOKEN: S(SEKRET_PROD) });
+    expect(tokPrev(w).env).toEqual({ CF_TOKEN: S(SEKRET_PREVIEW) });
+    // CLOUDFLARE_ACCOUNT_ID zostaje sekretem repo (to nie klucz), tylko w jobach wdrożeń.
+    expect(wdProd(w).with?.accountId).toBe(S('CLOUDFLARE_ACCOUNT_ID'));
+    expect(wdPrev(w).with?.accountId).toBe(S('CLOUDFLARE_ACCOUNT_ID'));
+    expect(nazwySekretow(tekst(w.jobs.ci)).filter((n) => /CLOUDFLARE/.test(n))).toEqual([]);
+  });
+
+  it('A-RERUN: re-run starego biegu i gałąź tego repo ze zmienionym ci.yml — ochronę daje brak sekretu repo CLOUDFLARE_API_TOKEN (krok ręczny iv) i reguły gałęzi środowisk; kod sprawdza tylko, że ci.yml nie odwołuje się do sekretu repo', () => {
+    // Stary bieg używa SWOJEGO pliku workflow (bez środowiska), a gałąź ze zmienionym ci.yml może
+    // napisać dowolny job. Żaden test tego pliku tego nie zablokuje: po usunięciu sekretu repo
+    // takie biegi dostają pusty token, a sekret środowiska production dostaje tylko main po
+    // akceptacji, preview tylko dev. Tu: surowy tekst ci.yml nie zawiera odwołania do sekretu repo.
+    const surowy = fs.readFileSync(plik, 'utf8');
+    expect(surowy).not.toMatch(/secrets\s*\.\s*CLOUDFLARE_API_TOKEN(?![A-Za-z0-9_])/i);
+    expect(surowy).toMatch(/secrets\.CLOUDFLARE_API_TOKEN_PRODUCTION\b/);
+    expect(surowy).toMatch(/secrets\.CLOUDFLARE_API_TOKEN_PREVIEW\b/);
+    // Bliźniak negatywny: stary ci.yml (token repo w obu wdrożeniach) = naruszenie.
+    const stary = zmien((w) => {
+      wdProd(w).with!.apiToken = S(SEKRET_REPO);
+      wdPrev(w).with!.apiToken = S(SEKRET_REPO);
+    });
+    expect(stary).toContain(
+      'job „deploy-prod”: sekret repo CLOUDFLARE_API_TOKEN (dozwolone tylko sekrety środowisk)',
+    );
+    expect(stary).toContain(
+      'job „deploy-preview”: sekret repo CLOUDFLARE_API_TOKEN (dozwolone tylko sekrety środowisk)',
+    );
+  });
+
+  const REPO_PROD =
+    'job „deploy-prod”: sekret repo CLOUDFLARE_API_TOKEN (dozwolone tylko sekrety środowisk)';
+  const REPO_PREV =
+    'job „deploy-preview”: sekret repo CLOUDFLARE_API_TOKEN (dozwolone tylko sekrety środowisk)';
+  const REPO_CI = 'job „ci”: sekret repo CLOUDFLARE_API_TOKEN (dozwolone tylko sekrety środowisk)';
+  const nic = () => {};
+
+  it.each<[string, (w: Workflow) => void, (w: Workflow) => void, string]>([
+    // (a) sekret repo CLOUDFLARE_API_TOKEN gdziekolwiek
+    [
+      'a1 produkcja bierze sekret repo',
+      (w) => (wdProd(w).with!.apiToken = S(SEKRET_REPO)),
+      (w) => (wdProd(w).with!.apiToken = S(SEKRET_PROD)),
+      REPO_PROD,
+    ],
+    [
+      'a2 Preview bierze sekret repo',
+      (w) => (wdPrev(w).with!.apiToken = S(SEKRET_REPO)),
+      (w) => (wdPrev(w).with!.apiToken = S(SEKRET_PREVIEW)),
+      REPO_PREV,
+    ],
+    [
+      'a3 sekret repo małymi literami',
+      (w) => (wdProd(w).with!.apiToken = '${{ secrets.cloudflare_api_token }}'),
+      (w) => (wdProd(w).with!.apiToken = S(SEKRET_PROD)),
+      REPO_PROD,
+    ],
+    [
+      'a4 sekret repo ze spacjami wokół kropki',
+      (w) => (wdProd(w).with!.apiToken = '${{ secrets . CLOUDFLARE_API_TOKEN }}'),
+      (w) => (wdProd(w).with!.apiToken = S(SEKRET_PROD)),
+      REPO_PROD,
+    ],
+    [
+      'a5 sekret repo w kroku sprawdzenia tokenu',
+      (w) => (tokProd(w).env = { CF_TOKEN: S(SEKRET_REPO) }),
+      (w) => (tokProd(w).env = { CF_TOKEN: S(SEKRET_PROD) }),
+      REPO_PROD,
+    ],
+    [
+      'a6 sekret repo w env workflow',
+      (w) => (w.env = { ...w.env, CF: S(SEKRET_REPO) }),
+      (w) => (w.env = { ...w.env, CF_X: '1' }),
+      'workflow: sekret poza jobem',
+    ],
+    [
+      'a7 sekret repo w env joba ci',
+      (w) => (w.jobs.ci.env = { CLOUDFLARE_API_TOKEN: S(SEKRET_REPO) }),
+      (w) => (w.jobs.ci.env = { FORCE_COLOR: '1' }),
+      REPO_CI,
+    ],
+    [
+      'a8 sekret repo w run: nowego kroku joba ci (ręczny wrangler)',
+      (w) =>
+        krokCi(w, {
+          run: `CLOUDFLARE_API_TOKEN=${S(SEKRET_REPO)} npx wrangler pages deploy dist --branch=main`,
+        }),
+      (w) => krokCi(w, { run: 'npm run audit:x' }),
+      REPO_CI,
+    ],
+    // (b) Preview z sekretem produkcji
+    [
+      'b1 Preview wdraża sekretem produkcji',
+      (w) => (wdPrev(w).with!.apiToken = S(SEKRET_PROD)),
+      (w) => (wdPrev(w).with!.apiToken = S(SEKRET_PREVIEW)),
+      'job Preview używa sekretu produkcji CLOUDFLARE_API_TOKEN_PRODUCTION',
+    ],
+    [
+      'b2 Preview sprawdza sekret produkcji',
+      (w) => (tokPrev(w).env = { CF_TOKEN: S(SEKRET_PROD) }),
+      (w) => (tokPrev(w).env = { CF_TOKEN: S(SEKRET_PREVIEW) }),
+      'job Preview używa sekretu produkcji CLOUDFLARE_API_TOKEN_PRODUCTION',
+    ],
+    // (c) produkcja z sekretem Preview
+    [
+      'c1 produkcja wdraża sekretem Preview',
+      (w) => (wdProd(w).with!.apiToken = S(SEKRET_PREVIEW)),
+      (w) => (wdProd(w).with!.apiToken = S(SEKRET_PROD)),
+      'job produkcji używa sekretu Preview CLOUDFLARE_API_TOKEN_PREVIEW',
+    ],
+    [
+      'c2 produkcja sprawdza sekret Preview',
+      (w) => (tokProd(w).env = { CF_TOKEN: S(SEKRET_PREVIEW) }),
+      (w) => (tokProd(w).env = { CF_TOKEN: S(SEKRET_PROD) }),
+      'job produkcji używa sekretu Preview CLOUDFLARE_API_TOKEN_PREVIEW',
+    ],
+    // (d) sekret Cloudflare w jobie bez pasującego środowiska
+    [
+      'd1 sekret produkcji w jobie ci',
+      (w) => krokCi(w, { run: 'npm run audit:x', env: { T: S(SEKRET_PROD) } }),
+      (w) => krokCi(w, { run: 'npm run audit:x', env: { T: S('GITHUB_TOKEN') } }),
+      'job „ci” używa sekretu CLOUDFLARE_API_TOKEN_PRODUCTION bez środowiska production',
+    ],
+    [
+      'd2 sekret Preview w jobie ci',
+      (w) => krokCi(w, { run: 'npm run audit:x', env: { T: S(SEKRET_PREVIEW) } }),
+      (w) => krokCi(w, { run: 'npm run audit:x', env: { T: S('VITE_STRIPE_PUBLISHABLE_KEY') } }),
+      'job „ci” używa sekretu CLOUDFLARE_API_TOKEN_PREVIEW bez środowiska preview',
+    ],
+    [
+      'd3 job produkcji w środowisku preview',
+      (w) => (w.jobs[JOB_PROD].environment = 'preview'),
+      (w) => (w.jobs[JOB_PROD].environment = 'production'),
+      'job „deploy-prod” używa sekretu CLOUDFLARE_API_TOKEN_PRODUCTION bez środowiska production',
+    ],
+    [
+      'd4 job Preview bez środowiska',
+      (w) => delete w.jobs[JOB_PREVIEW].environment,
+      (w) => (w.jobs[JOB_PREVIEW].environment = 'preview'),
+      'job „deploy-preview” używa sekretu CLOUDFLARE_API_TOKEN_PREVIEW bez środowiska preview',
+    ],
+    [
+      'd5 job Preview w środowisku jako obiekt z inną nazwą',
+      (w) => (w.jobs[JOB_PREVIEW].environment = { name: 'dev' }),
+      (w) => (w.jobs[JOB_PREVIEW].environment = 'preview'),
+      'job „deploy-preview” używa sekretu CLOUDFLARE_API_TOKEN_PREVIEW bez środowiska preview',
+    ],
+    [
+      'd6 nieznana nazwa sekretu Cloudflare (CLOUDFLARE_API_TOKEN_PROD)',
+      (w) => (wdProd(w).with!.apiToken = S('CLOUDFLARE_API_TOKEN_PROD')),
+      (w) => (wdProd(w).with!.apiToken = S(SEKRET_PROD)),
+      'job „deploy-prod”: sekret CLOUDFLARE_API_TOKEN_PROD spoza listy',
+    ],
+    [
+      'd7 token pod inną nazwą w Preview (PAGES_TOKEN)',
+      (w) => (wdPrev(w).with!.apiToken = S('PAGES_TOKEN')),
+      (w) => (wdPrev(w).with!.apiToken = S(SEKRET_PREVIEW)),
+      'job „deploy-preview”: sekret PAGES_TOKEN spoza listy',
+    ],
+    [
+      'd8 klucz SSH repo w jobie ci (wgranie inną drogą)',
+      (w) => krokCi(w, { run: 'npm run audit:x', env: { K: S('SSH_PRIVATE_KEY') } }),
+      (w) => krokCi(w, { run: 'npm run audit:x', env: { K: S('VITE_SANITY_PROJECT_ID') } }),
+      'job „ci”: sekret SSH_PRIVATE_KEY spoza listy',
+    ],
+    // (f) dynamiczny dostęp do secrets
+    [
+      'f1 secrets[format(...)] w apiToken produkcji',
+      (w) => (wdProd(w).with!.apiToken = "${{ secrets[format('CLOUDFLARE_API_{0}', 'TOKEN')] }}"),
+      (w) => (wdProd(w).with!.apiToken = S(SEKRET_PROD)),
+      'job „deploy-prod”: dynamiczny dostęp do secrets',
+    ],
+    [
+      'f2 toJSON(secrets) w kroku joba ci',
+      (w) => krokCi(w, { run: "echo '${{ toJSON(secrets) }}' > /tmp/s.json" }),
+      (w) => krokCi(w, { run: "echo '${{ toJSON(github.event) }}' > /tmp/e.json" }),
+      'job „ci”: dynamiczny dostęp do secrets',
+    ],
+    [
+      'f3 fromJSON(toJSON(secrets)).NAZWA w Preview',
+      (w) => (wdPrev(w).with!.apiToken = '${{ fromJSON(toJSON(secrets)).CLOUDFLARE_API_TOKEN }}'),
+      (w) => (wdPrev(w).with!.apiToken = S(SEKRET_PREVIEW)),
+      'job „deploy-preview”: dynamiczny dostęp do secrets',
+    ],
+    [
+      'f4 secrets: inherit na jobie',
+      (w) => (w.jobs[JOB_PROD].secrets = 'inherit'),
+      nic,
+      'job „deploy-prod”: dynamiczny dostęp do secrets',
+    ],
+    [
+      'f5 secrets[...] w env workflow',
+      (w) => (w.env = { ...w.env, X: "${{ secrets['CLOUDFLARE_API_TOKEN'] }}" }),
+      (w) => (w.env = { ...w.env, X: "${{ vars['X'] }}" }),
+      'workflow: sekret poza jobem',
+    ],
+    // (g) krok sprawdzenia tokenu
+    [
+      'g1 Preview bez kroku sprawdzenia tokenu',
+      (w) => (w.jobs[JOB_PREVIEW].steps = krokiPreview(w).filter((k) => k.id !== 'token')),
+      nic,
+      'job Preview: brak kroku sprawdzenia tokenu',
+    ],
+    [
+      'g2 produkcja bez kroku sprawdzenia tokenu',
+      (w) => (w.jobs[JOB_PROD].steps = krokiProd(w).filter((k) => k.id !== 'token')),
+      nic,
+      'job produkcji: brak kroku sprawdzenia tokenu',
+    ],
+    [
+      'g3 sprawdzenie tokenu po wdrożeniu (produkcja)',
+      (w) => {
+        const kp = krokiProd(w);
+        przenies(kp, kp.indexOf(tokProd(w)), kp.length - 1);
+      },
+      (w) => {
+        const kp = krokiProd(w);
+        przenies(kp, kp.indexOf(tokProd(w)), kp.length - 2);
+      },
+      'job produkcji: sprawdzenie tokenu po wdrożeniu',
+    ],
+    [
+      'g4 sprawdzenie tokenu po wdrożeniu (Preview)',
+      (w) => {
+        const kp = krokiPreview(w);
+        przenies(kp, kp.indexOf(tokPrev(w)), kp.length - 1);
+      },
+      (w) => {
+        const kp = krokiPreview(w);
+        przenies(kp, kp.indexOf(tokPrev(w)), kp.length - 2);
+      },
+      'job Preview: sprawdzenie tokenu po wdrożeniu',
+    ],
+    [
+      'g5 sprawdzenie tokenu Preview z continue-on-error',
+      (w) => (tokPrev(w)['continue-on-error'] = true),
+      nic,
+      'job Preview: krok sprawdzenia tokenu nieblokujący',
+    ],
+    [
+      'g6 sprawdzenie tokenu produkcji z continue-on-error: false (klucz obecny)',
+      (w) => (tokProd(w)['continue-on-error'] = false),
+      nic,
+      'job produkcji: krok sprawdzenia tokenu nieblokujący',
+    ],
+    [
+      'g7 sprawdzenie tokenu produkcji z warunkiem',
+      (w) => (tokProd(w).if = 'false'),
+      nic,
+      'job produkcji: krok sprawdzenia tokenu ma warunek',
+    ],
+    [
+      'g8 sprawdzenie tokenu zastąpione przez echo ok',
+      (w) => (tokPrev(w).run = 'echo ok\n'),
+      (w) => (tokPrev(w).run = RUN_TOKEN('preview', SEKRET_PREVIEW)),
+      'job Preview: krok sprawdzenia tokenu zmieniony',
+    ],
+    [
+      'g9 sprawdzenie tokenu wypisuje wartość',
+      (w) => (tokProd(w).run = `${RUN_TOKEN('production', SEKRET_PROD)}echo "$CF_TOKEN"\n`),
+      (w) => (tokProd(w).run = RUN_TOKEN('production', SEKRET_PROD)),
+      'job produkcji: krok sprawdzenia tokenu zmieniony',
+    ],
+    [
+      'g10 token w run: zamiast przez env',
+      (w) => {
+        delete tokProd(w).env;
+        tokProd(w).run = `test -n "${S(SEKRET_PROD)}"\n`;
+      },
+      nic,
+      'job produkcji: krok sprawdzenia tokenu nie bierze CLOUDFLARE_API_TOKEN_PRODUCTION przez env',
+    ],
+    [
+      'g11 sprawdzenie tokenu Preview z sekretem pod inną nazwą zmiennej',
+      (w) => (tokPrev(w).env = { TOKEN: S(SEKRET_PREVIEW) }),
+      (w) => (tokPrev(w).env = { CF_TOKEN: S(SEKRET_PREVIEW) }),
+      'job Preview: krok sprawdzenia tokenu nie bierze CLOUDFLARE_API_TOKEN_PREVIEW przez env',
+    ],
+    // (h) deploy-preview na celu prod albo bez warunku
+    [
+      'h1 deploy-preview z always()',
+      (w) => (w.jobs[JOB_PREVIEW].if = `always() && ${IF_JOB_PREVIEW}`),
+      (w) => (w.jobs[JOB_PREVIEW].if = IF_JOB_PREVIEW),
+      'wdrożenie dev nie wymaga target=preview',
+    ],
+    [
+      'h2 deploy-preview na celu prod albo preview',
+      (w) => (w.jobs[JOB_PREVIEW].if = `${IF_JOB_PROD} || ${IF_JOB_PREVIEW}`),
+      (w) => (w.jobs[JOB_PREVIEW].if = IF_JOB_PREVIEW),
+      'wdrożenie dev nie wymaga target=preview',
+    ],
+    [
+      'h3 deploy-preview bez needs',
+      (w) => delete w.jobs[JOB_PREVIEW].needs,
+      (w) => (w.jobs[JOB_PREVIEW].needs = ['ci']),
+      'job Preview nie czeka na ci',
+    ],
+    [
+      'h4 deploy-preview wgrywa --branch=main',
+      (w) => (wdPrev(w).with!.command = KOMENDA_DEV.replace('--branch=dev', '--branch=main')),
+      (w) => (wdPrev(w).with!.command = KOMENDA_DEV),
+      'wdrożenie dev: komenda inna niż dokładna',
+    ],
+    [
+      'h5 deploy-preview wgrywa artefakt produkcji',
+      (w) =>
+        (krokiPreview(w).find((k) =>
+          (k.uses ?? '').startsWith('actions/download-artifact'),
+        )!.with!.name = ARTEFAKT),
+      nic,
+      'job Preview pobiera zły artefakt',
+    ],
+    [
+      'h6 przekazanie dist Preview bez warunku',
+      (w) => delete artefaktPreview(w)!.if,
+      (w) => (artefaktPreview(w)!.if = IF_PREVIEW),
+      'przekazanie dist Preview nie wymaga target=preview',
+    ],
+    [
+      'h7 deploy-preview z contents: write',
+      (w) => ((w.jobs[JOB_PREVIEW].permissions as Record<string, string>).contents = 'write'),
+      nic,
+      'job Preview: inne uprawnienia tokenu',
+    ],
+    [
+      'h8 deploy-preview z continue-on-error',
+      (w) => (w.jobs[JOB_PREVIEW]['continue-on-error'] = true),
+      nic,
+      'job Preview z continue-on-error',
+    ],
+    [
+      'h9 job ci z deployments: write',
+      (w) => ((w.jobs.ci.permissions as Record<string, string>).deployments = 'write'),
+      nic,
+      'job ci: inne uprawnienia tokenu niż contents: read',
+    ],
+    [
+      'h10 brak joba deploy-preview',
+      (w) => delete (w.jobs as Record<string, Zadanie>)[JOB_PREVIEW],
+      nic,
+      'brak joba deploy-preview',
+    ],
+  ])('forma %s = naruszenie; bliźniak dozwolony', (_n, atak, blizniak, oczekiwane) => {
+    expect(zmien(atak)).toContain(oczekiwane);
+    expect(zmien(blizniak)).toEqual([]);
+  });
+
+  // Zachowanie kroku sprawdzenia tokenu: prawdziwa treść z ci.yml uruchomiona w bash -e (jak w Actions).
+  describe.each<[string, () => Krok, string, string]>([
+    ['production', () => tokProd(wczytaj()), SEKRET_PROD, 'production'],
+    ['preview', () => tokPrev(wczytaj()), SEKRET_PREVIEW, 'preview'],
+  ])('krok sprawdzenia tokenu (%s)', (_n, krok, sekret, env) => {
+    const uruchom = (wartosc: string | undefined) => {
+      const e: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin' };
+      if (wartosc !== undefined) e.CF_TOKEN = wartosc;
+      return spawnSync('bash', ['-e', '-c', krok().run!], { env: e, encoding: 'utf8' });
+    };
+    const BRAK = `ci-token: ODMOWA: brak sekretu środowiska ${env} ${sekret}\n`;
+    const BIALY = `ci-token: ODMOWA: sekret środowiska ${env} ${sekret} zawiera biały znak\n`;
+    it.each<[string, string | undefined, string]>([
+      ['brak zmiennej', undefined, BRAK],
+      ['pusta wartość', '', BRAK],
+      ['sama spacja', ' ', BIALY],
+      ['token ze spacją w środku', 'abc def', BIALY],
+      ['token z nową linią', 'abc\n', BIALY],
+      ['token z tabulatorem', '\tabc', BIALY],
+    ])('%s = rc 1 i linia powodu, bez wartości tokenu na wyjściu', (_m, wartosc, linia) => {
+      const r = uruchom(wartosc);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toBe(linia);
+      expect(r.stdout).toBe('');
+    });
+    it('bliźniak: niepusty token bez białych znaków = rc 0, wartość nie trafia na wyjście', () => {
+      const wartosc = 'Tok3n_testowy-0123456789abcdef';
+      const r = uruchom(wartosc);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toBe(`ci-token: sekret środowiska ${env} obecny\n`);
+      expect(r.stderr).toBe('');
+      expect(`${r.stdout}${r.stderr}`).not.toContain(wartosc);
+    });
   });
 });

@@ -199,9 +199,11 @@ describe('MIX-1732: the gate is wired as a blocking CI step after the build', ()
   it('exists after npm run build and before the first deploy, blocking and unconditional', () => {
     expect(gate).toBeGreaterThan(-1);
     expect(gate).toBeGreaterThan(steps.findIndex((k) => k.run === 'npm run build'));
-    expect(gate).toBeLessThan(
-      steps.findIndex((k) => (k.uses ?? '').startsWith('cloudflare/wrangler-action')),
-    );
+    // MIX-1976: wdrożenia są w jobach deploy-preview/deploy-prod (needs: ci); w jobie ci bramka
+    // poprzedza przekazanie dist do nich (upload-artifact).
+    const handoff = steps.findIndex((k) => (k.uses ?? '').startsWith('actions/upload-artifact'));
+    expect(handoff).toBeGreaterThan(-1);
+    expect(gate).toBeLessThan(handoff);
     expect(steps[gate]['continue-on-error']).toBeUndefined();
     expect(steps[gate].if).toBeUndefined();
   });

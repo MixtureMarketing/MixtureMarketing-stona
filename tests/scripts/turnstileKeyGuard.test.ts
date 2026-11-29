@@ -461,12 +461,13 @@ type Krok = {
   with?: Record<string, string>;
   'continue-on-error'?: boolean;
 };
-const kroki = (): Krok[] =>
+const krokiJobu = (job: string): Krok[] =>
   (
     parse(fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8')) as {
-      jobs: { ci: { steps: Krok[] } };
+      jobs: Record<string, { steps: Krok[] }>;
     }
-  ).jobs.ci.steps;
+  ).jobs[job].steps;
+const kroki = (): Krok[] => krokiJobu('ci');
 
 /** Wylicza wyrażenie `${{ steps.target.outputs.target == 'preview' && 'A' || 'B' }}` dla celu. */
 function evalKey(expr: string, target: string): string {
@@ -495,26 +496,34 @@ describe('ci.yml: main nigdy nie dostaje klucza testowego', () => {
       "steps.target.outputs.target == 'preview' && '1x00000000000000000000AA'",
     );
   });
-  it('strażnik Turnstile przed każdym wdrożeniem, ta sama gałąź co --branch wdrożenia, blokujący', () => {
-    const k = kroki();
-    for (const [target, branch] of [
-      ['prod', 'main'],
-      ['preview', 'dev'],
+  // MIX-1976 r3: wdrożenia są w jobach ze środowiskami GitHub (deploy-prod: production,
+  // deploy-preview: preview); strażnik Turnstile jest w tym samym jobie co wgranie i bierze token
+  // z sekretu środowiska, nie z sekretu repo CLOUDFLARE_API_TOKEN.
+  it('strażnik Turnstile przed każdym wdrożeniem, w jobie środowiska, ta sama gałąź co --branch, blokujący', () => {
+    for (const [target, branch, job, sekret] of [
+      ['prod', 'main', 'deploy-prod', 'CLOUDFLARE_API_TOKEN_PRODUCTION'],
+      ['preview', 'dev', 'deploy-preview', 'CLOUDFLARE_API_TOKEN_PREVIEW'],
     ]) {
+      const k = krokiJobu(job);
       const g = k.findIndex(
         (s) => s.run === `bash scripts/ci-turnstile-deploy.sh ${target} ${branch}`,
       );
       const dep = k.findIndex((s) => (s.with?.command ?? '').includes(`--branch=${branch} `));
       expect(g, target).toBeGreaterThan(-1);
       expect(dep).toBeGreaterThan(g);
-      expect(k[g].if).toBe(`steps.target.outputs.target == '${target}'`);
-      expect(k[dep].if).toBe(k[g].if);
+      // Job działa tylko dla swojego celu, więc krok nie ma własnego warunku (steps.target
+      // w tym jobie nie istnieje i warunek na nim pominąłby strażnika).
+      expect(k[g].if).toBeUndefined();
+      expect(k[dep].if).toBeUndefined();
       expect(k[g]['continue-on-error']).toBeFalsy();
       expect(k[g].env).toEqual({
-        CF_API_TOKEN: '${{ secrets.CLOUDFLARE_API_TOKEN }}',
+        CF_API_TOKEN: `\${{ secrets.${sekret} }}`,
         CF_ACCOUNT_ID: '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}',
       });
+      expect(k[dep].with?.apiToken).toBe(`\${{ secrets.${sekret} }}`);
     }
+    // job ci (PR, main, dev przed wgraniem) nie ma strażnika wgrania ani tokenu Cloudflare
+    expect(kroki().some((s) => (s.run ?? '').includes('ci-turnstile-deploy.sh'))).toBe(false);
   });
   it('negatywna noga: wyrażenie z odwróconym warunkiem dałoby main klucz testowy (test to wykrywa)', () => {
     const zle =
