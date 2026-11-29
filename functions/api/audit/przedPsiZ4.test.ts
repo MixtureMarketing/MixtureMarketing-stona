@@ -43,6 +43,7 @@ let siteverify: {
   ignoreAbort?: boolean;
 };
 let dohDelay: number | 'hang' | undefined;
+let dohIgnoreAbort = false;
 let usedTokens: Set<string>;
 let fetchMock: ReturnType<typeof vi.fn>;
 const signals: Record<string, AbortSignal | undefined> = {};
@@ -67,6 +68,7 @@ function later(
 beforeEach(() => {
   siteverify = { hostname: 'mixturemarketing.pl', action: 'audit_run', oneTime: true };
   dohDelay = undefined;
+  dohIgnoreAbort = false;
   usedTokens = new Set();
   for (const k of Object.keys(signals)) delete signals[k];
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -96,6 +98,7 @@ beforeEach(() => {
         () => new Response(JSON.stringify({ Status: 0, Answer })),
         dohDelay,
         init?.signal,
+        dohIgnoreAbort,
       );
     }
     if (u.includes('pagespeedonline')) return new Response(JSON.stringify(PSI_OK));
@@ -333,6 +336,21 @@ describe('Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny)', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(googleCalls()).toEqual([]);
     expect(dohCalls()).toEqual([]);
+    expect(gateKeys(kv)).toEqual([]);
+  });
+
+  it('spóźniony DoH (odpowiada po 3,5 s mimo przerwania) → 503, później liczniki nietknięte', async () => {
+    dohDelay = 3500;
+    dohIgnoreAbort = true;
+    const kv = createFakeKV();
+    const { p } = await track(kv);
+    await vi.advanceTimersByTimeAsync(PRE_PSI_LIMIT_MS);
+    const { res } = await p;
+    expect(res.status).toBe(503);
+    await vi.advanceTimersByTimeAsync(5000);
+    for (let i = 0; i < 20; i++) await tick();
+    expect(dohCalls().length).toBeGreaterThan(0);
+    expect(googleCalls()).toEqual([]);
     expect(gateKeys(kv)).toEqual([]);
   });
 
