@@ -315,7 +315,10 @@ describe('MIX-1867 nowy wygląd: ekran wyniku', () => {
       level: 2,
       name: 'Twój projekt: orientacyjne widełki',
     });
-    expect(document.activeElement).toBe(head);
+    // MIX-2382: fokus ustawia useEffect w CalculatorResult (po commicie). Wynik przychodzi po
+    // asynchronicznym submit poza act(), więc findByRole może zwrócić nagłówek zanim React
+    // wykona efekt pasywny. Czekamy deterministycznie na fokus; asercja bez osłabienia.
+    await waitFor(() => expect(document.activeElement).toBe(head));
     const fmt = (n: number) => new Intl.NumberFormat('pl-PL').format(n);
     const nb = String.fromCharCode(160); // twarda spacja, jak w CalculatorResult i LivePriceBar
     expect(screen.getByTestId('calc-result').textContent).toContain(
