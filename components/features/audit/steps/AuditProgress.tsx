@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Smartphone, Zap, Server, Database, Search, CheckCircle2 } from 'lucide-react';
+import { displayHost } from '../displayHost';
 
 interface AuditProgressProps {
   targetUrl: string;
@@ -123,7 +124,7 @@ const AuditProgress: React.FC<AuditProgressProps> = ({ targetUrl, onComplete, is
         <h2 className="text-2xl font-bold text-dark mb-2 tracking-tight">Analiza w toku…</h2>
         <p className="text-gray-500">
           Skanujemy każdy element strony:{' '}
-          <span className="text-secondary font-semibold">{targetUrl}</span>
+          <span className="text-secondary font-semibold">{displayHost(targetUrl)}</span>
         </p>
         <p className="text-[13px] text-gray-400 mt-2">
           Pomiar może potrwać do 60 sekund — prosimy nie zamykać tej karty.

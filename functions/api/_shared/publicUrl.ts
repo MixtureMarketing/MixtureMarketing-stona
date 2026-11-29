@@ -18,6 +18,75 @@ const BLOCKED_SUFFIXES = ['.localhost', '.local', '.internal', '.lan', '.home.ar
 // zamienia na punycode xn--), cała nazwa ≤ 253 znaki.
 const HOST_LABEL = /^[a-z0-9_-]{1,63}$/;
 const MAX_HOST_LEN = 253;
+// A7 (MIX-2409, SPEC-MIX-1315 §4): nasze własne hosty i ich poddomeny. Audyt (scrape, PSI)
+// nie idzie do naszego API, panelu ani podglądów Pages. Odmowa całego hosta (szczelniej niż
+// lista „publicznych ścieżek”). Osobna kontrola (assertNotOwnHost), nie część
+// assertUrlShape: ta zostaje czystą kontrolą kształtu (MIX-1395). assertPublicUrl woła ją
+// przy każdym skoku przekierowania, run_audit także przed Turnstile (0 żądań przy odmowie).
+// Porównanie po checkedHostname: małe litery, bez kropki końcowej; IDN i znaki pełnej
+// szerokości parser URL zamienia wcześniej na ASCII.
+// Runda 2: pozostałe własne hosty (m.in. dawny CRM i strona logowania Cloudflare Access) nie
+// mogą stać w functions/ (strażnik tests/archiwumCrm.test.ts), więc przychodzą ze zmiennej
+// AUDYT_HOSTY_WLASNE_DOD (panel Pages; lokalnie wrangler.toml [vars]). ownHostsFromEnv łączy
+// je z OWN_HOSTS; lista jedzie parametrem (bez globalnego stanu modułu) do każdej kontroli.
+export const OWN_HOSTS: readonly string[] = Object.freeze([
+  'mixturemarketing.pl',
+  'mixturemarketing-stona.pages.dev',
+]);
+
+// Wpis listy dodatkowej: sama nazwa hosta. Gwiazdka, schemat, port, ścieżka, zapytanie,
+// fragment, dane logowania, ukośnik odwrotny, spacja, %, nawias = wpis pominięty.
+const EXTRA_HOST_FORBIDDEN = /[*/:@?#\\\s%[\]]/;
+
+/**
+ * Jeden wpis AUDYT_HOSTY_WLASNE_DOD → nazwa w tej samej postaci co checkedHostname (małe
+ * litery, bez kropki końcowej, IDN w punycode przez parser URL) albo null (wpis pominięty).
+ * Co najmniej dwie etykiety (sam sufiks typu `dev` to błąd konfiguracji, nie host).
+ */
+export function normalizeOwnHost(entry: string): string | null {
+  const raw = entry.trim();
+  if (!raw || EXTRA_HOST_FORBIDDEN.test(raw)) return null;
+  let hostname: string;
+  try {
+    hostname = new URL(`https://${raw}/`).hostname;
+  } catch {
+    return null;
+  }
+  let host: string;
+  try {
+    host = checkedHostname(hostname);
+  } catch {
+    return null;
+  }
+  if (host.startsWith('[') || !host.includes('.')) return null;
+  return host;
+}
+
+/**
+ * OWN_HOSTS + poprawne wpisy AUDYT_HOSTY_WLASNE_DOD (lista po przecinku), bez powtórzeń.
+ * Fail-closed: zmienna nie-tekst, pusta albo bez ANI JEDNEGO poprawnego wpisu = null — audyt
+ * wtedy odmawia (konfiguracja produkcji niepełna, nie wiemy, których hostów nie wolno mierzyć).
+ */
+export function ownHostsFromEnv(raw: unknown): readonly string[] | null {
+  if (typeof raw !== 'string') return null;
+  const extra: string[] = [];
+  for (const part of raw.split(',')) {
+    const host = normalizeOwnHost(part);
+    if (host && !extra.includes(host)) extra.push(host);
+  }
+  if (extra.length === 0) return null;
+  return Object.freeze([...OWN_HOSTS, ...extra.filter((h) => !OWN_HOSTS.includes(h))]);
+}
+
+/** true, gdy host (po checkedHostname) to host z listy albo jego poddomena. */
+export function isOwnHost(host: string, own: readonly string[] = OWN_HOSTS): boolean {
+  return own.some((o) => host === o || host.endsWith(`.${o}`));
+}
+
+/** A7: odmowa (UnsafeUrlError „własny host”) dla hosta z listy i jego poddomen. */
+export function assertNotOwnHost(u: URL, own: readonly string[] = OWN_HOSTS): void {
+  if (isOwnHost(checkedHostname(u.hostname), own)) throw new UnsafeUrlError('własny host');
+}
 
 export class UnsafeUrlError extends Error {
   constructor(public reason: string) {
@@ -233,9 +302,17 @@ export async function assertPublicHost(host: string, f: FetchLike = fetch): Prom
   return addrs;
 }
 
-/** Pełna kontrola jednego adresu: kształt + (dla nazw) DNS. */
-export async function assertPublicUrl(raw: string, f: FetchLike = fetch): Promise<URL> {
+/**
+ * Pełna kontrola jednego adresu: kształt + własne hosty (`own`, A7) + (dla nazw) DNS.
+ * run_audit podaje listę z ownHostsFromEnv; domyślnie same OWN_HOSTS.
+ */
+export async function assertPublicUrl(
+  raw: string,
+  f: FetchLike = fetch,
+  own: readonly string[] = OWN_HOSTS,
+): Promise<URL> {
   const u = assertUrlShape(raw);
+  assertNotOwnHost(u, own);
   const host = checkedHostname(u.hostname);
   if (!host.startsWith('[') && !parseIPv4(host)) await assertPublicHost(host, f);
   return u;
@@ -243,16 +320,18 @@ export async function assertPublicUrl(raw: string, f: FetchLike = fetch): Promis
 
 /**
  * fetch() do adresu użytkownika: przekierowania obsługujemy ręcznie i każdy skok
- * przechodzi assertPublicUrl. Ponad MAX_REDIRECTS = UnsafeUrlError.
+ * przechodzi assertPublicUrl (z tą samą listą własnych hostów `own`). Ponad MAX_REDIRECTS
+ * = UnsafeUrlError.
  */
 export async function safePublicFetch(
   raw: string,
   init: RequestInit = {},
   f: FetchLike = fetch,
+  own: readonly string[] = OWN_HOSTS,
 ): Promise<Response> {
   let current = raw;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    await assertPublicUrl(current, f);
+    await assertPublicUrl(current, f, own);
     const res = await f(current, { ...init, redirect: 'manual' });
     const loc = res.headers.get('location');
     if (res.status >= 300 && res.status < 400 && loc) {
