@@ -23,12 +23,12 @@
 #   tylko na dev.mixturemarketing-stona.pages.dev i leady NIE trafiają do CRM (functions/api/_shared/
 #   turnstileMode.ts); na każdym innym hoście, także produkcji, funkcje odpowiadają 503.
 #   Production: wyłącznie prawdziwy sekret.
-# - AUDYT_HOSTY_WLASNE_DOD (MIX-2409, A7): dodatkowe WŁASNE hosty, których publiczny audyt
-#   (/api/audit/run_audit) nie mierzy, także jako cel przekierowania; poddomeny też odrzucone.
-#   Lista po przecinku, same nazwy (wpis z `*`, schematem, portem albo ścieżką jest pomijany).
-#   Łączona z listą w kodzie (functions/api/_shared/publicUrl.ts, OWN_HOSTS). Production I Preview
-#   MUSZĄ ją mieć ustawioną w panelu (wartość jak w [vars] niżej); brak, pusta albo bez
-#   poprawnego wpisu = audyt odmawia każdego adresu (503, fail-closed).
+# - AUDYT_HOSTY_WLASNE_DOD (MIX-2409, MIX-2424, A7): OPCJONALNY dodatek. Główna lista dodatkowych
+#   WŁASNYCH hostów, których publiczny audyt (/api/audit/run_audit) nie mierzy, leży w
+#   config/audytHostyWlasne.json i wchodzi do paczki funkcji przy budowie (import w
+#   functions/api/_shared/publicUrl.ts), więc NIE zależy od panelu ani od tego pliku. Zmienna:
+#   lista po przecinku, same nazwy; brak albo pusta = sama lista z pliku; wpis z `*`, schematem,
+#   portem, ścieżką albo pusty = audyt odmawia każdego adresu (503, fail-closed).
 
 name = "mixturemarketing-stona"
 # RÓWNA dashboardowi produkcji (zweryfikowane przez API: 2026-02-05). Zmiana daty runtime
@@ -51,7 +51,3 @@ bucket_name = "mixture-files"
 binding = "CACHE"
 id = "538d11bc6e2c4f31b43a8e16db8577d9"
 
-# Zmienne tylko dla `wrangler pages dev` (produkcja i Preview: panel, opis w nagłówku).
-# AUDYT_HOSTY_WLASNE_DOD: pilnuje tego test tests/audit/hostyWlasneDod.test.ts.
-[vars]
-AUDYT_HOSTY_WLASNE_DOD = "mixture-crm.pages.dev,mixturemarketing.cloudflareaccess.com"

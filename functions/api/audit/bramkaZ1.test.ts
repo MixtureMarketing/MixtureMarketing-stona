@@ -1,8 +1,10 @@
 // MIX-2409 (SPEC-MIX-1315 Z1): formy ataku A7 (własne hosty) i A13 (warianty adresu a klucz
 // cache) na publicznym endpointcie audytu. Każda forma ma test ataku i dozwolonego bliźniaka;
 // przy odmowie liczymy WSZYSTKIE wywołania fetch (szpieg na globalnym fetch) — ma być 0.
-// Runda 2: lista dodatkowa AUDYT_HOSTY_WLASNE_DOD i fail-closed bez niej. Tu tylko neutralne
-// hosty przykładowe; prawdziwa lista z wrangler.toml: tests/audit/hostyWlasneDod.test.ts.
+// Runda 2 / MIX-2424: opcjonalna lista dodatkowa AUDYT_HOSTY_WLASNE_DOD (brak = bez 503),
+// niepoprawny wpis = 503 (fail-closed), lista tylko z ownHostsFor (bez wartości domyślnej).
+// Tu tylko neutralne hosty przykładowe; prawdziwa lista z config/audytHostyWlasne.json (także
+// w paczce esbuild): tests/audit/hostyWlasneDod.test.ts.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { onRequestPost } from './run_audit';
 import { AUDIT_CACHE_PREFIX, auditCacheKey, canonicalAuditUrl } from '../_shared/auditCache';
@@ -14,10 +16,18 @@ import {
   assertUrlShape,
   isOwnHost,
   normalizeOwnHost,
-  ownHostsFromEnv,
+  ownHostsFor,
   safePublicFetch,
 } from '../_shared/publicUrl';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
+
+/** Pełna lista (OWN_HOSTS + plik + zmienna); błąd konfiguracji = wyjątek w teście. */
+const full = (envRaw?: unknown) => {
+  const r = ownHostsFor(envRaw);
+  if (!r.ok) throw new Error(r.error);
+  return r.hosts;
+};
+const OWN = full();
 
 type Handler = (ctx: never) => Promise<Response>;
 type KV = ReturnType<typeof createFakeKV>;
@@ -159,7 +169,7 @@ describe('A7: własne hosty (MIX-2409)', () => {
       for (const url of [`https://${own}/`, `https://a.b.${own}./x`]) {
         let reason = '';
         try {
-          assertNotOwnHost(new URL(url));
+          assertNotOwnHost(new URL(url), OWN);
         } catch (e) {
           expect(e).toBeInstanceOf(UnsafeUrlError);
           reason = (e as UnsafeUrlError).reason;
@@ -167,15 +177,15 @@ describe('A7: własne hosty (MIX-2409)', () => {
         expect(reason).toBe('własny host');
       }
     }
-    expect(isOwnHost('firma.pl')).toBe(false);
-    expect(isOwnHost('pages.dev')).toBe(false);
-    expect(() => assertNotOwnHost(new URL('https://firma.pl/'))).not.toThrow();
+    expect(isOwnHost('firma.pl', OWN)).toBe(false);
+    expect(isOwnHost('pages.dev', OWN)).toBe(false);
+    expect(() => assertNotOwnHost(new URL('https://firma.pl/'), OWN)).not.toThrow();
   });
 
   it('assertPublicUrl (każdy skok): własny host → odmowa bez DNS; assertUrlShape zostaje kontrolą kształtu', async () => {
     const f = vi.fn();
     await expect(
-      assertPublicUrl('https://dev.mixturemarketing-stona.pages.dev/', f),
+      assertPublicUrl('https://dev.mixturemarketing-stona.pages.dev/', f, OWN),
     ).rejects.toThrow('własny host');
     expect(f).toHaveBeenCalledTimes(0);
     // MIX-1395 pilnuje, że kształt www.mixturemarketing.pl jest poprawny — odmowę daje A7.
@@ -307,26 +317,22 @@ describe('A7 r2: dodatkowe własne hosty z AUDYT_HOSTY_WLASNE_DOD (MIX-2409)', (
     expect(calledUrls()).toContain('https://www.firma.pl/');
   });
 
-  it('normalizacja wpisów: wielkie litery, kropka końcowa, spacje, IDN → punycode; złe wpisy pominięte', async () => {
-    const raw =
-      ' WLASNY-PRZYKLAD.EXAMPLE. ,*.zly1.example,https://zly2.example,zly3.example:8443,' +
-      'zly4.example/x,user@zly5.example,zly6,żabka-własna.example';
-    const own = ownHostsFromEnv(raw);
-    expect(own).toEqual([
-      ...OWN_HOSTS,
+  it('normalizacja wpisów zmiennej: wielkie litery, kropka końcowa, spacje, IDN → punycode', async () => {
+    const raw = ' WLASNY-PRZYKLAD.EXAMPLE. , żabka-własna.example';
+    const own = full(raw);
+    // Początek: lista z kodu; koniec: wpisy zmiennej (środek to plik config, sprawdzany w tests/).
+    expect(own.slice(0, OWN_HOSTS.length)).toEqual([...OWN_HOSTS]);
+    expect(own.slice(-2)).toEqual([
       'wlasny-przyklad.example',
       new URL('https://żabka-własna.example/').hostname,
     ]);
+    expect(own.length).toBe(OWN.length + 2);
     const env = { AUDYT_HOSTY_WLASNE_DOD: raw };
     for (const url of ['https://wlasny-przyklad.example/', 'https://żabka-własna.example/']) {
       const { res } = await run(createFakeKV(), url, env);
       expect(res.status).toBe(400);
     }
     expect(fetchMock).toHaveBeenCalledTimes(0);
-    for (const n of [1, 2, 3, 4, 5]) {
-      const { res } = await run(createFakeKV(), `https://zly${n}.example/`, env);
-      expect(res.status).toBe(200);
-    }
   });
 
   it.each([
@@ -350,7 +356,7 @@ describe('A7 r2: dodatkowe własne hosty z AUDYT_HOSTY_WLASNE_DOD (MIX-2409)', (
   });
 
   it('assertPublicUrl i safePublicFetch z listą: host z listy = odmowa przed DNS i fetch', async () => {
-    const own = ownHostsFromEnv(EXTRA)!;
+    const own = full(EXTRA);
     const f = vi.fn();
     await expect(assertPublicUrl('https://x.drugi.wlasny.test/', f, own)).rejects.toThrow(
       'własny host',
@@ -360,17 +366,54 @@ describe('A7 r2: dodatkowe własne hosty z AUDYT_HOSTY_WLASNE_DOD (MIX-2409)', (
     );
     expect(f).toHaveBeenCalledTimes(0);
     expect(isOwnHost('panel.wlasny-przyklad.example', own)).toBe(true);
-    expect(isOwnHost('panel.wlasny-przyklad.example')).toBe(false);
+    expect(isOwnHost('panel.wlasny-przyklad.example', OWN)).toBe(false);
   });
 });
 
-describe('A7 r2: fail-closed bez AUDYT_HOSTY_WLASNE_DOD (MIX-2409)', () => {
+describe('MIX-2424 K1: brak AUDYT_HOSTY_WLASNE_DOD to NIE 503 (lista z pliku w paczce)', () => {
   it.each([
     ['brak zmiennej', undefined],
+    ['null', null],
     ['pusta', ''],
+    ['same spacje', '   '],
+  ])('%s → 200, pomiar idzie', async (_n, v) => {
+    const { res } = await run(createFakeKV(), 'https://firma.pl/', { AUDYT_HOSTY_WLASNE_DOD: v });
+    expect(res.status).toBe(200);
+    expect(googleCalls().length).toBeGreaterThan(0);
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining('odmowa 503'));
+  });
+
+  it('brak zmiennej: host z kodu nadal 400, 0 żądań, 0 KV', async () => {
+    const kv = createFakeKV();
+    const { res } = await run(kv, 'https://panel.mixturemarketing.pl/', {
+      AUDYT_HOSTY_WLASNE_DOD: undefined,
+    });
+    expect(res.status).toBe(400);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+    expect(kv.ops).toEqual({ get: 0, put: 0, delete: 0 });
+  });
+
+  it('ownHostsFor: brak/pusta zmienna = kod + plik; zmienna dokleja wpisy bez powtórzeń', () => {
+    for (const v of [undefined, null, '', ' ']) expect(full(v)).toEqual(OWN);
+    expect(OWN.slice(0, OWN_HOSTS.length)).toEqual([...OWN_HOSTS]);
+    expect(OWN.length).toBeGreaterThan(OWN_HOSTS.length); // plik config niepusty
+    expect(full('a.example,A.EXAMPLE.,mixturemarketing.pl')).toEqual([...OWN, 'a.example']);
+  });
+});
+
+describe('MIX-2424 K2: niepoprawny wpis w zmiennej = 503 (fail-closed), nie pominięty', () => {
+  it.each([
+    ['jeden zły wśród dobrych (gwiazdka)', '*.zly.example, ok.example'],
+    ['schemat', 'ok.example,https://b.example'],
+    ['port', 'c.example:8443'],
+    ['ścieżka', 'ok.example,d.example/x'],
+    ['dane logowania', 'u@e.example'],
+    ['jedna etykieta', 'zly6'],
+    ['pusty wpis w środku', 'a.example,,b.example'],
+    ['przecinek na końcu', 'a.example,'],
     ['same spacje i przecinki', ' , ,'],
-    ['same złe wpisy', '*.a.example,https://b.example,c.example:8443'],
     ['nie-tekst', 42],
+    ['tablica zamiast tekstu', ['a.example']],
   ])('%s → 503, 0 żądań (Turnstile, DNS, scrape, PSI), 0 KV', async (_n, v) => {
     const kv = createFakeKV();
     const { res, json } = await run(kv, 'https://firma.pl/', { AUDYT_HOSTY_WLASNE_DOD: v });
@@ -383,25 +426,50 @@ describe('A7 r2: fail-closed bez AUDYT_HOSTY_WLASNE_DOD (MIX-2409)', () => {
     expect(kv.ops).toEqual({ get: 0, put: 0, delete: 0 });
     expect(kv.store.size).toBe(0);
     expect(console.error).toHaveBeenCalledWith(
-      '[gate:audit-run] odmowa 503: brak AUDYT_HOSTY_WLASNE_DOD (konfiguracja)',
+      expect.stringMatching(
+        /^\[gate:audit-run\] odmowa 503: lista własnych hostów: AUDYT_HOSTY_WLASNE_DOD: /,
+      ),
     );
   });
 
-  it('bliźniak: jeden poprawny wpis wystarcza → 200, pomiar idzie', async () => {
-    const { res } = await run(createFakeKV(), 'https://firma.pl/', {
-      AUDYT_HOSTY_WLASNE_DOD: '*.zly.example, ok.example',
+  it('ownHostsFor: komunikat wskazuje źródło i wpis', () => {
+    expect(ownHostsFor('ok.example,*.zly.example')).toEqual({
+      ok: false,
+      error: 'AUDYT_HOSTY_WLASNE_DOD: niepoprawny wpis "*.zly.example"',
     });
-    expect(res.status).toBe(200);
-    expect(googleCalls().length).toBeGreaterThan(0);
+    expect(ownHostsFor(7)).toEqual({
+      ok: false,
+      error: 'AUDYT_HOSTY_WLASNE_DOD: nie jest tekstem',
+    });
   });
+});
 
-  it('ownHostsFromEnv: brak/pusta/same złe = null; poprawna = OWN_HOSTS + dodatkowe, bez powtórzeń', () => {
-    for (const v of [undefined, null, '', ' ', ',', '*.a.example', 7, ['a.example']]) {
-      expect(ownHostsFromEnv(v)).toBeNull();
-    }
-    expect(ownHostsFromEnv('a.example,A.EXAMPLE.,mixturemarketing.pl')).toEqual([
-      ...OWN_HOSTS,
-      'a.example',
-    ]);
+describe('MIX-2424 K3: bez listy domyślnej — tylko lista z ownHostsFor', () => {
+  const OBCE: [string, unknown][] = [
+    ['brak listy', undefined],
+    ['same OWN_HOSTS', OWN_HOSTS],
+    ['kopia pełnej listy (nie z ownHostsFor)', [...OWN]],
+    ['pusta tablica', []],
+  ];
+
+  it.each(OBCE)(
+    '%s → UnsafeUrlError przed DNS i fetch (każda funkcja kontroli)',
+    async (_n, own) => {
+      const f = vi.fn();
+      const o = own as typeof OWN;
+      const komunikat = 'brak pełnej listy własnych hostów';
+      expect(() => isOwnHost('firma.pl', o)).toThrow(komunikat);
+      expect(() => assertNotOwnHost(new URL('https://firma.pl/'), o)).toThrow(komunikat);
+      await expect(assertPublicUrl('https://firma.pl/', f, o)).rejects.toThrow(komunikat);
+      await expect(safePublicFetch('https://firma.pl/', {}, f, o)).rejects.toThrow(komunikat);
+      expect(f).toHaveBeenCalledTimes(0);
+    },
+  );
+
+  it('żadna funkcja kontroli nie ma parametru domyślnego (Function.length = liczba parametrów)', () => {
+    expect(isOwnHost.length).toBe(2);
+    expect(assertNotOwnHost.length).toBe(2);
+    expect(assertPublicUrl.length).toBe(3);
+    expect(safePublicFetch.length).toBe(4);
   });
 });
