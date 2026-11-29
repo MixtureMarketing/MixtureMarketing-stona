@@ -9,6 +9,7 @@ import {
   type Siec,
 } from '../../../tests/helpers/wejsciaLinear';
 import { HOST_CRM, URL_CRM_INGEST, jestCrm } from '../../../tests/helpers/hostCrm';
+import { sha256Hex } from '../_shared/security';
 
 type Ctx = Parameters<typeof onRequestPost>[0];
 
@@ -500,5 +501,101 @@ describe('audit/capture-lead — bramka (MIX-1324)', () => {
     const s: number[] = [];
     for (let i = 0; i < 3; i++) s.push((await call(e, ok(i), `6.6.6.${i}`)).status);
     expect(s).toEqual([200, 200, 429]);
+  });
+});
+
+// MIX-2194: skrót wyniku audytu w details.audyt — wyłącznie z KV (wynik serwera), nie z formularza.
+describe('audit/capture-lead — skrót audytu z KV (MIX-2194)', () => {
+  type E = ReturnType<typeof makeEnv>['env'];
+  const wynik = (over: Record<string, unknown> = {}) => ({
+    client: {
+      url: 'https://firma.pl/',
+      total_score: 80,
+      metrics: {
+        lcp_value: 3.1,
+        cls_value: 0.2,
+        scores: { performance: 41, accessibility: 88, seo: 92, best_practices: 77 },
+      },
+      tech: { gtm: true, pixel: false, analytics: true, ssl: true },
+      seo: { title: 'TYTUL_STRONY', h1: 'NAGLOWEK' },
+      audit_results: { NO_PIXEL: true, SLOW_LCP: true, NO_SSL: false, '**md**': true },
+      ...over,
+    },
+  });
+  const kluczWyniku = async (url: string) => `v8_live_${await sha256Hex(url)}`;
+  const wpisz = async (e: E, url: string, v: unknown) =>
+    e.CACHE.store.set(await kluczWyniku(url), JSON.stringify(v));
+  const details = (inserts: unknown[][]) => JSON.parse(String(inserts[0][6]));
+  const zgloszenie = (url: string, extra: Record<string, string> = {}) =>
+    form({ email: 'k@example.com', url, captcha_token: 'good', ...extra });
+
+  it('wynik w KV → details.audyt z KV; score i nazwa z formularza nie wchodzą do skrótu', async () => {
+    const { env, inserts } = makeEnv();
+    await wpisz(env, 'https://firma.pl/', wynik());
+    const res = await call(
+      env,
+      zgloszenie('firma.pl', { score: '100', companyName: 'Wydajność 100 **x**' }),
+    );
+    expect(res.status).toBe(200);
+    const d = details(inserts);
+    expect(d.score).toBe(100);
+    expect(d.audyt).toEqual({
+      wyniki: { wydajnosc: 41, seo: 92, dostepnosc: 88, dobre_praktyki: 77 },
+      lcp_s: 3.1,
+      cls: 0.2,
+      ssl: true,
+      ga4: true,
+      gtm: true,
+      piksel_meta: false,
+      problemy: ['NO_PIXEL', 'SLOW_LCP'],
+    });
+    expect(JSON.stringify(d.audyt)).not.toMatch(/TYTUL|NAGLOWEK|\*\*/);
+  });
+
+  it('(K5a) formularz z innym URL niż audytowany → brak skrótu (nic z formularza)', async () => {
+    const { env, inserts } = makeEnv();
+    await wpisz(env, 'https://firma.pl/', wynik());
+    expect((await call(env, zgloszenie('https://inna.pl', { score: '99' }))).status).toBe(200);
+    expect(details(inserts)).toEqual({ score: 99, pdf_key: null });
+  });
+
+  it('(K4) brak wpisu / partial / uszkodzony JSON / za duży wpis → lead zapisany, bez audyt', async () => {
+    const przypadki: Array<(e: E) => Promise<unknown>> = [
+      async () => undefined,
+      (e) => wpisz(e, 'https://firma.pl/', wynik({ partial: true })),
+      async (e) => e.CACHE.store.set(await kluczWyniku('https://firma.pl/'), '{"client":'),
+      (e) => wpisz(e, 'https://firma.pl/', wynik({ screenshot: 'A'.repeat(2 * 1024 * 1024) })),
+    ];
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const przygotuj of przypadki) {
+      const { env, inserts } = makeEnv();
+      await przygotuj(env);
+      const res = await call(env, zgloszenie('https://firma.pl'));
+      expect(res.status).toBe(200);
+      expect(inserts).toHaveLength(1);
+      expect(details(inserts)).not.toHaveProperty('audyt');
+    }
+    log.mockRestore();
+  });
+
+  it('(K4) błąd odczytu KV wyniku → 200, lead zapisany, log tylko z nazwą błędu', async () => {
+    const { env, inserts } = makeEnv();
+    const kv = env.CACHE;
+    const zepsuty = {
+      ...kv,
+      get: async (k: string) => {
+        if (k.startsWith('v8_live_')) throw new RangeError('TAJNE https://firma.pl/');
+        return kv.get(k);
+      },
+    };
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await call({ ...env, CACHE: zepsuty }, zgloszenie('https://firma.pl'));
+    expect(res.status).toBe(200);
+    expect(inserts).toHaveLength(1);
+    expect(details(inserts)).not.toHaveProperty('audyt');
+    const wpisy = log.mock.calls.map((c) => c.join(' '));
+    expect(wpisy).toContain('[audit:skrot] odczyt KV: RangeError');
+    expect(wpisy.join('\n')).not.toContain('TAJNE');
+    log.mockRestore();
   });
 });

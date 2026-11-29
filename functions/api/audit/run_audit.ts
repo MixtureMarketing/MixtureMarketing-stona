@@ -18,9 +18,10 @@
  * przekierowaniami ręcznie, każdy skok sprawdzany allowlistą (_shared/publicUrl).
  */
 
-import { safeHttpUrl, sha256Hex } from '../_shared/security';
+import { safeHttpUrl } from '../_shared/security';
 import { serverError } from '../_shared/errors';
 import { kvGetJson, kvPut } from '../_shared/kv';
+import { kluczCacheAudytu } from './_skrotAudytu';
 import { denialResponse, envInt, gateCaptcha, gateLimits } from '../_shared/publicGate';
 import {
   UnsafeUrlError,
@@ -140,7 +141,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
     // v8 — klucz to pełny SHA-256 URL (v7 brał 40 znaków base64, więc różne adresy
     // ze wspólnym początkiem dzieliły wpis cache i dostawały cudzy wynik).
-    const cacheKey = `v8_live_${await sha256Hex(normalizedUrl)}`;
+    // MIX-2194: klucz wspólny z capture-lead (skrót audytu w Linearze).
+    const cacheKey = await kluczCacheAudytu(normalizedUrl);
 
     // Cache: błąd odczytu = brak trafienia (dalej i tak obowiązują liczniki fail-closed).
     const cached = await kvGetJson<any>(env.CACHE, cacheKey);

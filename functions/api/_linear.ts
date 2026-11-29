@@ -19,6 +19,7 @@
  */
 import { kvGetJson, kvPut } from './_shared/kv';
 import { tokenAplikacji, trybAutoryzacji, type TokenEnv } from './_linearToken';
+import { linieSkrotu } from './audit/_skrotAudytu';
 
 export interface LinearEnv extends TokenEnv {
   DB: D1Database;
@@ -292,6 +293,7 @@ const KLUCZE_POMIJANE = /token|secret|captcha|passw|haslo|hasło|^ip$|agent/i;
 const KLUCZE_OBSLUZONE = new Set([
   'score',
   'pdf_key',
+  'audyt',
   'priceRange',
   'answers',
   'quote_ref',
@@ -350,8 +352,10 @@ export function opisZadania(lead: LeadRow): string {
     const w = wynikAudytu(d);
     linie.push('', `**Wynik audytu:** ${w === null ? '—' : `${w}/100`}`);
     if (lead.website) linie.push(`**Adres strony:** ${czysc(lead.website, 300)}`);
-    if (typeof d.pdf_key === 'string')
-      linie.push(`**Raport (klucz R2):** ${czysc(d.pdf_key, 200)}`);
+    // MIX-2194: bez klucza R2 (alarm sekretu MIX-2192) — tylko informacja, że PDF jest.
+    if (typeof d.pdf_key === 'string' && d.pdf_key)
+      linie.push('**Raport PDF:** zapisany (usuwany po 30 dniach)');
+    linie.push(...linieSkrotu(d.audyt));
   }
   if (lead.source === 'calculator') {
     linie.push('', `**Widełki:** ${widelki(lead, d) ?? '—'}`);
