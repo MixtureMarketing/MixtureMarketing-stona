@@ -1,0 +1,15 @@
+# MIX-2387 (MIX-2385): full check of the mixturemarketing.pl site repo. Read by pelna-kontrola.py from the COMMIT.
+# A change of this file on a task branch = rc 1 of sprawdz-raport (a list change is a separate card).
+# One command per line, /bin/bash -c from the repo root, env -i, first red line stops the run.
+# A step writes only to $TMPDIR: every line copies the tree to $TMPDIR/w and runs npm ci there with the npm cache
+# in $TMPDIR/npm. PUPPETEER_SKIP_DOWNLOAD=1: no Chrome download to ~/.cache (the tests use a fake puppeteer).
+# Steps as in .github/workflows/ci.yml: eslint, tsc root + tsc functions/, the FULL vitest suite (2 workers), build.
+# Not here yet: sitemap and prerender of `npm run build` (generate-sitemap.js, prerender.js). Both fetch the dynamic
+# routes from Sanity fail-loud, which needs network and the CI secret VITE_SANITY_PROJECT_ID (env -i has none), and
+# prerender needs a Chrome download. The build line runs the rest: prebuild images, vite build, size-limit.
+# The vitest line makes a throwaway git repo with one commit in its copy: the snapshot has no .git and
+# tests/seo/realizacjaAiqp.test.tsx calls scripts/lib/lastmod.js (git log) (1 of 6939 red in run 261129111740-mixt-b7e366).
+W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npm run lint
+W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npx tsc --noEmit -p tsconfig.json && npx tsc --noEmit -p functions/tsconfig.json
+W="$TMPDIR/w"; cp -a . "$W" && git -C "$W" init -q && git -C "$W" add -A && git -C "$W" -c user.name=pk -c user.email=pk@noreply.invalid commit -qm pk && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npx vitest run --maxWorkers=2
+W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npm run images && npx vite build && npx size-limit
