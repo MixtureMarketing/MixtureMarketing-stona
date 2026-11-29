@@ -106,7 +106,11 @@ export const generateAuditPdf = async (result: AuditResult): Promise<Blob> => {
   row('Google Analytics 4', yesNo(client.tech.analytics));
   row('Google Tag Manager', yesNo(client.tech.gtm));
   row('Piksel Meta', yesNo(client.tech.pixel));
-  row('Dane strukturalne (schema.org)', yesNo(client.tech.schema_org));
+  // Brak pola = scrape nieudany (albo stary wynik) — nie wiemy, więc nie piszemy „NIE” (MIX-2200).
+  row(
+    'Dane strukturalne (schema.org)',
+    client.tech.schema_org === undefined ? 'nie zmierzono' : yesNo(client.tech.schema_org),
+  );
   row('Zdjęcia bez opisu ALT', `${client.content.images_no_alt} z ${client.content.images_count}`);
   if (client.reputation && client.reputation.reviews_count > 0) {
     row(
