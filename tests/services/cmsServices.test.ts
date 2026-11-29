@@ -228,8 +228,8 @@ describe('zgoda klienta — brak / false / null ukrywa nazwę i logo, tylko true
   type Doc = Record<string, unknown>;
   const SELECT = /^select\((\w+) (==|!=) (true|false) => (\w+), null\)$/;
 
-  const groqEq = (a: unknown, b: unknown): boolean | null =>
-    a === undefined || a === null ? null : a === b;
+  /** `==` w GROQ: brak pola = null; null == null → true; różne typy → false. */
+  const groqEq = (a: unknown, b: unknown): boolean => (a ?? null) === b;
 
   /** Wartość klucza `"pole": <wyrażenie>` z zapytania, policzona dla dokumentu. */
   const projectField = (q: string, key: string, doc: Doc): unknown => {
@@ -241,7 +241,7 @@ describe('zgoda klienta — brak / false / null ukrywa nazwę i logo, tylko true
     if (!m) throw new Error(`${key}: nieznana forma „${expr}”`);
     const [, field, op, lit, value] = m;
     const eq = groqEq(doc[field], lit === 'true');
-    const cond = eq === null ? null : op === '==' ? eq : !eq;
+    const cond = op === '==' ? eq : !eq;
     return cond === true ? (doc[value] ?? null) : null;
   };
 
@@ -281,6 +281,9 @@ describe('zgoda klienta — brak / false / null ukrywa nazwę i logo, tylko true
   it('kontrola ewaluatora: odwrócona bramka przepuszcza nazwę, surowe pole = nieznana forma', () => {
     const odwrocona = '"client": select(clientConsent != true => client, null)';
     expect(projectField(odwrocona, 'client', { ...DOC, clientConsent: false })).toBe('Firma Prywatna');
+    // brak zgody przy „!= false”: null != false → true, nazwa by wyciekła
+    const luzna = '"client": select(clientConsent != false => client, null)';
+    expect(projectField(luzna, 'client', DOC)).toBe('Firma Prywatna');
     expect(() => projectField('client,', 'client', DOC)).toThrow(/nieznana forma/);
   });
 });
