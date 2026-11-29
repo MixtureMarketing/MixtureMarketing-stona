@@ -3,7 +3,7 @@
 // wyzwaniu Turnstile (do kilku sekund). Token jest jednorazowy: `take()` oddaje go raz i zapomina.
 // Token starszy niż TOKEN_MAX_AGE_MS (Turnstile: ważny 300 s) nie jest używany — wtedy świeży.
 
-/** Ile najdłużej trzymamy gotowy token (zapas 60 s wobec ważności 300 s po stronie Cloudflare). */
+/** Ile najdłużej trzymamy gotowy token (zapas 1 min wobec ważności 5 min po stronie Cloudflare). */
 export const TOKEN_MAX_AGE_MS = 240_000;
 
 export interface TokenPrefetch {
