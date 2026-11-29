@@ -153,6 +153,10 @@ export const AIQP_CASE_STUDY: SanityCaseStudy = {
   title: 'AI Q-PLAST: system AI dla wtryskarek',
   slug: AIQP_SLUG,
   client: 'AI Proto-Plast P.S.A.',
+  // MIX-2398: zgoda klienta na nazwę zapisana w Linear MIX-1256 (decyzja Jakuba „C”, komentarz
+  // 11.11 13:32: „mamy już zgody”; źródło S5 w docs/tresci/MIX-1275.md). Bez tego pola bramka
+  // `gateClientConsent` w caseStudyService ukrywa nazwę i logo, jak dla wpisów z Sanity.
+  clientConsent: true,
   category: 'web',
   subcategory: ['System AI', 'Aplikacja desktopowa'],
   excerpt:
