@@ -1,4 +1,3 @@
-// @vitest-environment node
 // MIX-2424 (uwagi MIX-2409, SPEC-MIX-1315 Z1, forma A7): prawdziwa lista dodatkowych własnych
 // hostów leży w config/audytHostyWlasne.json (poza functions/: strażnik tests/archiwumCrm.test.ts)
 // i wchodzi do paczki funkcji przez import. Zmienna AUDYT_HOSTY_WLASNE_DOD jest tylko opcjonalnym
@@ -7,7 +6,8 @@
 // funkcji run_audit (ten sam bundler i ten sam import JSON co `wrangler pages deploy`):
 // host, wielkie litery, kropka końcowa, poddomena, cel przekierowania = 400, 0 fetch, 0 KV.
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -33,14 +33,9 @@ const { ownHostsFor } = (await zFunkcji('api/_shared/publicUrl.ts')) as {
 
 // esbuild: ten sam bundler, którego używa wrangler przy `wrangler pages deploy` (Pages Functions).
 // Pakiet nie jest bezpośrednią zależnością repo, więc bierzemy kopię z vite (bez nowych pakietów).
-type Esbuild = {
-  build(o: Record<string, unknown>): Promise<{
-    outputFiles: { text: string }[];
-    metafile: { inputs: Record<string, unknown> };
-  }>;
-};
+// Osobny proces (CLI): API esbuild odmawia pracy w środowisku jsdom (inny Uint8Array).
 const zVite = createRequire(createRequire(import.meta.url).resolve('vite/package.json'));
-const esbuild = zVite('esbuild') as Esbuild;
+const ESBUILD_BIN = path.join(path.dirname(zVite.resolve('esbuild')), '..', 'bin', 'esbuild');
 
 const paczka: { tekst: string; wejscia: string[]; onRequestPost?: Handler } = {
   tekst: '',
@@ -48,27 +43,33 @@ const paczka: { tekst: string; wejscia: string[]; onRequestPost?: Handler } = {
 };
 
 beforeAll(async () => {
-  const wynik = await esbuild.build({
-    absWorkingDir: KORZEN,
-    entryPoints: [WEJSCIE],
-    bundle: true,
-    write: false,
-    format: 'esm',
-    platform: 'neutral',
-    target: 'es2022',
-    conditions: ['workerd', 'worker', 'browser'],
-    mainFields: ['browser', 'module', 'main'],
-    metafile: true,
-    logLevel: 'silent',
-  });
-  paczka.tekst = wynik.outputFiles[0].text;
-  paczka.wejscia = Object.keys(wynik.metafile.inputs).map((p) => p.split(path.sep).join('/'));
   // Plik paczki w node_modules/.cache (w repo, poza gitem), żeby import przeszedł przez vitest.
   const katalog = path.join(KORZEN, 'node_modules', '.cache', 'mix2424-paczka');
   mkdirSync(katalog, { recursive: true });
-  const plik = path.join(katalog, `run_audit-${process.pid}-${Date.now()}.mjs`);
-  writeFileSync(plik, paczka.tekst);
-  const mod = (await import(/* @vite-ignore */ pathToFileURL(plik).href)) as {
+  const baza = path.join(katalog, `run_audit-${process.pid}-${Date.now()}`);
+  execFileSync(
+    process.execPath,
+    [
+      ESBUILD_BIN,
+      WEJSCIE,
+      '--bundle',
+      '--format=esm',
+      '--platform=neutral',
+      '--target=es2022',
+      '--conditions=workerd,worker,browser',
+      '--main-fields=browser,module,main',
+      `--outfile=${baza}.mjs`,
+      `--metafile=${baza}.meta.json`,
+      '--log-level=error',
+    ],
+    { cwd: KORZEN, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  paczka.tekst = readFileSync(`${baza}.mjs`, 'utf8');
+  const meta = JSON.parse(readFileSync(`${baza}.meta.json`, 'utf8')) as {
+    inputs: Record<string, unknown>;
+  };
+  paczka.wejscia = Object.keys(meta.inputs).map((p) => p.split(path.sep).join('/'));
+  const mod = (await import(/* @vite-ignore */ pathToFileURL(`${baza}.mjs`).href)) as {
     onRequestPost: Handler;
   };
   paczka.onRequestPost = mod.onRequestPost;
