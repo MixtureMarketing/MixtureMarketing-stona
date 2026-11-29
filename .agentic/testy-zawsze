@@ -7,9 +7,11 @@
 # Steps as in .github/workflows/ci.yml: eslint, tsc root + tsc functions/, the FULL vitest suite (2 workers), build.
 # The vitest line makes a throwaway git repo with one commit in its copy: the snapshot has no .git and
 # tests/seo/realizacjaAiqp.test.tsx calls scripts/lib/lastmod.js (git log) (1 of 6939 red in run 261129111740-mixt-b7e366).
-# Test floor (MIX-2404): the vitest line is red when vitest reports fewer PASSED tests than PROG (JSON reporter,
-# numPassedTests). PROG = measured passed count minus a small margin. Raise it in a separate list card when the suite
-# grows: take "Tests N passed" from the last green full check log and set PROG to N minus about 20.
+# Test floor (MIX-2404): scripts/vitest-prog.mjs reads the vitest JSON report and makes the vitest line red when
+# vitest reports fewer PASSED tests than PROG (numPassedTests), or when the real-Chrome test PASSED although no Chrome
+# exists (silent skip back), or when that test is missing. PROG = measured passed count minus a small margin.
+# Raise it in a separate list card when the suite grows: take "passed=N" from the "prog testow:" line of the last
+# green full check log and replace the number after vitest.json (the floor, PROG) with N minus about 20.
 # Build line = `npm run build` (vite build, apply-cennik-build.mjs, apply-artykuly-sprzedaz-build.mjs, sitemap,
 # prerender, audit:gate, size-limit) with both apply switches ON (VITE_MM_CENNIK=1, VITE_MM_ARTYKULY_SPRZEDAZ=1, as
 # the Preview build), so the apply steps really edit dist; grep checks after them make a skipped apply step red.
@@ -20,5 +22,5 @@
 # needs a Chrome download (PUPPETEER_SKIP_DOWNLOAD=1).
 W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npm run lint
 W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npx tsc --noEmit -p tsconfig.json && npx tsc --noEmit -p functions/tsconfig.json
-PROG=0; W="$TMPDIR/w"; cp -a . "$W" && git -C "$W" init -q && git -C "$W" add -A && git -C "$W" -c user.name=pk -c user.email=pk@noreply.invalid commit -qm pk && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npx vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile.json="$TMPDIR/vitest.json" && node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const p=r.numPassedTests,f=Number(process.argv[2]);console.log("prog testow: passed="+p+" skipped="+r.numPendingTests+" todo="+r.numTodoTests+" failed="+r.numFailedTests+" prog="+f);if(!(Number.isInteger(f)&&p>=f)){console.error("PROG TESTOW: passed "+p+" < prog "+f);process.exit(1)}' "$TMPDIR/vitest.json" "$PROG"
+W="$TMPDIR/w"; cp -a . "$W" && git -C "$W" init -q && git -C "$W" add -A && git -C "$W" -c user.name=pk -c user.email=pk@noreply.invalid commit -qm pk && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npx vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile.json="$TMPDIR/vitest.json" && node scripts/vitest-prog.mjs "$TMPDIR/vitest.json" 0
 W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && export VITE_MM_CENNIK=1 VITE_MM_ARTYKULY_SPRZEDAZ=1 && npm run images && npx vite build && node scripts/apply-cennik-build.mjs && node scripts/apply-artykuly-sprzedaz-build.mjs && grep -qF '/cennik/): ' dist/llms.txt && ! grep -qE '^/cennik/?[[:space:]]' dist/_redirects && grep -qF '/ile-kosztuje-pozycjonowanie-strony/)' dist/llms.txt && node scripts/seo-gate.js dist && npx size-limit
