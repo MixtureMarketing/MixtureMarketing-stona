@@ -54,15 +54,19 @@ runit() {
 
 # 1. Pełny wpis + dodatkowe pola (url, key) → tylko pola z białej listy.
 reset
-setresp 'diag:psi:ostatni' 200 '{"czas":"2026-11-25T18:00:00.000Z","status":429,"reason":"RATE_LIMIT_EXCEEDED","doba":"2026-11-25","bledy_doby":3,"url":"https://tajna-strona.pl","key":"AIzaSyZLY"}'
-setresp 'diag:psi:ostatni_ok' 200 '{"czas":"2026-11-25T17:00:00.000Z"}'
+setresp 'diag:psi:ostatni' 200 '{"czas":"2026-11-25T18:00:00.000Z","czas_ms":110000,"status":429,"reason":"RATE_LIMIT_EXCEEDED","doba":"2026-11-25","bledy_doby":3,"url":"https://tajna-strona.pl","key":"AIzaSyZLY"}'
+setresp 'diag:psi:ostatni_ok' 200 '{"czas":"2026-11-25T17:00:00.000Z","czas_ms":4321}'
 runit
 [ "$(cat "$work/rc")" = 0 ] && ok "rc 0 przy pełnym wpisie" || bad "rc $(cat "$work/rc") przy pełnym wpisie"
 grep -q 'status:     429' "$work/out" && grep -q 'reason:     RATE_LIMIT_EXCEEDED' "$work/out" \
   && grep -q 'błędy doby: 3' "$work/out" && grep -q 'ostatni sukces PSI: 2026-11-25T17:00:00.000Z' "$work/out" \
   && ok "pola wpisu wypisane" || bad "brak pól wpisu: $(cat "$work/out")"
 if grep -q -e 'tajna-strona' -e 'AIza' "$work/out" "$work/err"; then bad "wypisane pole spoza listy"; else ok "pola spoza listy niewypisane"; fi
-[ "$(wc -l <"$work/out")" = 7 ] && ok "dokładnie 7 linii wyjścia" || bad "linii: $(wc -l <"$work/out")"
+[ "$(wc -l <"$work/out")" = 8 ] && ok "dokładnie 8 linii wyjścia" || bad "linii: $(wc -l <"$work/out")"
+# MIX-2396: czas_ms z obu kluczy.
+grep -qx '  czas_ms:    110000' "$work/out" && ok "czas_ms błędu wypisany (diag:psi:ostatni)" || bad "brak czas_ms błędu: $(cat "$work/out")"
+grep -qx 'ostatni sukces PSI: 2026-11-25T17:00:00.000Z (czas_ms: 4321)' "$work/out" \
+  && ok "czas_ms sukcesu wypisany (diag:psi:ostatni_ok)" || bad "brak czas_ms sukcesu: $(cat "$work/out")"
 
 # 2. Token: w nagłówku Authorization, nigdy w argv curl ani na wyjściu.
 grep -qx "Authorization: Bearer $TOKEN" "$work/headers" && ok "token w nagłówku z deskryptora" || bad "brak nagłówka z tokenem"
@@ -102,6 +106,22 @@ printf 'nie-hex\n' >"$work/account-zle"
 PATH="$work/bin:$PATH" CF_TOKEN_FILE="$work/token" CF_ACCOUNT_FILE="$work/account-zle" bash "$script" >"$work/out" 2>"$work/err"
 rc=$?
 [ "$rc" = 1 ] && [ ! -f "$work/urls" ] && ok "złe ID konta → rc 1, 0 żądań" || bad "złe ID konta: rc $rc"
+
+# 8. MIX-2396: wpisy sprzed MIX-2386 (bez czas_ms) → „brak”; czas_ms z adresem/kluczem → „?”, nic nie wycieka.
+reset
+setresp 'diag:psi:ostatni' 200 '{"czas":"2026-11-25T18:00:00.000Z","status":429,"reason":"R","doba":"2026-11-25","bledy_doby":1}'
+setresp 'diag:psi:ostatni_ok' 200 '{"czas":"2026-11-25T17:00:00.000Z"}'
+runit
+[ "$(cat "$work/rc")" = 0 ] && grep -qx '  czas_ms:    brak' "$work/out" \
+  && grep -qx 'ostatni sukces PSI: 2026-11-25T17:00:00.000Z (czas_ms: brak)' "$work/out" \
+  && ok "brak czas_ms → „brak”, rc 0" || bad "brak czas_ms: rc $(cat "$work/rc") $(cat "$work/out")"
+reset
+setresp 'diag:psi:ostatni' 200 '{"czas":"2026-11-25T18:00:00.000Z","czas_ms":"https://tajna-strona.pl?key=AIzaSyZLY","status":429,"reason":"R","doba":"2026-11-25","bledy_doby":1}'
+setresp 'diag:psi:ostatni_ok' 200 '{"czas":"2026-11-25T17:00:00.000Z","czas_ms":{"url":"https://tajna-strona.pl"}}'
+runit
+grep -qx '  czas_ms:    ?' "$work/out" && grep -qx 'ostatni sukces PSI: 2026-11-25T17:00:00.000Z (czas_ms: ?)' "$work/out" \
+  && ! grep -q -e 'tajna-strona' -e 'AIza' "$work/out" "$work/err" \
+  && ok "czas_ms nie-liczba → ?, bez adresu i klucza" || bad "czas_ms nie-liczba: $(cat "$work/out")"
 
 echo "psi-ostatni.test: $pass ok, $failc fail"
 [ "$failc" = 0 ]
