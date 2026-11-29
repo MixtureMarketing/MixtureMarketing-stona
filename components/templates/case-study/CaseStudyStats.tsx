@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
 import { motion, useInView } from 'framer-motion';
 
-const CountUp = ({ value, label }: { value: string; label: string }) => {
+const CountUp = ({ value, label, source }: { value: string; label: string; source?: string }) => {
   const ref = useRef(null);
   const isInView = useInView(ref, { once: true, margin: '-50px' });
 
@@ -19,20 +19,22 @@ const CountUp = ({ value, label }: { value: string; label: string }) => {
           {value}
         </div>
         <div className="text-xs font-bold uppercase tracking-widest text-gray-500">{label}</div>
+        {source && <p className="mt-3 text-xs leading-snug text-gray-600">{source}</p>}
       </div>
     </motion.div>
   );
 };
 
 interface CaseStudyStatsProps {
-  stats: { value: string; label: string }[];
+  /** `source` (jak zmierzono) jest opcjonalne: KPI marketingu go nie mają, proofStats tak. */
+  stats: { value: string; label: string; source?: string }[];
 }
 
 const CaseStudyStats: React.FC<CaseStudyStatsProps> = ({ stats }) => {
   return (
     <div className="grid grid-cols-2 md:grid-cols-3 gap-6 mb-12">
       {stats.map((stat, i) => (
-        <CountUp key={i} value={stat.value} label={stat.label} />
+        <CountUp key={i} value={stat.value} label={stat.label} source={stat.source} />
       ))}
     </div>
   );

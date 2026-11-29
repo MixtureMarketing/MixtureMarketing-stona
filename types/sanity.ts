@@ -40,13 +40,16 @@ export interface SanityCaseStudy {
   title: string;
   /** Zapytania GROQ rzutują `"slug": slug.current`, więc w aplikacji slug to zwykły tekst (MIX-1378). */
   slug: string;
-  client?: string;
+  /** Nazwa klienta: GROQ zwraca ją tylko przy `clientConsent == true`, inaczej null. */
+  client?: string | null;
   category: 'web' | 'marketing' | 'design';
   subcategory?: string[];
   date?: string;
   excerpt?: string;
   mainImage?: SanityImage;
-  clientLogo?: SanityImage;
+  clientLogo?: SanityImage | null;
+  /** Zgoda na ujawnienie nazwy i logo (pole w CMS; na front nie jest potrzebne). */
+  clientConsent?: boolean;
 
   // Content (Portable Text)
   challenge?: SanityBody;
@@ -63,11 +66,22 @@ export interface SanityCaseStudy {
   kpi?: Array<{ label: string; value: string }>;
   platforms?: string[];
 
+  // Liczby efektu z dowodem (max 3), dla każdej kategorii
+  proofStats?: Array<{ label?: string; value?: string; source?: string }>;
+
   // Design Specs
   tools?: string[];
   typography?: string;
 
   // Media
+  beforeAfter?: {
+    before?: SanityImage;
+    after?: SanityImage;
+    beforeLabel?: string;
+    afterLabel?: string;
+    caption?: string;
+  };
+  phoneScreenshot?: SanityImage;
   gallery?: SanityImage[];
   designAssets?: Array<{
     asset: SanityImage;
