@@ -72,3 +72,26 @@ describe('generateAuditPdf — polskie znaki', () => {
     expect(text).not.toMatch(/wydajno\[|gBówna|Mo\|na/);
   });
 });
+
+// MIX-2200: schema.org — TAK/NIE tylko z pomiaru; brak pola (scrape nieudany) ≠ „NIE”.
+describe('generateAuditPdf — dane strukturalne (schema.org)', () => {
+  const withSchema = (schema_org: boolean | undefined): AuditResult => {
+    const tech = { ...RESULT.client.tech, schema_org };
+    if (schema_org === undefined) delete tech.schema_org;
+    return { ...RESULT, client: { ...RESULT.client, tech } };
+  };
+  const schemaRow = (text: string) =>
+    text.match(/Dane strukturalne \(schema\.org\)[ \t]*([^\n]*)/)?.[1].trim();
+
+  it('schema_org true → TAK', async () => {
+    expect(schemaRow(await pdfText(await generateAuditPdf(withSchema(true))))).toBe('TAK');
+  });
+  it('schema_org false → NIE', async () => {
+    expect(schemaRow(await pdfText(await generateAuditPdf(withSchema(false))))).toBe('NIE');
+  });
+  it('brak schema_org (scrape nieudany) → „nie zmierzono”, nie NIE', async () => {
+    expect(schemaRow(await pdfText(await generateAuditPdf(withSchema(undefined))))).toBe(
+      'nie zmierzono',
+    );
+  });
+});

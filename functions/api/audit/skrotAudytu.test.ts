@@ -85,9 +85,9 @@ function kvStrumien(wpisy: Record<string, string>) {
 afterEach(() => vi.restoreAllMocks());
 
 describe('kluczCacheAudytu', () => {
-  it('v8_live_ + pełny SHA-256 znormalizowanego URL (jak w run_audit)', async () => {
+  it('v9_live_ + pełny SHA-256 znormalizowanego URL (jak w run_audit, MIX-2200)', async () => {
     expect(await kluczCacheAudytu('https://firma.pl/')).toBe(
-      `v8_live_${await sha256Hex('https://firma.pl/')}`,
+      `v9_live_${await sha256Hex('https://firma.pl/')}`,
     );
   });
 });

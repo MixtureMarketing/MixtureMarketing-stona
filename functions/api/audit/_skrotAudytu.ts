@@ -10,12 +10,15 @@
  * Moduł nigdy nie rzuca: brak wpisu, brak KV, błąd odczytu, uszkodzony albo za duży JSON
  * i wynik częściowy (`partial`) dają `null`, a lead zapisuje się jak dotąd.
  */
-import { sha256Hex } from '../_shared/security';
+import { auditCacheKey } from '../_shared/auditCache';
 import { getErrorDetails } from '../../../data/auditErrors';
 
-/** Klucz wpisu cache audytu dla znormalizowanego adresu (`safeHttpUrl`); wspólny z `run_audit`. */
+/**
+ * Klucz wpisu cache audytu dla znormalizowanego adresu (`safeHttpUrl`); wspólny z `run_audit`
+ * (jedno źródło: `_shared/auditCache`, prefiks wersji v9 od MIX-2200).
+ */
 export async function kluczCacheAudytu(normalizedUrl: string): Promise<string> {
-  return `v8_live_${await sha256Hex(normalizedUrl)}`;
+  return auditCacheKey(normalizedUrl);
 }
 
 /** Górny limit czytanego wpisu KV (bajty). Typowy wynik z miniaturą ekranu ma ok. 100 kB. */
