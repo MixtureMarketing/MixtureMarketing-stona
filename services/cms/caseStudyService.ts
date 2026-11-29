@@ -9,7 +9,16 @@ import { AIQP_CASE_STUDY } from '@/data/realizacje/aiQPlast';
  * Wyłączony przełącznik = pusta lista, więc listy i strony realizacji są takie jak z CMS.
  */
 export const repoCaseStudies = (): SanityCaseStudy[] =>
-  isRealizacjaAiqpEnabled() ? [AIQP_CASE_STUDY] : [];
+  (isRealizacjaAiqpEnabled() ? [AIQP_CASE_STUDY] : []).map(gateClientConsent);
+
+/**
+ * MIX-2398: jedna bramka zgody dla wszystkich realizacji. Ta sama reguła co projekcja GROQ
+ * `select(clientConsent == true => client, null)` dla Sanity: tylko `clientConsent === true`
+ * zostawia nazwę i logo klienta; brak pola, `false`, `null` (i każda inna wartość) = oba null.
+ * Przy zgodzie zwraca ten sam obiekt (bez kopii).
+ */
+export const gateClientConsent = (p: SanityCaseStudy): SanityCaseStudy =>
+  p.clientConsent === true ? p : { ...p, client: null, clientLogo: null };
 
 /**
  * Lista z CMS plus realizacje z repo na początku (najnowsze). Wpis z CMS o tym samym slugu
