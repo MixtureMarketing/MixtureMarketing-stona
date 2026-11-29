@@ -128,7 +128,10 @@ export const SNAPSHOT_LIST_SCHEMAS: Record<string, ListSchema> = {
     slug: req(text), // link
     category: req(text), // filtr i plakietka
     subcategory: opt(textList), // .slice(0, 3).map, .length
-    client: opt(anyText), // podpis (zapytanie go nie pobiera; jeśli jest, to tekst)
+    // MIX-1322: zapytanie oddaje nazwę i logo przez select(clientConsent == true => …, null),
+    // więc bez zgody przychodzi null (karta „Klient poufny”, bez logo).
+    client: optN(anyText), // podpis
+    clientLogo: optN(image), // urlFor(...) obok podpisu
     excerpt: opt(anyText), // opis
     mainImage: opt(image), // urlFor(...).url()
   },

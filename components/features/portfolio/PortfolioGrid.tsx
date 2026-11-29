@@ -169,9 +169,24 @@ const PortfolioGrid: React.FC<PortfolioGridProps> = ({ projects, loading }) => {
                         {project.title}
                       </Link>
                     </h3>
-                    <p className="text-sm font-medium text-gray-400 uppercase tracking-wider">
-                      {project.client || 'Klient poufny'}
-                    </p>
+                    <div className="flex items-center gap-2">
+                      {/* Logo tylko razem z nazwą: GROQ i tak oddaje oba pola wyłącznie przy zgodzie. */}
+                      {project.client && project.clientLogo && (
+                        <img
+                          src={urlFor(project.clientLogo).width(48).height(48).url()}
+                          alt=""
+                          width={24}
+                          height={24}
+                          loading="lazy"
+                          decoding="async"
+                          data-testid="client-logo"
+                          className="h-6 w-6 shrink-0 rounded-full border border-gray-100 bg-white object-contain"
+                        />
+                      )}
+                      <p className="text-sm font-medium text-gray-400 uppercase tracking-wider">
+                        {project.client || 'Klient poufny'}
+                      </p>
+                    </div>
                   </div>
 
                   <p className="text-gray-600 text-sm line-clamp-3 mb-6 flex-grow leading-relaxed">

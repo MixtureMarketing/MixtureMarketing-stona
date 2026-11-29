@@ -34,7 +34,8 @@ const caseStudyListQuery = (category?: string) => {
         _id,
         title,
         "slug": slug.current,
-        clientLogo,
+        "client": select(clientConsent == true => client, null),
+        "clientLogo": select(clientConsent == true => clientLogo, null),
         category,
         subcategory,
         date,
@@ -87,6 +88,8 @@ export const caseStudyService = {
       const query = `*[_type == "caseStudy" && slug.current == $slug][0] {
         ...,
         "slug": slug.current,
+        "client": select(clientConsent == true => client, null),
+        "clientLogo": select(clientConsent == true => clientLogo, null),
         downloads[] {
           description,
           "asset": asset->{

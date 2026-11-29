@@ -6,6 +6,8 @@ import { SanityCaseStudy } from '@/types';
 import { SanityImage } from '@/types/sanity';
 import CaseStudyStats from './CaseStudyStats';
 import CaseStudyGallery from './CaseStudyGallery';
+import BeforeAfterSlider from './BeforeAfterSlider';
+import PhoneFrame from './PhoneFrame';
 import { urlFor } from '@/services/cmsService';
 
 interface CaseStudyContentProps {
@@ -46,6 +48,13 @@ const ptComponents: PortableTextComponents = {
 
 const CaseStudyContent: React.FC<CaseStudyContentProps> = ({ project, onAssetClick }) => {
   const isMarketing = project.category === 'marketing';
+  // Liczba bez opisu pomiaru to obietnica bez dowodu: wchodzi tylko komplet label+value+source.
+  const proofStats = (project.proofStats ?? [])
+    .filter((s): s is { label: string; value: string; source: string } =>
+      Boolean(s.label?.trim() && s.value?.trim() && s.source?.trim()),
+    )
+    .slice(0, 3);
+  const ba = project.beforeAfter;
 
   return (
     <div className="lg:col-span-8">
@@ -100,6 +109,24 @@ const CaseStudyContent: React.FC<CaseStudyContentProps> = ({ project, onAssetCli
         />
       )}
 
+      {ba?.before?.asset && ba.after?.asset && (
+        <section aria-labelledby="przed-i-po" className="mb-12">
+          <h2
+            id="przed-i-po"
+            className="mb-6 text-2xl font-bold uppercase tracking-wider text-dark"
+          >
+            Przed i po
+          </h2>
+          <BeforeAfterSlider
+            before={ba.before}
+            after={ba.after}
+            beforeLabel={ba.beforeLabel || 'Przed'}
+            afterLabel={ba.afterLabel || 'Po'}
+            caption={ba.caption}
+          />
+        </section>
+      )}
+
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
@@ -122,6 +149,24 @@ const CaseStudyContent: React.FC<CaseStudyContentProps> = ({ project, onAssetCli
           )}
         </div>
       </motion.div>
+
+      {proofStats.length > 0 && (
+        <section aria-label="Efekt w liczbach">
+          <CaseStudyStats stats={proofStats} />
+        </section>
+      )}
+
+      {project.phoneScreenshot?.asset && (
+        <section aria-labelledby="na-telefonie" className="mb-12">
+          <h2
+            id="na-telefonie"
+            className="mb-6 text-2xl font-bold uppercase tracking-wider text-dark"
+          >
+            Na telefonie
+          </h2>
+          <PhoneFrame image={project.phoneScreenshot} websiteUrl={project.websiteUrl} />
+        </section>
+      )}
 
       {project.designAssets && project.designAssets.length > 0 && (
         <div className="mt-20">

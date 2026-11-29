@@ -45,6 +45,15 @@ export default defineType({
       options: {hotspot: true},
     }),
     defineField({
+      name: 'clientConsent',
+      title: 'Zgoda klienta na nazwę i logo',
+      type: 'boolean',
+      group: 'main',
+      initialValue: false,
+      description:
+        'Zaznacz tylko z pisemną zgodą klienta. Bez zgody strona pokazuje „Klient poufny” (nazwa i logo nie trafiają na stronę).',
+    }),
+    defineField({
       name: 'category',
       title: 'Kategoria Główna',
       type: 'string',
@@ -213,6 +222,42 @@ export default defineType({
       ],
     }),
     defineField({
+      name: 'proofStats',
+      title: 'Liczby efektu (z dowodem)',
+      type: 'array',
+      group: 'specs',
+      description:
+        'Maksymalnie 3 liczby, widoczne dla każdej kategorii. Każda musi mieć opis, jak ją zmierzono.',
+      validation: (rule: Rule) => rule.max(3),
+      of: [
+        {
+          type: 'object',
+          name: 'proofStat',
+          fields: [
+            {
+              name: 'label',
+              type: 'string',
+              title: 'Wskaźnik (np. Czas ładowania)',
+              validation: (rule: Rule) => rule.required(),
+            },
+            {
+              name: 'value',
+              type: 'string',
+              title: 'Wartość (np. 1,2 s)',
+              validation: (rule: Rule) => rule.required(),
+            },
+            {
+              name: 'source',
+              type: 'string',
+              title: 'Jak zmierzono (data, narzędzie)',
+              validation: (rule: Rule) => rule.required(),
+            },
+          ],
+          preview: {select: {title: 'value', subtitle: 'label'}},
+        },
+      ],
+    }),
+    defineField({
       name: 'platforms',
       title: 'Platformy Reklamowe',
       type: 'array',
@@ -255,6 +300,62 @@ export default defineType({
       group: 'media',
       of: [{type: 'image', options: {hotspot: true}}],
       options: {layout: 'grid'},
+    }),
+    defineField({
+      name: 'beforeAfter',
+      title: 'Suwak przed / po',
+      type: 'object',
+      group: 'media',
+      description: 'Widoczny na stronie tylko wtedy, gdy są oba obrazy.',
+      fields: [
+        {
+          name: 'before',
+          type: 'image',
+          title: 'Obraz „Przed”',
+          options: {hotspot: true},
+          fields: [
+            {
+              name: 'alt',
+              type: 'string',
+              title: 'Tekst alternatywny',
+              validation: (rule: Rule) => rule.required(),
+            },
+          ],
+        },
+        {
+          name: 'after',
+          type: 'image',
+          title: 'Obraz „Po”',
+          options: {hotspot: true},
+          fields: [
+            {
+              name: 'alt',
+              type: 'string',
+              title: 'Tekst alternatywny',
+              validation: (rule: Rule) => rule.required(),
+            },
+          ],
+        },
+        {name: 'beforeLabel', type: 'string', title: 'Etykieta „Przed”', initialValue: 'Przed'},
+        {name: 'afterLabel', type: 'string', title: 'Etykieta „Po”', initialValue: 'Po'},
+        {name: 'caption', type: 'string', title: 'Podpis (np. Strona główna: 2025 i dziś)'},
+      ],
+    }),
+    defineField({
+      name: 'phoneScreenshot',
+      title: 'Zrzut strony w telefonie',
+      type: 'image',
+      group: 'media',
+      description:
+        'Pełny zrzut strony w telefonie, 390 px szerokości; może być bardzo wysoki. Strona pokazuje go w ramce telefonu z przewijaniem.',
+      fields: [
+        {
+          name: 'alt',
+          type: 'string',
+          title: 'Tekst alternatywny',
+          validation: (rule: Rule) => rule.required(),
+        },
+      ],
     }),
     defineField({
       name: 'designAssets',

@@ -172,6 +172,8 @@ const LISTY: ListCase[] = [
       ['title: obiekt', zmien(proj(2), 'title', { a: 1 })],
       ['slug: liczba', zmien(proj(2), 'slug', 5)],
       ['client: obiekt', zmien(proj(2), 'client', { a: 1 })],
+      ['clientLogo: tekst', zmien(proj(2), 'clientLogo', 'logo.png')],
+      ['clientLogo: zły _ref', zmien(proj(2), 'clientLogo', { asset: { _ref: 'zly' } })],
       ['excerpt: obiekt', zmien(proj(2), 'excerpt', { a: 1 })],
       ['mainImage: tekst', zmien(proj(2), 'mainImage', 'obraz.jpg')],
       ['mainImage: pusty obiekt', zmien(proj(2), 'mainImage', {})],
@@ -185,7 +187,9 @@ const LISTY: ListCase[] = [
         { _id: 'p2', title: 'Zrzut projekt 2', slug: 'p2', category: 'web' },
       ],
       ['subcategory: pusta lista', proj(2, { subcategory: [] })],
-      ['pola spoza allowlisty (ignorowane)', proj(2, { clientLogo: { x: 1 }, date: '2026-01-01' })],
+      ['pola spoza allowlisty (ignorowane)', proj(2, { inne: { x: 1 }, date: '2026-01-01' })],
+      // MIX-1322: bez zgody GROQ oddaje null w obu polach; to poprawny zrzut, nie zepsuty.
+      ['client i clientLogo: null (brak zgody)', proj(2, { client: null, clientLogo: null })],
     ],
   },
   {

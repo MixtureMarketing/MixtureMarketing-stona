@@ -70,7 +70,12 @@ const CaseStudyTemplate = () => {
     <div className="min-h-screen bg-gray-50 text-dark selection:bg-primary selection:text-white">
       <Seo
         title={caseStudyTitle(project.title, 'Mixture Marketing')}
-        description={project.excerpt || `Zobacz realizację dla klienta ${project.client}`}
+        description={
+          project.excerpt ||
+          (project.client
+            ? `Zobacz realizację dla klienta ${project.client}`
+            : 'Zobacz realizację Mixture Marketing')
+        }
         breadcrumbs={getPathBreadcrumbs(`/portfolio/${slug}/`, project.title)}
         jsonLd={{
           '@context': 'https://schema.org',

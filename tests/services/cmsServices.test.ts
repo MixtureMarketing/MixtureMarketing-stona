@@ -123,3 +123,169 @@ describe('pseoService — aliasy slugów branż', () => {
     expect(slugs).toEqual(['e-commerce', 'saas-startups', 'uslugi-b2b']);
   });
 });
+
+describe('zgoda klienta na nazwę i logo — zapytania GROQ case study', () => {
+  const CLIENT = '"client": select(clientConsent == true => client, null)';
+  const LOGO = '"clientLogo": select(clientConsent == true => clientLogo, null)';
+
+  beforeEach(() => {
+    fetchWithCache.mockReset();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  const listQuery = async (category?: string) => {
+    fetchWithCache.mockResolvedValueOnce([]);
+    await caseStudyService.getCaseStudies(category);
+    return String(fetchWithCache.mock.calls[0][0]);
+  };
+  const slugQuery = async () => {
+    fetchWithCache.mockResolvedValueOnce(null);
+    await caseStudyService.getCaseStudyBySlug('x');
+    return String(fetchWithCache.mock.calls[0][0]);
+  };
+
+  it.each([undefined, 'web'])(
+    'lista (kategoria %s): client i logo tylko przez select(clientConsent == true',
+    async (cat) => {
+      const q = await listQuery(cat);
+      expect(q).toContain(CLIENT);
+      expect(q).toContain(LOGO);
+    },
+  );
+
+  it('lista: nie pobiera client ani clientLogo wprost (bez zgody wyciekłyby imiona osób prywatnych)', async () => {
+    const q = await listQuery();
+    expect(q).not.toMatch(/^\s*client,?\s*$/m);
+    expect(q).not.toMatch(/^\s*clientLogo,?\s*$/m);
+    expect(q.match(/\bclient\b/g)?.length).toBe(2); // "client" jako klucz + w select
+  });
+
+  it('po slugu: po `...` nadpisuje client i clientLogo selectem ze zgodą', async () => {
+    const q = await slugQuery();
+    const spread = q.indexOf('...,');
+    expect(spread).toBeGreaterThan(-1);
+    expect(q.indexOf(CLIENT)).toBeGreaterThan(spread);
+    expect(q.indexOf(LOGO)).toBeGreaterThan(spread);
+  });
+
+  it('po slugu: parametr $slug dalej przekazany', async () => {
+    await slugQuery();
+    expect(fetchWithCache.mock.calls[0][1]).toEqual({ slug: 'x' });
+  });
+});
+
+describe('zgoda klienta — client/clientLogo wyłącznie wewnątrz select(clientConsent == true', () => {
+  beforeEach(() => {
+    fetchWithCache.mockReset();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  /** Tekst zapytania bez bramek zgody i bez samych kluczy "client"/"clientLogo". */
+  const bezBramek = (q: string) =>
+    q
+      .replace(/select\(clientConsent == true => (client|clientLogo), null\)/g, '')
+      .replace(/"(client|clientLogo)":/g, '');
+
+  const zapytania: Array<[string, () => Promise<unknown>]> = [
+    ['lista', () => caseStudyService.getCaseStudies()],
+    ['lista z kategorią', () => caseStudyService.getCaseStudies('web')],
+    ['po slugu', () => caseStudyService.getCaseStudyBySlug('x')],
+  ];
+
+  it.each(zapytania)(
+    '%s: po usunięciu select(...) nie zostaje surowe client/clientLogo',
+    async (_n, fn) => {
+      fetchWithCache.mockResolvedValueOnce(null);
+      await fn();
+      const q = String(fetchWithCache.mock.calls[0][0]);
+      expect(q).toContain('clientConsent == true => client, null');
+      expect(bezBramek(q)).not.toMatch(/\bclient(Logo)?\b/);
+    },
+  );
+
+  it.each(zapytania)('%s: każde client/clientLogo ma bramkę (po jednym kluczu)', async (_n, fn) => {
+    fetchWithCache.mockResolvedValueOnce(null);
+    await fn();
+    const q = String(fetchWithCache.mock.calls[0][0]);
+    expect(q.match(/"client":/g)).toHaveLength(1);
+    expect(q.match(/"clientLogo":/g)).toHaveLength(1);
+    expect(q.match(/select\(clientConsent == true/g)).toHaveLength(2);
+  });
+
+  it('sam test bramki łapie dopisane surowe pole (kontrola testu)', () => {
+    const zly = '{ "klient": client, "client": select(clientConsent == true => client, null) }';
+    expect(bezBramek(zly)).toMatch(/\bclient\b/);
+  });
+});
+
+/**
+ * MIX-1322 r4 (K2): bramka zgody fail-closed liczona z tekstu zapytania. Ewaluator zna tylko
+ * formę `select(<pole> <op> <literał> => <wartość>, null)` z semantyką GROQ: porównanie z
+ * brakującym polem albo null daje null, a `select` bierze gałąź wyłącznie przy wyniku `true`.
+ * Inna forma zapytania = błąd testu (np. dopisanie `|| true` albo surowe `client`).
+ */
+describe('zgoda klienta — brak / false / null ukrywa nazwę i logo, tylko true pokazuje', () => {
+  type Doc = Record<string, unknown>;
+  const SELECT = /^select\((\w+) (==|!=) (true|false) => (\w+), null\)$/;
+
+  /** `==` w GROQ: brak pola = null; null == null → true; różne typy → false. */
+  const groqEq = (a: unknown, b: unknown): boolean => (a ?? null) === b;
+
+  /** Wartość klucza `"pole": <wyrażenie>` z zapytania, policzona dla dokumentu. */
+  const projectField = (q: string, key: string, doc: Doc): unknown => {
+    const lines = q.split('\n').map((l) => l.trim().replace(/,$/, ''));
+    const hits = lines.filter((l) => l.startsWith(`"${key}":`) || l === key);
+    if (hits.length !== 1) throw new Error(`${key}: ${hits.length} projekcji`);
+    const expr = hits[0].slice(`"${key}":`.length).trim();
+    const m = SELECT.exec(expr);
+    if (!m) throw new Error(`${key}: nieznana forma „${expr}”`);
+    const [, field, op, lit, value] = m;
+    const eq = groqEq(doc[field], lit === 'true');
+    const cond = op === '==' ? eq : !eq;
+    return cond === true ? (doc[value] ?? null) : null;
+  };
+
+  const DOC: Doc = { client: 'Firma Prywatna', clientLogo: { asset: { _ref: 'image-a-1x1-png' } } };
+  const NEGATYWNE: Array<[string, Doc]> = [
+    ['brak clientConsent', { ...DOC }],
+    ['clientConsent = false', { ...DOC, clientConsent: false }],
+    ['clientConsent = null', { ...DOC, clientConsent: null }],
+  ];
+  const zapytania: Array<[string, () => Promise<unknown>]> = [
+    ['lista', () => caseStudyService.getCaseStudies()],
+    ['po slugu', () => caseStudyService.getCaseStudyBySlug('x')],
+  ];
+  const queryOf = async (fn: () => Promise<unknown>) => {
+    fetchWithCache.mockReset();
+    fetchWithCache.mockResolvedValueOnce(null);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await fn();
+    return String(fetchWithCache.mock.calls[0][0]);
+  };
+
+  for (const [nazwa, fn] of zapytania) {
+    it.each(NEGATYWNE)(`${nazwa}: %s → client i clientLogo = null`, async (_n, doc) => {
+      const q = await queryOf(fn);
+      expect(projectField(q, 'client', doc)).toBeNull();
+      expect(projectField(q, 'clientLogo', doc)).toBeNull();
+    });
+
+    it(`${nazwa}: clientConsent = true → nazwa i logo`, async () => {
+      const q = await queryOf(fn);
+      const doc = { ...DOC, clientConsent: true };
+      expect(projectField(q, 'client', doc)).toBe('Firma Prywatna');
+      expect(projectField(q, 'clientLogo', doc)).toEqual(DOC.clientLogo);
+    });
+  }
+
+  it('kontrola ewaluatora: odwrócona bramka przepuszcza nazwę, surowe pole = błąd', () => {
+    const odwrocona = '"client": select(clientConsent != true => client, null)';
+    expect(projectField(odwrocona, 'client', { ...DOC, clientConsent: false })).toBe(
+      'Firma Prywatna',
+    );
+    // brak zgody przy „!= false”: null != false → true, nazwa by wyciekła
+    const luzna = '"client": select(clientConsent != false => client, null)';
+    expect(projectField(luzna, 'client', DOC)).toBe('Firma Prywatna');
+    expect(() => projectField('client,', 'client', DOC)).toThrow(/nieznana forma/);
+  });
+});
