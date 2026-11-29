@@ -1161,6 +1161,68 @@ describe('audit/run_audit — ślad ostatniego błędu PSI w KV (MIX-2198)', () 
     expect(JSON.parse(kv.store.get(PSI_DIAG_OK_KEY)!)).toMatchObject({ czas_ms: 5_000 });
   });
 
+  // MIX-2396: czas_ms mierzy tylko wywołanie PSI, nie całe Promise.allSettled.
+  /**
+   * Scrape i Places kończą się PO PSI i każde przesuwa zegar (scrape +3000, Places +7000).
+   * Pomiar na całym allSettled dałby czas PSI + 10 000 ms; pomiar na samym PSI — tylko czas PSI.
+   * Zwraca liczniki źródeł, które naprawdę przesunęły zegar (bez nich test byłby pusty).
+   */
+  function slowOtherSources(clock: { now: number }) {
+    const inner = fetchMock.getMockImplementation()!;
+    const done = { scrape: 0, places: 0 };
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      const kind = u.includes('places.googleapis')
+        ? 'places'
+        : u.includes('pagespeedonline') || isGate(u)
+          ? null
+          : 'scrape';
+      if (kind) {
+        // Prawdziwy timer: PSI (same mikrozadania) kończy się wcześniej.
+        await new Promise((r) => setTimeout(r, 20));
+        clock.now += kind === 'scrape' ? 3_000 : 7_000;
+        done[kind]++;
+      }
+      return inner(url, init);
+    });
+    return done;
+  }
+
+  it('sukces: wolny scrape i Places po PSI nie wliczają się do czas_ms (zostaje 4321)', async () => {
+    const clock = fakeNow();
+    psiSequence(() => {
+      clock.now += 4_321;
+      return ok();
+    });
+    const done = slowOtherSources(clock);
+    const start = clock.now;
+    const kv = createFakeKV();
+    const { res } = await runKey(kv, AUDITED);
+    expect(res.status).toBe(200);
+    expect(done.scrape).toBeGreaterThanOrEqual(1);
+    expect(done.places).toBe(1);
+    expect(clock.now - start).toBeGreaterThanOrEqual(4_321 + 3_000 + 7_000);
+    expect(JSON.parse(kv.store.get(PSI_DIAG_OK_KEY)!)).toEqual({
+      czas: expect.stringMatching(ISO),
+      czas_ms: 4_321,
+    });
+  });
+
+  it('błąd 400: wolny scrape i Places po PSI nie wliczają się do czas_ms (zostaje 1500)', async () => {
+    const clock = fakeNow();
+    psiSequence(() => {
+      clock.now += 1_500;
+      return googleErr(400, { status: 'INVALID_ARGUMENT', reason: 'BAD_REQUEST' });
+    });
+    const done = slowOtherSources(clock);
+    const kv = createFakeKV();
+    await runKey(kv, AUDITED);
+    expect(psiCalls()).toHaveLength(1);
+    expect(done.scrape).toBeGreaterThanOrEqual(1);
+    expect(done.places).toBe(1);
+    expect(JSON.parse(kv.store.get(PSI_DIAG_KEY)!)).toMatchObject({ czas_ms: 1_500, status: 400 });
+  });
+
   it('recordPsiDiag: czas_ms tylko jako całe ms ≥ 0; tekst, NaN, ujemne → pole pominięte', async () => {
     const d = new Date('2026-11-29T11:01:00Z');
     const kv = createFakeKV();

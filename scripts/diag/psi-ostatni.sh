@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # MIX-2198: ślad ostatniego błędu (i ostatniego sukcesu) Google PageSpeed Insights z KV CACHE.
 # Wpisy zapisuje functions/api/audit/run_audit.ts:
-#   diag:psi:ostatni     {czas, status, reason, doba, bledy_doby}  (TTL 7 dni)
-#   diag:psi:ostatni_ok  {czas}                                    (TTL 7 dni)
+#   diag:psi:ostatni     {czas, czas_ms, status, reason, doba, bledy_doby}  (TTL 7 dni)
+#   diag:psi:ostatni_ok  {czas, czas_ms}                                    (TTL 7 dni)
+# czas_ms = czas pomiaru PSI w ms (MIX-2386); wpis sprzed MIX-2386 go nie ma → „brak” (MIX-2396).
 # Tylko odczyt (GET przez API KV). Wypisuje WYŁĄCZNIE te pola, nic więcej z odpowiedzi API.
 #
 #   psi-ostatni.sh
@@ -58,7 +59,7 @@ kv_get() {
 }
 
 # Tylko pola z białej listy; typy sprawdzone (tekst ≤ 40 znaków z bezpiecznego alfabetu albo liczba).
-safe='def s: if type=="number" then tostring elif type=="string" and test("^[A-Za-z0-9_:.+-]{1,40}$") then . else "?" end;'
+safe='def s: if type=="number" then tostring elif type=="string" and test("^[A-Za-z0-9_:.+-]{1,40}$") then . else "?" end; def m: if . == null then "brak" else s end;'
 
 show_err() {
   local body
@@ -68,6 +69,7 @@ show_err() {
       printf '%s' "$body" | jq -r "$safe"'
         "ostatni błąd PSI:",
         "  czas:       \(.czas | s)",
+        "  czas_ms:    \(.czas_ms | m)",
         "  status:     \(.status | s)",
         "  reason:     \(.reason | s)",
         "  doba:       \(.doba | s)",
@@ -82,7 +84,7 @@ show_ok() {
   local body
   body="$(kv_get 'diag:psi:ostatni_ok')"
   case $? in
-    0) printf '%s' "$body" | jq -r "$safe"'"ostatni sukces PSI: \(.czas | s)"' 2>/dev/null \
+    0) printf '%s' "$body" | jq -r "$safe"'"ostatni sukces PSI: \(.czas | s) (czas_ms: \(.czas_ms | m))"' 2>/dev/null \
       || echo "ostatni sukces PSI: wpis nieczytelny" ;;
     2) echo "ostatni sukces PSI: brak wpisu" ;;
     *) fail "odczyt diag:psi:ostatni_ok nieudany" ;;
