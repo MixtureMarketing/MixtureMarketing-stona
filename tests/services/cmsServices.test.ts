@@ -278,9 +278,11 @@ describe('zgoda klienta — brak / false / null ukrywa nazwę i logo, tylko true
     });
   }
 
-  it('kontrola ewaluatora: odwrócona bramka przepuszcza nazwę, surowe pole = nieznana forma', () => {
+  it('kontrola ewaluatora: odwrócona bramka przepuszcza nazwę, surowe pole = błąd', () => {
     const odwrocona = '"client": select(clientConsent != true => client, null)';
-    expect(projectField(odwrocona, 'client', { ...DOC, clientConsent: false })).toBe('Firma Prywatna');
+    expect(projectField(odwrocona, 'client', { ...DOC, clientConsent: false })).toBe(
+      'Firma Prywatna',
+    );
     // brak zgody przy „!= false”: null != false → true, nazwa by wyciekła
     const luzna = '"client": select(clientConsent != false => client, null)';
     expect(projectField(luzna, 'client', DOC)).toBe('Firma Prywatna');
