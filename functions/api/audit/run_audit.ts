@@ -38,10 +38,13 @@ const LIVE_AUDITS_PER_DAY = 100;
 // Timeouty zewnętrznych źródeł. Bez nich zawieszony serwer audytowanej strony albo
 // Google trzymał żądanie bez końca. PSI (mobile, 4 kategorie) bywa wolne — to
 // jedyne źródło obowiązkowe, więc dostaje najdłużej; 20 s ucinało część pomiarów,
-// a 30 s nie wystarczało dla cięższych stron (mixturemarketing.pl → 503, MIX-893).
+// 30 s nie wystarczało dla cięższych stron (mixturemarketing.pl → 503, MIX-893), a 55 s
+// też nie: ślad w KV z audytu 29.11 11:01 UTC (diag:psi:ostatni) to `status: timeout` —
+// Google nie odmówił, to nasz limit uciął pomiar mixturemarketing.pl i bez wpisu w cache
+// użytkownik dostał 503 (MIX-2196, MIX-2386). Stąd 110 s; czas pomiaru trafia do śladu (czas_ms).
 // Cloudflare nie limituje czasu zegarowego żądania HTTP, dopóki klient jest połączony
 // (czekanie na fetch nie liczy się do CPU): https://developers.cloudflare.com/workers/platform/limits/
-export const TIMEOUTS_MS = { psi: 55_000, scrape: 8_000, places: 8_000 } as const;
+export const TIMEOUTS_MS = { psi: 110_000, scrape: 8_000, places: 8_000 } as const;
 
 type Source = 'scrape' | 'reputation';
 
@@ -168,10 +171,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     // (DNS/TLS/403 od WAF przy scrape, timeout Places) nie zabija całego audytu —
     // wcześniej Promise.all odrzucał wynik, choć kosztowny pomiar PSI się udał.
     // Ostatnia odmowa PSI (status + kod Google) — dla trwałego śladu w KV (MIX-2198).
+    // Czas pomiaru PSI mierzony osobno (allSettled czeka też na scrape i Places) — MIX-2386.
     const psiFail: PsiFail = {};
+    const psiStart = Date.now();
     const [scrapeRes, psiRes, placesRes] = await Promise.allSettled([
       scrapePage(normalizedUrl),
-      fetchPSI(normalizedUrl, env.GOOGLE_BACKEND_KEY, psiFail),
+      fetchPSI(normalizedUrl, env.GOOGLE_BACKEND_KEY, psiFail).finally(() => {
+        psiFail.czas_ms = Date.now() - psiStart;
+      }),
       fetchPlaces(placeId, companyName, env.GOOGLE_BACKEND_KEY),
     ]);
 
@@ -622,6 +629,8 @@ const PSI_REASON_SET: ReadonlySet<string> = new Set(PSI_REASONS);
 export interface PsiFail {
   status?: number;
   reason?: string;
+  /** Czas pomiaru PSI w ms (obie próby razem), zapisywany w śladzie jako czas_ms (MIX-2386). */
+  czas_ms?: number;
 }
 
 /**
@@ -650,26 +659,35 @@ export function psiReasonCode(body: string): string {
   return 'inny';
 }
 
+/** czas_ms: czas pomiaru PSI w ms (MIX-2386); brak = nieznany. */
 export type PsiOutcome =
-  { ok: true } | { ok: false; status: number | 'timeout' | 'blad'; reason: string };
+  | { ok: true; czas_ms?: number }
+  | { ok: false; status: number | 'timeout' | 'blad'; reason: string; czas_ms?: number };
 
 /** Wynik PSI do śladu: odrzucenie (timeout/błąd), odmowa HTTP albo sukces. */
 export function psiOutcome(res: PromiseSettledResult<any>, fail: PsiFail): PsiOutcome {
+  const czas = fail.czas_ms === undefined ? {} : { czas_ms: fail.czas_ms };
   if (res.status === 'rejected') {
     const timeout = (res.reason as { name?: unknown } | null)?.name === 'TimeoutError';
     return {
       ok: false,
       status: timeout ? 'timeout' : 'blad',
       reason: timeout ? 'timeout' : 'inny',
+      ...czas,
     };
   }
   // Sukces po ponowieniu (np. 429, potem 200) to sukces — wcześniejsza odmowa się nie liczy.
-  if (res.value?.lighthouseResult) return { ok: true };
+  if (res.value?.lighthouseResult) return { ok: true, ...czas };
   // fail.reason pochodzi z psiReasonCode (lista zamknięta); recordPsiDiag filtruje drugi raz.
   if (typeof fail.status === 'number') {
-    return { ok: false, status: fail.status, reason: fail.reason ?? 'inny' };
+    return { ok: false, status: fail.status, reason: fail.reason ?? 'inny', ...czas };
   }
-  return { ok: false, status: 200, reason: 'inny' }; // 2xx bez wyniku Lighthouse
+  return { ok: false, status: 200, reason: 'inny', ...czas }; // 2xx bez wyniku Lighthouse
+}
+
+/** czas_ms do śladu: wyłącznie całkowita liczba ms ≥ 0; cokolwiek innego = pole pominięte. */
+function czasMsPole(v: unknown): { czas_ms?: number } {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? { czas_ms: Math.round(v) } : {};
 }
 
 /** Doba w czasie polskim (YYYY-MM-DD) — licznik błędów zeruje się o północy. */
@@ -678,8 +696,8 @@ function dobaPL(now: Date): string {
 }
 
 /**
- * Zapis śladu do KV. Zapisywane są WYŁĄCZNIE: czas ISO, status, kod z listy, doba
- * i licznik błędów w tej dobie. Nigdy nie rzuca (kvGetJson/kvPut są fail-open).
+ * Zapis śladu do KV. Zapisywane są WYŁĄCZNIE: czas ISO, czas pomiaru w ms (czas_ms), status,
+ * kod z listy, doba i licznik błędów w tej dobie. Nigdy nie rzuca (kvGetJson/kvPut są fail-open).
  */
 export async function recordPsiDiag(
   kv: Pick<KVNamespace, 'get' | 'put' | 'delete'> | undefined,
@@ -688,8 +706,9 @@ export async function recordPsiDiag(
 ): Promise<boolean> {
   try {
     const czas = now.toISOString();
+    const czasMs = czasMsPole(outcome.czas_ms);
     if (outcome.ok) {
-      return await kvPut(kv, PSI_DIAG_OK_KEY, JSON.stringify({ czas }), {
+      return await kvPut(kv, PSI_DIAG_OK_KEY, JSON.stringify({ czas, ...czasMs }), {
         expirationTtl: PSI_DIAG_TTL,
       });
     }
@@ -707,7 +726,7 @@ export async function recordPsiDiag(
           : 'blad';
     const reason =
       PSI_REASON_SET.has(outcome.reason) || outcome.reason === 'timeout' ? outcome.reason : 'inny';
-    const entry = { czas, status, reason, doba, bledy_doby: prevCount + 1 };
+    const entry = { czas, ...czasMs, status, reason, doba, bledy_doby: prevCount + 1 };
     return await kvPut(kv, PSI_DIAG_KEY, JSON.stringify(entry), { expirationTtl: PSI_DIAG_TTL });
   } catch {
     return false;
@@ -718,7 +737,7 @@ async function fetchPSI(url: string, key: string, fail: PsiFail = {}): Promise<a
   const psiUrl =
     `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}` +
     `&key=${key}&strategy=mobile&category=PERFORMANCE&category=SEO&category=ACCESSIBILITY&category=BEST_PRACTICES`;
-  // Jeden sygnał na obie próby: ponowienie nie wydłuża limitu 55 s.
+  // Jeden sygnał na obie próby: ponowienie nie wydłuża limitu (TIMEOUTS_MS.psi, 110 s).
   const signal = AbortSignal.timeout(TIMEOUTS_MS.psi);
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(psiUrl, { signal });
