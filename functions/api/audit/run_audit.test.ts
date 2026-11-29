@@ -289,8 +289,9 @@ async function kvStale(value: unknown): Promise<KV> {
 }
 
 describe('audit/run_audit — limit PSI i wynik z cache (MIX-893)', () => {
-  it('limit PSI wynosi 55 s (30 s ucinało cięższe strony), a Places/scrape zostają krótkie', () => {
-    expect(TIMEOUTS_MS.psi).toBe(55_000);
+  it('limit PSI wynosi 110 s (55 s uciął pomiar 29.11, MIX-2386), a Places/scrape zostają krótkie', () => {
+    expect(TIMEOUTS_MS.psi === 110_000).toBe(true);
+    expect(TIMEOUTS_MS.psi).toBe(110_000);
     expect(TIMEOUTS_MS.scrape).toBe(8_000);
     expect(TIMEOUTS_MS.places).toBe(8_000);
   });
@@ -298,7 +299,7 @@ describe('audit/run_audit — limit PSI i wynik z cache (MIX-893)', () => {
   it('fetch PSI dostaje AbortSignal.timeout z limitem PSI', async () => {
     const spy = vi.spyOn(AbortSignal, 'timeout');
     await run();
-    expect(spy).toHaveBeenCalledWith(55_000);
+    expect(spy).toHaveBeenCalledWith(110_000);
   });
 
   it('timeout PSI + wcześniejszy wynik w KV → 200 z oznaczeniem daty i danymi z cache', async () => {
@@ -824,7 +825,7 @@ describe('audit/run_audit — status PSI w logach i jedno ponowienie (MIX-1826)'
     expect(log).not.toContain('inny');
   });
 
-  it('ponowienie w tym samym limicie 55 s: jeden AbortSignal.timeout, ten sam sygnał w obu próbach', async () => {
+  it('ponowienie w tym samym limicie 110 s: jeden AbortSignal.timeout, ten sam sygnał w obu próbach', async () => {
     const spy = vi.spyOn(AbortSignal, 'timeout');
     psiSequence(quota, ok);
     await runKey();
@@ -842,13 +843,13 @@ describe('audit/run_audit — status PSI w logach i jedno ponowienie (MIX-1826)'
     expect(t.mock.calls.some(([, ms]) => ms === PSI_RETRY_DELAY_MS)).toBe(true);
   });
 
-  it('timeout PSI → w logu „przekroczony limit 55 s”, bez ponowienia', async () => {
+  it('timeout PSI → w logu „przekroczony limit 110 s”, bez ponowienia', async () => {
     behaviour.psi = 'hang';
     abortAllTimeouts();
     const { res } = await runKey();
     expect(res.status).toBe(503);
     expect(psiCalls()).toHaveLength(1);
-    expect(errLog()).toContain('[run_audit] psi: przekroczony limit 55 s');
+    expect(errLog()).toContain('[run_audit] psi: przekroczony limit 110 s');
   });
 
   it('błąd sieci PSI → w logu nazwa błędu, nie „limit”', async () => {
@@ -954,12 +955,21 @@ describe('audit/run_audit — ślad ostatniego błędu PSI w KV (MIX-2198)', () 
     const e = entry(kv);
     expect(e).toEqual({
       czas: expect.stringMatching(ISO),
+      czas_ms: expect.any(Number),
       status: 429,
       reason: 'RATE_LIMIT_EXCEEDED',
       doba: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       bledy_doby: 1,
     });
-    expect(Object.keys(e).sort()).toEqual(['bledy_doby', 'czas', 'doba', 'reason', 'status']);
+    expect(Number.isInteger(e.czas_ms) && e.czas_ms >= 0).toBe(true);
+    expect(Object.keys(e).sort()).toEqual([
+      'bledy_doby',
+      'czas',
+      'czas_ms',
+      'doba',
+      'reason',
+      'status',
+    ]);
     expect(kv.opts.get(PSI_DIAG_KEY)).toEqual({ expirationTtl: PSI_DIAG_TTL });
     expect(PSI_DIAG_TTL).toBe(7 * 86400);
     // MIX-2384: literały, które czyta scripts/diag/psi-ostatni.sh (kv_get) — zmiana klucza musi zaczerwienić test.
@@ -1041,13 +1051,16 @@ describe('audit/run_audit — ślad ostatniego błędu PSI w KV (MIX-2198)', () 
     expect(entry(kv)).toMatchObject({ status: 'blad', reason: 'inny' });
   });
 
-  it('sukces → diag:psi:ostatni_ok z samym czasem (TTL 7 dni), bez wpisu błędu', async () => {
+  it('sukces → diag:psi:ostatni_ok z czasem i czasem pomiaru (TTL 7 dni), bez wpisu błędu', async () => {
     const kv = kvWithOpts();
     const { res } = await runKey(kv);
     expect(res.status).toBe(200);
-    expect(JSON.parse(kv.store.get(PSI_DIAG_OK_KEY)!)).toEqual({
+    const okEntry = JSON.parse(kv.store.get(PSI_DIAG_OK_KEY)!);
+    expect(okEntry).toEqual({
       czas: expect.stringMatching(ISO),
+      czas_ms: expect.any(Number),
     });
+    expect(Number.isInteger(okEntry.czas_ms) && okEntry.czas_ms >= 0).toBe(true);
     expect(kv.opts.get(PSI_DIAG_OK_KEY)).toEqual({ expirationTtl: PSI_DIAG_TTL });
     expect(kv.store.has(PSI_DIAG_KEY)).toBe(false);
   });
@@ -1070,6 +1083,107 @@ describe('audit/run_audit — ślad ostatniego błędu PSI w KV (MIX-2198)', () 
     await run(kv, { url: 'https://inna-firma.pl' }, { env: { GOOGLE_BACKEND_KEY: KEY } });
     expect(entry(kv)).toMatchObject({ status: 500 });
     expect(kv.store.has(PSI_DIAG_OK_KEY)).toBe(true);
+  });
+
+  // MIX-2386: czas pomiaru PSI w śladzie (czas_ms, całe ms, sama liczba).
+  /** Zegar Date.now pod kontrolą testu (new Date() w recordPsiDiag zostaje prawdziwy). */
+  function fakeNow(start = 1_700_000_000_000) {
+    const clock = { now: start };
+    vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
+    return clock;
+  }
+
+  it('timeout w nowym limicie 110 s → diag:psi:ostatni ze status „timeout” i czas_ms 110000', async () => {
+    const clock = fakeNow();
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    const limits: number[] = [];
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      limits.push(ms);
+      if (ms !== 110_000) return real(ms);
+      // Limit PSI „mija”: zegar przesuwa się o ms, potem abort jak z AbortSignal.timeout.
+      const c = new AbortController();
+      setTimeout(() => {
+        clock.now += ms;
+        c.abort(new DOMException('timeout', 'TimeoutError'));
+      }, 0);
+      return c.signal;
+    });
+    behaviour.psi = 'hang';
+    const kv = createFakeKV();
+    const { res } = await runKey(kv, AUDITED);
+    expect(res.status).toBe(503);
+    expect(limits).toContain(110_000);
+    expect(limits).not.toContain(55_000);
+    const raw = kv.store.get('diag:psi:ostatni')!;
+    expect(JSON.parse(raw)).toEqual({
+      czas: expect.stringMatching(ISO),
+      czas_ms: 110_000,
+      status: 'timeout',
+      reason: 'timeout',
+      doba: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      bledy_doby: 1,
+    });
+    expect(raw).not.toContain('tajna-strona');
+    expect(raw).not.toContain(KEY);
+    expect(kv.store.has('diag:psi:ostatni_ok')).toBe(false);
+  });
+
+  it('sukces → diag:psi:ostatni_ok ma czas_ms równy zmierzonemu czasowi PSI (bez adresu i klucza)', async () => {
+    const clock = fakeNow();
+    psiSequence(() => {
+      clock.now += 4_321;
+      return ok();
+    });
+    const kv = createFakeKV();
+    const { res } = await runKey(kv, AUDITED);
+    expect(res.status).toBe(200);
+    const raw = kv.store.get('diag:psi:ostatni_ok')!;
+    expect(JSON.parse(raw)).toEqual({ czas: expect.stringMatching(ISO), czas_ms: 4_321 });
+    expect(raw).not.toContain('tajna-strona');
+    expect(raw).not.toContain(KEY);
+    expect(raw).not.toContain('googleapis');
+  });
+
+  it('ponowienie 429 → 200: czas_ms obejmuje obie próby i przerwę', async () => {
+    const clock = fakeNow();
+    psiSequence(
+      () => {
+        clock.now += 2_000;
+        return googleErr(429, { reason: 'RATE_LIMIT_EXCEEDED' });
+      },
+      () => {
+        clock.now += 3_000;
+        return ok();
+      },
+    );
+    const kv = createFakeKV();
+    await runKey(kv);
+    expect(JSON.parse(kv.store.get(PSI_DIAG_OK_KEY)!)).toMatchObject({ czas_ms: 5_000 });
+  });
+
+  it('recordPsiDiag: czas_ms tylko jako całe ms ≥ 0; tekst, NaN, ujemne → pole pominięte', async () => {
+    const d = new Date('2026-11-29T11:01:00Z');
+    const kv = createFakeKV();
+    await recordPsiDiag(kv, { ok: true, czas_ms: 1234.6 }, d);
+    expect(JSON.parse(kv.store.get(PSI_DIAG_OK_KEY)!)).toEqual({
+      czas: '2026-11-29T11:01:00.000Z',
+      czas_ms: 1235,
+    });
+    for (const bad of [Number.NaN, -1, Infinity, `${KEY}`, '5000'] as unknown[]) {
+      const k = createFakeKV();
+      await recordPsiDiag(
+        k,
+        { ok: false, status: 'timeout', reason: 'timeout', czas_ms: bad as number },
+        d,
+      );
+      const raw = k.store.get(PSI_DIAG_KEY)!;
+      expect(Object.keys(JSON.parse(raw))).not.toContain('czas_ms');
+      expect(raw).not.toContain(KEY);
+      await recordPsiDiag(k, { ok: true, czas_ms: bad as number }, d);
+      expect(JSON.parse(k.store.get(PSI_DIAG_OK_KEY)!)).toEqual({
+        czas: '2026-11-29T11:01:00.000Z',
+      });
+    }
   });
 
   it('licznik doby: dwa błędy tego samego dnia → 2; wpis z innej doby → od 1', async () => {
