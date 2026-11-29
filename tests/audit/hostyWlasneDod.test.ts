@@ -64,7 +64,14 @@ beforeEach(() => {
     const u = String(url);
     if (u.includes('challenges.cloudflare.com')) {
       const token = new URLSearchParams(String(init?.body)).get('response');
-      return new Response(JSON.stringify({ success: token === 'good' }));
+      // MIX-2410 (A17): siteverify zwraca host i akcję; audyt sprawdza je ściśle.
+      return new Response(
+        JSON.stringify({
+          success: token === 'good',
+          hostname: 'mixturemarketing.pl',
+          action: 'audit_run',
+        }),
+      );
     }
     if (u.startsWith('https://cloudflare-dns.com/')) {
       const type = new URL(u).searchParams.get('type');

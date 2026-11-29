@@ -29,6 +29,10 @@
 #   Łączona z listą w kodzie (functions/api/_shared/publicUrl.ts, OWN_HOSTS). Production I Preview
 #   MUSZĄ ją mieć ustawioną w panelu (wartość jak w [vars] niżej); brak, pusta albo bez
 #   poprawnego wpisu = audyt odmawia każdego adresu (503, fail-closed).
+# - AUDIT_TURNSTILE_EXTRA_HOSTS (MIX-2410, A17): dodatkowe hosty Turnstile audytu na żywo, zasady
+#   jak QUOTE_TURNSTILE_EXTRA_HOSTS (dokładne nazwy, tylko Preview z prawdziwym sekretem).
+#   Produkcja: NIE ustawiać, wtedy jedynym hostem jest mixturemarketing.pl (functions/api/audit/
+#   _przedPsi.ts). Akcja widgetu: audit_run (lib/audit/turnstileAction.ts).
 
 name = "mixturemarketing-stona"
 # RÓWNA dashboardowi produkcji (zweryfikowane przez API: 2026-02-05). Zmiana daty runtime

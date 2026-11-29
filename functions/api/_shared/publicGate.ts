@@ -7,7 +7,7 @@
 // przekroczyć próg; twardą bramą botów jest Turnstile, liczniki ograniczają koszt.
 // Bez handlerów → nie tworzy trasy.
 
-import { clientIp, verifyTurnstile } from './security';
+import { clientIp, verifyTurnstile, verifyTurnstileStrict, type TurnstileExpect } from './security';
 import { ipLimitKey } from './publicUrl';
 import { turnstileMode } from './turnstileMode';
 
@@ -51,6 +51,37 @@ export async function gateCaptcha(
     clientIp(request),
   );
   return ok ? { ok: true } : deny(name, 403, 'captcha', 'Weryfikacja captcha nieudana');
+}
+
+/**
+ * Krok 1 w wersji ścisłej (MIX-2410, A17): `success` ORAZ `hostname` z allowlisty ORAZ `action`
+ * równa oczekiwanej (verifyTurnstileStrict). Sekret testowy poza Preview = 503 jak w gateCaptcha;
+ * na Preview w trybie testowym siteverify zwraca stały host i bez akcji (turnstileMode).
+ * Każda inna odmowa = 403 z publicznym powodem `captcha` (jak gateCaptcha, kontrakt MIX-1324);
+ * szczegół (token, hostname, action, odrzucony, siteverify) tylko w linii logu.
+ */
+export async function gateCaptchaStrict(
+  name: string,
+  request: Request,
+  token: unknown,
+  secret: string | undefined,
+  expect: TurnstileExpect,
+  signal?: AbortSignal,
+): Promise<GateResult> {
+  const tm = turnstileMode(secret, request.url);
+  if (tm.kind === 'refuse')
+    return deny(name, 503, tm.reason, 'Usługa chwilowo niedostępna. Spróbuj później.');
+  const v = await verifyTurnstileStrict(
+    token,
+    secret,
+    clientIp(request),
+    expect,
+    tm.kind === 'test' ? 'test' : 'real',
+    signal,
+  );
+  if (v.ok) return { ok: true };
+  console.error(`[gate:${name}] odmowa 403: ${v.reason}`);
+  return { ok: false, status: 403, reason: 'captcha', message: 'Weryfikacja captcha nieudana' };
 }
 
 // Wartość licznika, którą sami zapisujemy: liczba dziesiętna bez znaku i zer wiodących.
