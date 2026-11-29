@@ -962,6 +962,9 @@ describe('audit/run_audit — ślad ostatniego błędu PSI w KV (MIX-2198)', () 
     expect(Object.keys(e).sort()).toEqual(['bledy_doby', 'czas', 'doba', 'reason', 'status']);
     expect(kv.opts.get(PSI_DIAG_KEY)).toEqual({ expirationTtl: PSI_DIAG_TTL });
     expect(PSI_DIAG_TTL).toBe(7 * 86400);
+    // MIX-2384: literały, które czyta scripts/diag/psi-ostatni.sh (kv_get) — zmiana klucza musi zaczerwienić test.
+    expect(PSI_DIAG_KEY).toBe('diag:psi:ostatni');
+    expect(PSI_DIAG_OK_KEY).toBe('diag:psi:ostatni_ok');
     expect(kv.store.has(PSI_DIAG_OK_KEY)).toBe(false);
   });
 
