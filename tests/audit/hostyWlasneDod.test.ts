@@ -33,7 +33,8 @@ const { ownHostsFor } = (await zFunkcji('api/_shared/publicUrl.ts')) as {
 
 // esbuild: ten sam bundler, którego używa wrangler przy `wrangler pages deploy` (Pages Functions).
 // Pakiet nie jest bezpośrednią zależnością repo, więc bierzemy kopię z vite (bez nowych pakietów).
-// Osobny proces (CLI): API esbuild odmawia pracy w środowisku jsdom (inny Uint8Array).
+// Osobny proces (CLI; bin/esbuild to plik wykonywalny, natywny albo skrypt z shebangiem): API
+// esbuild odmawia pracy w środowisku jsdom (inny Uint8Array).
 const zVite = createRequire(createRequire(import.meta.url).resolve('vite/package.json'));
 const ESBUILD_BIN = path.join(path.dirname(zVite.resolve('esbuild')), '..', 'bin', 'esbuild');
 
@@ -48,9 +49,8 @@ beforeAll(async () => {
   mkdirSync(katalog, { recursive: true });
   const baza = path.join(katalog, `run_audit-${process.pid}-${Date.now()}`);
   execFileSync(
-    process.execPath,
+    ESBUILD_BIN,
     [
-      ESBUILD_BIN,
       WEJSCIE,
       '--bundle',
       '--format=esm',
