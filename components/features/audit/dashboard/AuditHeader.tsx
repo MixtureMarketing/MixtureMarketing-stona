@@ -1,5 +1,6 @@
 import React from 'react';
 import { RefreshCw } from 'lucide-react';
+import { displayHost } from '../displayHost';
 
 interface AuditHeaderProps {
   url: string;
@@ -7,7 +8,8 @@ interface AuditHeaderProps {
 }
 
 const AuditHeader: React.FC<AuditHeaderProps> = ({ url, onReset }) => {
-  const host = url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  // A14 (MIX-2409): host w punycode (xn--), nie w formie, która może udawać inną markę.
+  const host = displayHost(url);
   return (
     <div className="bg-dark text-white px-6 md:px-8 py-5 flex justify-between items-center">
       <div>

@@ -18,6 +18,28 @@ const BLOCKED_SUFFIXES = ['.localhost', '.local', '.internal', '.lan', '.home.ar
 // zamienia na punycode xn--), cała nazwa ≤ 253 znaki.
 const HOST_LABEL = /^[a-z0-9_-]{1,63}$/;
 const MAX_HOST_LEN = 253;
+// A7 (MIX-2409, SPEC-MIX-1315 §4): nasze własne hosty i ich poddomeny. Audyt (scrape, PSI)
+// nie idzie do naszego API, panelu ani podglądów Pages. Odmowa całego hosta (szczelniej niż
+// lista „publicznych ścieżek”). Osobna kontrola (assertNotOwnHost), nie część
+// assertUrlShape: ta zostaje czystą kontrolą kształtu (MIX-1395). assertPublicUrl woła ją
+// przy każdym skoku przekierowania, run_audit także przed Turnstile (0 żądań przy odmowie).
+// Porównanie po checkedHostname: małe litery, bez kropki końcowej; IDN i znaki pełnej
+// szerokości parser URL zamienia wcześniej na ASCII. Hosta dawnego CRM tu nie ma: strażnik
+// tests/archiwumCrm.test.ts zabrania jego śladów w functions/ (decyzja lidera, MIX-2409).
+export const OWN_HOSTS: readonly string[] = Object.freeze([
+  'mixturemarketing.pl',
+  'mixturemarketing-stona.pages.dev',
+]);
+
+/** true, gdy host (po checkedHostname) to nasz host albo jego poddomena. */
+export function isOwnHost(host: string): boolean {
+  return OWN_HOSTS.some((own) => host === own || host.endsWith(`.${own}`));
+}
+
+/** A7: odmowa (UnsafeUrlError „własny host”) dla naszego hosta i jego poddomen. */
+export function assertNotOwnHost(u: URL): void {
+  if (isOwnHost(checkedHostname(u.hostname))) throw new UnsafeUrlError('własny host');
+}
 
 export class UnsafeUrlError extends Error {
   constructor(public reason: string) {
@@ -236,6 +258,7 @@ export async function assertPublicHost(host: string, f: FetchLike = fetch): Prom
 /** Pełna kontrola jednego adresu: kształt + (dla nazw) DNS. */
 export async function assertPublicUrl(raw: string, f: FetchLike = fetch): Promise<URL> {
   const u = assertUrlShape(raw);
+  assertNotOwnHost(u);
   const host = checkedHostname(u.hostname);
   if (!host.startsWith('[') && !parseIPv4(host)) await assertPublicHost(host, f);
   return u;

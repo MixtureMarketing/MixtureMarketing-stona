@@ -19,12 +19,13 @@
  */
 
 import { safeHttpUrl } from '../_shared/security';
-import { auditCacheKey } from '../_shared/auditCache';
+import { auditCacheKey, canonicalAuditUrl } from '../_shared/auditCache';
 import { serverError } from '../_shared/errors';
 import { kvGetJson, kvPut } from '../_shared/kv';
 import { denialResponse, envInt, gateCaptcha, gateLimits } from '../_shared/publicGate';
 import {
   UnsafeUrlError,
+  assertNotOwnHost,
   assertPublicUrl,
   assertUrlShape,
   safePublicFetch,
@@ -126,10 +127,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
     if (!url) return json({ status: 'error', message: 'URL is required' }, 400);
 
-    const normalizedUrl = safeHttpUrl(url);
-    if (!normalizedUrl) return json({ status: 'error', message: 'Invalid URL' }, 400);
+    const safeUrl = safeHttpUrl(url);
+    if (!safeUrl) return json({ status: 'error', message: 'Invalid URL' }, 400);
+    // A13 (MIX-2409): mierzymy i buforujemy adres kanoniczny — warianty adresu nie omijają
+    // cache, a wynik (client.url) pokazuje ten sam adres, który zmierzyliśmy.
+    const normalizedUrl = canonicalAuditUrl(safeUrl);
     try {
-      assertUrlShape(normalizedUrl);
+      // A7 (MIX-2409): własny host odrzucony przed Turnstile, DNS i licznikami.
+      assertNotOwnHost(assertUrlShape(normalizedUrl));
     } catch (e) {
       return unsafeUrl(e);
     }
