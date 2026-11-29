@@ -20,7 +20,7 @@ const img = (ref: string, alt?: string): SanityImage => ({
 const base: SanityCaseStudy = {
   _id: '1',
   title: 'Projekt',
-  slug: { current: 'projekt' },
+  slug: 'projekt',
   category: 'web',
 };
 

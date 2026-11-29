@@ -68,6 +68,10 @@ const DECORATIVE_ALLOWLIST: Record<string, { count: number; why: string }> = {
     count: 1,
     why: 'tło 20% krycia za nagłówkiem „Następny projekt” (nazwa projektu jest tekstem)',
   },
+  'components/features/portfolio/PortfolioGrid.tsx': {
+    count: 1,
+    why: 'logo klienta (MIX-1322) obok nazwy klienta pisanej tekstem; tylko przy zgodzie',
+  },
   'components/features/web-development/WebDevWpCustom.tsx': {
     count: 1,
     why: 'halftone aria-hidden, nakładka na opisany zrzut interfejsu',
