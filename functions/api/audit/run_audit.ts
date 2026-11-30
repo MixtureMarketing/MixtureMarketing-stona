@@ -13,7 +13,8 @@
  *
  * Bramka (MIX-1324): każdy audyt na żywo to płatne zapytania Google (PSI + Places),
  * a endpoint jest publiczny. Kolejność: kształt URL → Turnstile (zawsze) → cache →
- * DNS (tylko adresy publiczne) → limit IP (/64 dla IPv6) + dzienny budżet (fail-closed)
+ * DNS (tylko adresy publiczne) → limit IP (/64 dla IPv6) + limit na host celu (A12,
+ * MIX-2411: 3/h) + dzienny budżet (fail-closed)
  * → audyt. Parametr `force` (pomijał cache) usunięty — ignorowany. Scrape idzie za
  * przekierowaniami ręcznie, każdy skok sprawdzany allowlistą (_shared/publicUrl).
  * MIX-2409: przed tym wszystkim lista własnych hostów (OWN_HOSTS + AUDYT_HOSTY_WLASNE_DOD);
@@ -21,7 +22,7 @@
  */
 
 import { safeHttpUrl } from '../_shared/security';
-import { auditCacheKey, canonicalAuditUrl } from '../_shared/auditCache';
+import { auditCacheKey, auditTargetHost, canonicalAuditUrl } from '../_shared/auditCache';
 import { serverError } from '../_shared/errors';
 import { kvGetJson, kvPut } from '../_shared/kv';
 import { denialResponse, envInt, gateCaptcha, gateLimits } from '../_shared/publicGate';
@@ -38,6 +39,10 @@ const LIVE_AUDITS_PER_HOUR = 10;
 // Domyślny dzienny budżet audytów na żywo (wszystkie IP). Zmiana bez wdrożenia kodu:
 // zmienna AUDIT_DAILY_BUDGET w ustawieniach Pages.
 const LIVE_AUDITS_PER_DAY = 100;
+// A12 (MIX-2411): najwyżej 3 audyty na żywo na host celu na godzinę (wszystkie IP razem);
+// kolejne o ten sam host w tej godzinie = wynik z cache (gdy jest) albo 429.
+// Zmiana bez wdrożenia kodu: zmienna AUDIT_HOST_LIMIT w ustawieniach Pages.
+export const LIVE_AUDITS_PER_HOST_PER_HOUR = 3;
 
 // Timeouty zewnętrznych źródeł. Bez nich zawieszony serwer audytowanej strony albo
 // Google trzymał żądanie bez końca. PSI (mobile, 4 kategorie) bywa wolne — to
@@ -56,6 +61,7 @@ interface Env {
   GOOGLE_BACKEND_KEY: string; // sekret CF Pages (PageSpeed Insights API + Places API)
   TURNSTILE_SECRET?: string;
   AUDIT_DAILY_BUDGET?: string;
+  AUDIT_HOST_LIMIT?: string;
   // MIX-2409 (A7): dodatkowe własne hosty, lista po przecinku (panel Pages; lokalnie
   // wrangler.toml [vars]). Brak, pusta albo bez poprawnego wpisu = audyt odmawia (503).
   AUDYT_HOSTY_WLASNE_DOD?: string;
@@ -186,6 +192,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       ipLimit: LIVE_AUDITS_PER_HOUR,
       ipWindowSec: 3600,
       dailyBudget: envInt(env.AUDIT_DAILY_BUDGET, LIVE_AUDITS_PER_DAY),
+      targetHost: {
+        key: auditTargetHost(normalizedUrl),
+        limit: envInt(env.AUDIT_HOST_LIMIT, LIVE_AUDITS_PER_HOST_PER_HOUR),
+        windowSec: 3600,
+      },
     });
     if (!limits.ok) return denialResponse(limits);
 

@@ -34,6 +34,26 @@ export function canonicalAuditUrl(url: string): string {
   return u.toString();
 }
 
+// Host celu po normalizacji: małe litery (punycode z parsera URL) albo literał IPv6 w [].
+const TARGET_HOST_RE = /^(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*|\[[0-9a-f:.]+\])$/;
+
+/**
+ * A12 (MIX-2411): host celu do limitu na host — liczony z TEGO SAMEGO adresu kanonicznego co
+ * klucz cache (wielkość liter, kropka końcowa, port domyślny, ścieżka, parametry nie dają
+ * osobnego licznika). Allowlista kształtu; wszystko inne (w tym > 253 znaki) = null, a
+ * wołający odmawia (fail-closed). `www.firma.pl` i `firma.pl` to dwa hosty, jak w cache.
+ */
+export function auditTargetHost(url: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(canonicalAuditUrl(url));
+  } catch {
+    return null;
+  }
+  const h = u.hostname;
+  return h.length <= 253 && TARGET_HOST_RE.test(h) ? h : null;
+}
+
 export async function auditCacheKey(normalizedUrl: string): Promise<string> {
   return `${AUDIT_CACHE_PREFIX}${await sha256Hex(canonicalAuditUrl(normalizedUrl))}`;
 }

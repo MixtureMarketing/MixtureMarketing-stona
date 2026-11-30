@@ -23,7 +23,16 @@ export interface GateLimits {
   ipWindowSec: number;
   /** Ile przepuszczonych żądań na dobę (UTC) łącznie, ze wszystkich IP. */
   dailyBudget: number;
+  /**
+   * A12 (MIX-2411): limit na host celu (ofiarę), niezależnie od IP. `key` = host już
+   * znormalizowany (auditTargetHost); null = nie dało się go ustalić → odmowa 503.
+   */
+  targetHost?: { key: string | null; limit: number; windowSec: number };
 }
+
+/** Komunikat dla odwiedzającego przy wyczerpanym limicie na host celu (A12). */
+export const HOST_LIMIT_MESSAGE =
+  'Ten adres był w ostatniej godzinie sprawdzany kilka razy. Spróbuj później.';
 
 export type GateDenial = { ok: false; status: number; reason: string; message: string };
 export type GateResult = { ok: true } | GateDenial;
@@ -75,7 +84,10 @@ export async function strictBump(
   return true;
 }
 
-/** Krok 2: limit per IP (/64 dla IPv6) i dzienny budżet. Błąd licznika = 503. */
+/**
+ * Krok 2: limit per IP (/64 dla IPv6), limit na host celu (A12, gdy podany) i dzienny budżet.
+ * Kolejność IP → host → doba: odmowa za host nie zjada budżetu dziennego. Błąd licznika = 503.
+ */
 export async function gateLimits(
   kv: GateStore | undefined,
   request: Request,
@@ -90,6 +102,14 @@ export async function gateLimits(
   try {
     if (!(await strictBump(kv, ipKey, limits.ipLimit, limits.ipWindowSec))) {
       return deny(name, 429, 'limit IP', 'Limit na godzinę wyczerpany. Spróbuj później.');
+    }
+    const th = limits.targetHost;
+    if (th) {
+      if (th.key === null) throw new Error('host celu nieczytelny');
+      const hostKey = `gate:${name}:host:${th.key}`;
+      if (!(await strictBump(kv, hostKey, th.limit, th.windowSec))) {
+        return deny(name, 429, 'limit hosta', HOST_LIMIT_MESSAGE);
+      }
     }
     if (!(await strictBump(kv, dayKey, limits.dailyBudget, 2 * 86400))) {
       return deny(name, 429, 'budżet dzienny', 'Dzienny limit wyczerpany. Spróbuj jutro.');
