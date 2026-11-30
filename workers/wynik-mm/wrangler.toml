@@ -1,0 +1,21 @@
+# Worker dobowego pomiaru mixturemarketing.pl (MIX-2448, SPEC-MIX-1315 Z8): cron raz na dobę
+# mierzy stronę główną TĄ SAMĄ ścieżką co publiczny audyt (functions/api/audit/_psi.ts i
+# _pomiar.ts) i zapisuje wynik w KV pod kluczem `audyt:wynik-mm:v1`. Błąd pomiaru = brak zapisu
+# (stary wpis zostaje). Wgranie robi L-SYS (osobno od Pages), tu tylko nazwy, bez wartości:
+#   wrangler deploy -c workers/wynik-mm/wrangler.toml
+#   wrangler secret put GOOGLE_BACKEND_KEY -c workers/wynik-mm/wrangler.toml
+# Sekret: GOOGLE_BACKEND_KEY (ta sama nazwa i ten sam klucz PageSpeed Insights co w Pages).
+# Binding: CACHE (ta sama przestrzeń KV co Pages; id jak w wrangler.toml w korzeniu repo).
+# Cron (UTC): 03:17 codziennie, czyli 04:17 / 05:17 w Polsce, daleko od pełnej godziny.
+
+name = "mixture-wynik-mm"
+main = "index.ts"
+compatibility_date = "2026-02-05"
+workers_dev = false
+
+[triggers]
+crons = ["17 3 * * *"]
+
+[[kv_namespaces]]
+binding = "CACHE"
+id = "538d11bc6e2c4f31b43a8e16db8577d9"

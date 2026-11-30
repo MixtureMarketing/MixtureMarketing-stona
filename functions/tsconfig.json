@@ -17,6 +17,8 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true
   },
-  "include": ["**/*.ts"],
-  "exclude": ["**/*.test.ts", "api/admin/estimation/**"]
+  // MIX-2448 (Z8): Worker dobowego pomiaru (../workers) sprawdzany tym samym tsconfigiem
+  // (typy Workers: ScheduledController, ExportedHandler); testy workerów poza listą jak testy funkcji.
+  "include": ["**/*.ts", "../workers/**/*.ts"],
+  "exclude": ["**/*.test.ts", "../workers/**/*.test.ts", "api/admin/estimation/**"]
 }
