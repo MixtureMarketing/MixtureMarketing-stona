@@ -21,16 +21,13 @@
  * config/audytHostyWlasne.json w paczce funkcji + opcjonalna AUDYT_HOSTY_WLASNE_DOD); brak
  * zmiennej = sama lista z kodu i pliku; niepoprawny wpis (plik albo zmienna) = 503 bez żądań i KV.
  * Własny host (także w przekierowaniu) = 400.
- * MIX-2410 (Z4): Turnstile ściśle (hostname z allowlisty, action = audit_run, A17), a Turnstile,
- * cache, DNS i liczniki (IP, host celu A12, budżet) mają łącznie 3 s (_przedPsi.ts); po limicie 503 bez PSI.
  */
 
 import { safeHttpUrl } from '../_shared/security';
 import { auditCacheKey, auditTargetHost, canonicalAuditUrl } from '../_shared/auditCache';
 import { serverError } from '../_shared/errors';
 import { kvGetJson, kvPut } from '../_shared/kv';
-import { denialResponse, envInt, gateCaptchaStrict, gateLimits } from '../_shared/publicGate';
-import { PRE_PSI_LIMIT_MS, auditTurnstileExpect, fetchWithSignal, withDeadline } from './_przedPsi';
+import { denialResponse, envInt, gateCaptcha, gateLimits } from '../_shared/publicGate';
 import {
   UnsafeUrlError,
   assertNotOwnHost,
@@ -72,8 +69,6 @@ type Source = 'scrape' | 'reputation';
 interface Env {
   GOOGLE_BACKEND_KEY: string; // sekret CF Pages (PageSpeed Insights API + Places API)
   TURNSTILE_SECRET?: string;
-  /** MIX-2410: dodatkowe hosty Turnstile audytu (tylko Preview; produkcja = mixturemarketing.pl). */
-  AUDIT_TURNSTILE_EXTRA_HOSTS?: string;
   AUDIT_DAILY_BUDGET?: string;
   AUDIT_HOST_LIMIT?: string;
   // MIX-2409/MIX-2424 (A7): OPCJONALNY dodatek do config/audytHostyWlasne.json, lista po
@@ -178,60 +173,43 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       return unsafeUrl(e);
     }
 
+    const captcha = await gateCaptcha(
+      'audit-run',
+      request,
+      input.captcha_token,
+      env.TURNSTILE_SECRET,
+    );
+    if (!captcha.ok) return denialResponse(captcha);
+
     // Prefiks i historia wersji klucza: _shared/auditCache (wspólne z MIX-2194).
     const cacheKey = await auditCacheKey(normalizedUrl);
 
-    // Z4 (MIX-2410): Turnstile, cache, DNS i liczniki mają ŁĄCZNIE 3 s (PRE_PSI_LIMIT_MS);
-    // zawieszony siteverify albo DoH = 503 po 3 s, nie czekanie. null = przejdź do pomiaru.
-    const pre = await withDeadline<Response | null>(
-      PRE_PSI_LIMIT_MS,
-      async (signal) => {
-        // A17: success + hostname z allowlisty + action = audit_run; token użyty drugi raz = 403.
-        const captcha = await gateCaptchaStrict(
-          'audit-run',
-          request,
-          input.captcha_token,
-          env.TURNSTILE_SECRET,
-          auditTurnstileExpect(env),
-          signal,
-        );
-        if (!captcha.ok) return denialResponse(captcha);
+    // Cache: błąd odczytu = brak trafienia (dalej i tak obowiązują liczniki fail-closed).
+    const cached = await kvGetJson<any>(env.CACHE, cacheKey);
+    if (cached) {
+      return json({ status: 'success', source: 'cache', data: cached });
+    }
 
-        // Cache: błąd odczytu = brak trafienia (dalej i tak obowiązują liczniki fail-closed).
-        const cached = await kvGetJson<any>(env.CACHE, cacheKey);
-        if (cached) {
-          return json({ status: 'success', source: 'cache', data: cached });
-        }
+    // DNS przed licznikami: adres prywatny nie zużywa limitu, a PSI nie dostaje
+    // adresu, którego i tak nie wolno nam pobrać.
+    try {
+      await assertPublicUrl(normalizedUrl, fetch, ownHosts);
+    } catch (e) {
+      return unsafeUrl(e);
+    }
 
-        // DNS przed licznikami: adres prywatny nie zużywa limitu, a PSI nie dostaje
-        // adresu, którego i tak nie wolno nam pobrać. Po przekroczeniu limitu spóźnione
-        // kroki nie pytają DNS i nie zużywają limitów (wynik i tak = 503).
-        if (signal.aborted) return null;
-        try {
-          await assertPublicUrl(normalizedUrl, fetchWithSignal(signal), ownHosts);
-        } catch (e) {
-          return unsafeUrl(e);
-        }
-
-        if (signal.aborted) return null;
-        const limits = await gateLimits(env.CACHE, request, {
-          name: 'audit-run',
-          ipLimit: LIVE_AUDITS_PER_HOUR,
-          ipWindowSec: 3600,
-          dailyBudget: envInt(env.AUDIT_DAILY_BUDGET, LIVE_AUDITS_PER_DAY),
-          // A12 (MIX-2411): limit na host celu; krok przed PSI, więc w budżecie 3 s (MIX-2441).
-          targetHost: {
-            key: auditTargetHost(normalizedUrl),
-            limit: envInt(env.AUDIT_HOST_LIMIT, LIVE_AUDITS_PER_HOST_PER_HOUR),
-            windowSec: 3600,
-          },
-        });
-        if (!limits.ok) return denialResponse(limits);
-        return null;
+    const limits = await gateLimits(env.CACHE, request, {
+      name: 'audit-run',
+      ipLimit: LIVE_AUDITS_PER_HOUR,
+      ipWindowSec: 3600,
+      dailyBudget: envInt(env.AUDIT_DAILY_BUDGET, LIVE_AUDITS_PER_DAY),
+      targetHost: {
+        key: auditTargetHost(normalizedUrl),
+        limit: envInt(env.AUDIT_HOST_LIMIT, LIVE_AUDITS_PER_HOST_PER_HOUR),
+        windowSec: 3600,
       },
-      prePsiTimeout,
-    );
-    if (pre) return pre;
+    });
+    if (!limits.ok) return denialResponse(limits);
 
     // Silnik rownolegly: scrape + PSI + Places. allSettled: awaria jednego źródła
     // (DNS/TLS/403 od WAF przy scrape, timeout Places) nie zabija całego audytu —
@@ -354,19 +332,6 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' },
   });
-}
-
-/** Z4 (MIX-2410): kroki przed PSI nie zmieściły się w łącznym limicie 3 s (fail-closed). */
-function prePsiTimeout(): Response {
-  console.error(`[gate:audit-run] odmowa 503: przed PSI: limit ${PRE_PSI_LIMIT_MS / 1000} s`);
-  return json(
-    {
-      status: 'error',
-      reason: 'przed-psi',
-      message: 'Usługa chwilowo niedostępna. Spróbuj ponownie za chwilę.',
-    },
-    503,
-  );
 }
 
 /** Odmowa dla adresu spoza allowlisty albo przy awarii DNS (fail-closed). */

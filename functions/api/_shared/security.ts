@@ -112,8 +112,6 @@ export async function verifyTurnstileStrict(
   /** MIX-1934: `test` = sekret testowy Cloudflare na Preview (turnstileMode): siteverify zwraca
    *  wtedy hostname „example.com” i nie zwraca akcji; prawdziwe oczekiwania nie mają zastosowania. */
   mode: 'real' | 'test' = 'real',
-  /** MIX-2410: przerwanie zapytania do siteverify (łączny limit kroków przed PSI w audycie). */
-  signal?: AbortSignal,
 ): Promise<TurnstileVerdict> {
   if (typeof token !== 'string' || token === '' || token.length > TURNSTILE_TOKEN_MAX)
     return { ok: false, reason: 'captcha: token' };
@@ -126,7 +124,6 @@ export async function verifyTurnstileStrict(
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ secret, response: token, remoteip: ip }),
-      ...(signal ? { signal } : {}),
     });
     if (!res.ok) return { ok: false, reason: 'captcha: siteverify http' };
     data = await res.json();
