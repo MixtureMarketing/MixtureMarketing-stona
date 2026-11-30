@@ -72,9 +72,10 @@ export function ocenHsts(v: string | null, https: boolean): StanNaglowka {
     if (!HSTS_DYREKTYWY.has(nazwa) || widziane.has(nazwa)) return 'zly';
     widziane.add(nazwa);
     if (nazwa === 'max-age') {
-      const m = /^"?(\d{1,10})"?$/.exec(eq === -1 ? '' : d.slice(eq + 1).trim());
+      // cudzysłów tylko w parze (RFC 6797 quoted-string); niedomknięty = zly (r2 B1)
+      const m = /^(?:(\d{1,10})|"(\d{1,10})")$/.exec(eq === -1 ? '' : d.slice(eq + 1).trim());
       if (!m) return 'zly';
-      maxAge = Number(m[1]);
+      maxAge = Number(m[1] ?? m[2]);
     } else if (eq !== -1) return 'zly';
   }
   return maxAge !== null && maxAge >= HSTS_MIN_MAX_AGE ? 'ok' : 'zly';
@@ -203,7 +204,9 @@ export function ocenPermissionsPolicy(v: string | null): StanNaglowka {
 }
 
 // ---------- Ochrona przed ramkami ----------
-const FA_ZRODLO = /^https:\/\/(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::\d{1,5})?(?:\/[^\s;,]*)?$/i;
+// Bez symboli wieloznacznych: `https://*.com`, `*.co.uk` = cała domena najwyższego poziomu;
+// listy sufiksów publicznych nie mamy, więc każde `*.` = zly (fail-closed, r2 B2).
+const FA_ZRODLO = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::\d{1,5})?(?:\/[^\s;,]*)?$/i;
 
 /** `frame-ancestors`: `'none'` samo, `'self'`, adresy https bez gołej gwiazdki i bez schematu samego. */
 function ocenFrameAncestors(zrodla: string[]): boolean {

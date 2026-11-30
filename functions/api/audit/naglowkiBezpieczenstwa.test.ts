@@ -128,6 +128,9 @@ describe('HSTS (próg 31536000 jak audyt-strony)', () => {
     ['max-age=31536000; preload=1', 'preload z wartością'],
     ['max-age', 'max-age bez wartości'],
     ['max-age=99999999999', 'ponad 10 cyfr'],
+    ['max-age="31536000', 'niedomknięty cudzysłów z lewej (r2 B1)'],
+    ['max-age=31536000"', 'niedomknięty cudzysłów z prawej (r2 B1)'],
+    ['max-age=""31536000""', 'podwójne cudzysłowy'],
   ])('zly: %s (%s)', (v) => expect(ocenHsts(v, true)).toBe('zly'));
 
   it('HSTS na odpowiedzi http:// = zly (przeglądarka go ignoruje)', () => {
@@ -217,7 +220,7 @@ describe('Ochrona przed ramkami (X-Frame-Options albo frame-ancestors)', () => {
     ['DENY, DENY', null],
     [null, "frame-ancestors 'none'"],
     [null, "default-src 'self'; frame-ancestors 'self' https://partner.pl"],
-    [null, 'frame-ancestors https://*.firma.pl:443/x'],
+    [null, 'frame-ancestors https://www.firma.pl:443/x'],
     // frame-ancestors ma pierwszeństwo: złe XFO nie psuje dobrej CSP
     ['ALLOWALL', "frame-ancestors 'self'"],
   ])('ok: XFO=%s CSP=%s', (x, c) => expect(ocenOchroneRamek(x, c)).toBe('ok'));
@@ -231,6 +234,10 @@ describe('Ochrona przed ramkami (X-Frame-Options albo frame-ancestors)', () => {
     [null, 'frame-ancestors http://partner.pl', 'http'],
     [null, "frame-ancestors 'none' 'self'", "'none' z czymś"],
     [null, 'frame-ancestors', 'pusta lista'],
+    [null, 'frame-ancestors https://*.com', 'r2 B2: cała domena najwyższego poziomu'],
+    [null, 'frame-ancestors https://*.pl', 'r2 B2: *.pl'],
+    [null, 'frame-ancestors https://*.co.uk', 'r2 B2: sufiks publiczny *.co.uk'],
+    [null, "frame-ancestors 'self' https://*.firma.pl", 'r2 B2: każde *. = zly (fail-closed)'],
     // frame-ancestors ma pierwszeństwo: dobre XFO nie ratuje złej CSP
     ['DENY', 'frame-ancestors *', 'zła CSP przy dobrym XFO'],
     [null, "frame-ancestors 'self', frame-ancestors *", 'druga polityka dopuszcza wszystkich'],
@@ -401,6 +408,39 @@ describe('sprawdzPrzekierowanieHttps: bramka, bez podążania, budżet', () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect(wynik).toBe('nie_zmierzono');
     expect(f.mock.calls.filter(([u]) => !String(u).includes('cloudflare-dns'))).toHaveLength(0);
+  });
+
+  // r2 B3: prawdziwe zegary — fałszywe nie obejmują AbortSignal.timeout (mutanty V6, V12).
+  it('budżet (prawdziwe zegary): DNS po budżecie → 0 żądań do celu także później', async () => {
+    const doh = dohOk();
+    const f = vi.fn(async (u: string) => {
+      if (u.startsWith('https://cloudflare-dns.com/')) {
+        await new Promise((r) => setTimeout(r, 120));
+        return doh(u);
+      }
+      return new Response('', { status: 301, headers: { location: 'https://firma.pl/' } });
+    });
+    expect(await sprawdzPrzekierowanieHttps('https://firma.pl/', own, f, {}, 40)).toBe(
+      'nie_zmierzono',
+    );
+    await new Promise((r) => setTimeout(r, 250));
+    expect(f.mock.calls.filter(([u]) => !String(u).includes('cloudflare-dns'))).toHaveLength(0);
+  });
+
+  it('budżet (prawdziwe zegary): zawieszone żądanie do celu przerwane po budżecie', async () => {
+    const doh = dohOk();
+    let sygnal: AbortSignal | undefined;
+    const f = vi.fn(async (u: string, i?: RequestInit) => {
+      if (u.startsWith('https://cloudflare-dns.com/')) return doh(u);
+      sygnal = i?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    });
+    expect(await sprawdzPrzekierowanieHttps('https://firma.pl/', own, f, {}, 40)).toBe(
+      'nie_zmierzono',
+    );
+    await new Promise((r) => setTimeout(r, 60));
+    expect(sygnal).toBeInstanceOf(AbortSignal);
+    expect(sygnal?.aborted).toBe(true);
   });
 
   it('serwer odpowiada 200 po http (bez przekierowania) → brak', async () => {
