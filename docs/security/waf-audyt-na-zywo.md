@@ -34,6 +34,9 @@ Gdzie: panel Cloudflare → strefa `mixturemarketing.pl` → Security → WAF �
 
   Gdy edytor nie przyjmie `wildcard`, równoważnie:
   `(starts_with(http.request.uri.path, "/api/audit/") and http.request.method eq "POST")`.
+  Gdy plan (np. Free) nie pozwala na pole `http.request.method` w regule limitu szybkości,
+  zostaw samą ścieżkę: `(http.request.uri.path wildcard r"/api/audit/*")` — inne metody i tak
+  blokuje reguła 2, a próg 5/10 s liczy wtedy wszystkie żądania na tę ścieżkę.
 - With the same characteristics: **IP** (na planie Free jedyna dostępna cecha).
 - When rate exceeds: **5 żądań na 10 sekund** (okno 10 s jest dostępne na każdym planie).
   Normalny użytkownik robi 1–3 żądania na audyt, a sam audyt trwa dziesiątki sekund, więc

@@ -146,6 +146,18 @@ describe('A12: limit na host celu — próg (run_audit)', () => {
     ).toEqual([200, 200, 429]);
   });
 
+  it('okno licznika hosta = 1 h: zapis z expirationTtl 3600 (zła wartość = czerwony)', async () => {
+    const kv = createFakeKV();
+    const ttl = new Map<string, unknown>();
+    const { put } = kv;
+    (kv as { put: unknown }).put = async (k: string, v: string, o?: unknown) => {
+      ttl.set(k, o);
+      return put(k, v);
+    };
+    await run(kv, 'https://ofiara.pl/', '5.6.7.1');
+    expect(ttl.get('gate:audit-run:host:ofiara.pl')).toEqual({ expirationTtl: 3600 });
+  });
+
   it('odmowa za host nie zjada budżetu dziennego (kolejność IP → host → doba)', async () => {
     const kv = createFakeKV();
     const env = { AUDIT_DAILY_BUDGET: '4' };
@@ -234,13 +246,15 @@ describe('A12: awaria licznika hosta = odmowa (fail-closed)', () => {
 describe('gateLimits: targetHost (jednostkowo)', () => {
   function memKv() {
     const store = new Map<string, string>();
+    const ttl = new Map<string, unknown>();
     const kv: GateStore = {
       get: async (k) => store.get(k) ?? null,
-      put: async (k, v) => {
+      put: async (k, v, o) => {
         store.set(k, v);
+        ttl.set(k, o);
       },
     };
-    return { kv, store };
+    return { kv, store, ttl };
   }
   const req = (ip: string) =>
     new Request('https://mixturemarketing.pl/api/audit/run_audit', {
@@ -267,6 +281,15 @@ describe('gateLimits: targetHost (jednostkowo)', () => {
       message: HOST_LIMIT_MESSAGE,
     });
     expect(store.get('gate:t:host:cel.pl')).toBe('3');
+  });
+
+  it('okno targetHost.windowSec trafia do TTL licznika hosta', async () => {
+    const { kv, ttl } = memKv();
+    await gateLimits(kv, req('1.1.1.1'), {
+      ...limits('cel.pl'),
+      targetHost: { key: 'cel.pl', limit: 3, windowSec: 1234 },
+    });
+    expect(ttl.get('gate:t:host:cel.pl')).toEqual({ expirationTtl: 1234 });
   });
 
   it('atak: host nieczytelny (null) → 503, licznik dzienny nietknięty', async () => {
@@ -303,5 +326,16 @@ describe('auditTargetHost: normalizacja jak w kluczu cache', () => {
     ['za długi host', `https://${'a.'.repeat(130)}pl/`],
   ])('atak: %s → null (wołający odmawia)', (_n, url) => {
     expect(auditTargetHost(url)).toBeNull();
+  });
+
+  // Granica długości: 253 znaki = host, 254 = null (nie parser, tylko allowlista długości).
+  const h253 = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`;
+  const h254 = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(62)}`;
+  it('granica: host 253 znaki → host; 254 znaki → null', () => {
+    expect(h253).toHaveLength(253);
+    expect(h254).toHaveLength(254);
+    expect(new URL(`https://${h254}/`).hostname).toBe(h254);
+    expect(auditTargetHost(`https://${h253}/`)).toBe(h253);
+    expect(auditTargetHost(`https://${h254}/`)).toBeNull();
   });
 });
