@@ -241,9 +241,16 @@ describe('Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny)', () => {
   /** Pętla zdarzeń (prawdziwa): handler czyta treść żądania poza mikrozadaniami. */
   const tick = () => new Promise<void>((r) => setImmediate(r));
 
+  /** Prawdziwy czas (performance.now nie jest podmieniany: toFake = tylko setTimeout/clearTimeout). */
+  const TRACK_REAL_MS = 4_000; // poniżej domyślnego limitu testu (5 s)
+
   /**
    * Uruchamia audyt i czeka (prawdziwymi tickami, bez ruszania zegara), aż handler zapyta
    * siteverify, czyli zegar limitu już biegnie od chwili 0. Zwraca obietnicę z flagą.
+   * MIX-2455: przed siteverify handler czyta treść żądania i liczy klucz cache przez
+   * crypto.subtle.digest (pula wątków libuv, nie mikrozadania). Pod obciążeniem nie mieściło się
+   * to w stałej liczbie 500 ticków — test padał, a jego handler dobiegał w NASTĘPNYM teście
+   * (wołał jego fetchMock i jego zegar). Czekamy więc do limitu prawdziwego czasu, nie ticków.
    */
   async function track(kv: KV, opts?: Parameters<typeof start>[1]) {
     const box: { done: boolean } = { done: false };
@@ -251,7 +258,8 @@ describe('Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny)', () => {
       box.done = true;
       return o;
     });
-    for (let i = 0; i < 500; i++) {
+    const t0 = performance.now();
+    while (performance.now() - t0 < TRACK_REAL_MS) {
       if (calledUrls().some((u) => u.includes('challenges.cloudflare.com'))) break;
       await tick();
     }
