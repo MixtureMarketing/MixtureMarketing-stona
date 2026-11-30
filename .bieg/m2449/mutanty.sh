@@ -35,7 +35,7 @@ mut S1-stala-kolejnosc "$R" "$TS" "  const [scrapeRes, psiRes, placesRes] = awai
   let pageContent"
 mut S2-szczegoly-w-linii-koncowej "$R" "$TS" "audit_id: auditId, data: wynikOgolny(pelny) };" "audit_id: auditId, data: pelny };"
 mut S3-brak-linii-koncowej "$R" "$TS" "      linia(
-        k.ok" "      void (
+        k.ok" "      ((_o: unknown) => undefined)(
         k.ok"
 mut S4-psi-pada-zmyslony-wynik "$R" "$TS" "  if (!psiData?.lighthouseResult) {" "  if (false) {"
 mut S5-wyjatek-jako-sukces "$R" "$TS" "return { ok: false, status: r.status, body: (await r.json()) as Record<string, unknown> };" "return { ok: true, cialo: { status: 'success' } };"
