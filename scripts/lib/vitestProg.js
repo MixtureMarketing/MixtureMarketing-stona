@@ -6,12 +6,61 @@
 //   3. (MIX-2418) Chrome JEST: test Chrome ma byc ZALICZONY (it.skip / skipIf / todo przy obecnym Chrome = czerwono).
 //   4. (MIX-2418) pominiete testy (skipped + todo) w calym zestawie: 0, gdy Chrome jest; najwyzej 1 (test Chrome),
 //      gdy Chrome nie ma.
+//   5. (MIX-2445) pliki testow strazy (WYMAGANE_PLIKI) musza byc w raporcie pod sciezka root/<plik>, ze statusem
+//      pliku passed, z >= 1 testem zaliczonym i bez testu niezaliczonego (jedyny wyjatek: test Chrome, ktorego status
+//      ocenia regula 2/3). Brak pliku (exclude w configu, --exclude, zmiana nazwy), skip/todo, 0 testow, blad = czerwono.
 // Czyste funkcje; CLI: scripts/vitest-prog.mjs. Testy: tests/scripts/vitestProg.test.ts.
 
 /** Tytul testu prawdziwego Chrome (pelna nazwa = opis describe + tytul it). */
 export const CHROME_TEST_TITLE =
   'blokuje /cdn-cgi/zaraz/* na tym samym hoście, przepuszcza /cdn-cgi/image i API';
 export const CHROME_TEST_FILE = 'tests/scripts/prodSafe.test.ts';
+
+/** MIX-2445: pliki testow strazy, ktore musza byc URUCHOMIONE i ZALICZONE w linii vitest pelnej kontroli. */
+export const WYMAGANE_PLIKI = Object.freeze([
+  'tests/scripts/testyZawsze.test.ts',
+  'tests/scripts/vitestProg.test.ts',
+  CHROME_TEST_FILE,
+]);
+
+/**
+ * Bledy wymaganych plikow (pusta lista = dobrze). root: katalog, z ktorego biegl vitest (sciezki w raporcie sa
+ * bezwzgledne: root/<plik>); bez root = blad (nie zgadujemy po koncowce, kopia pliku w innym katalogu sie nie liczy).
+ */
+export function bledyWymaganychPlikow(report, root) {
+  const r = String(root ?? '')
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '');
+  if (!r) return ['BLAD: brak katalogu root biegu vitest, nie sprawdze wymaganych plikow testow'];
+  const pliki = new Map();
+  for (const file of report?.testResults ?? []) {
+    const name = String(file?.name ?? '').replace(/\\/g, '/');
+    if (name.startsWith(`${r}/`)) pliki.set(name.slice(r.length + 1), file);
+  }
+  const bledy = [];
+  for (const wym of WYMAGANE_PLIKI) {
+    const file = pliki.get(wym);
+    if (!file) {
+      bledy.push(`WYMAGANY PLIK: ${wym} nie byl uruchomiony (brak w raporcie vitest)`);
+      continue;
+    }
+    if (file.status !== 'passed') {
+      bledy.push(`WYMAGANY PLIK: ${wym} ma status ${file.status} (ma byc passed)`);
+    }
+    const testy = Array.isArray(file.assertionResults) ? file.assertionResults : [];
+    const zaliczone = testy.filter((a) => a?.status === 'passed').length;
+    if (zaliczone === 0)
+      bledy.push(`WYMAGANY PLIK: ${wym} ma 0 zaliczonych testow (z ${testy.length})`);
+    for (const a of testy) {
+      if (a?.status === 'passed') continue;
+      if (wym === CHROME_TEST_FILE && a?.title === CHROME_TEST_TITLE) continue; // regula 2/3
+      bledy.push(
+        `WYMAGANY PLIK: ${wym}: test "${a?.title}" ma status ${a?.status} (ma byc passed)`,
+      );
+    }
+  }
+  return bledy;
+}
 
 /** Status testu prawdziwego Chrome z raportu JSON vitest albo null, gdy go nie ma. */
 export function chromeTestStatus(report) {
@@ -27,9 +76,12 @@ export function chromeTestStatus(report) {
 
 /**
  * Ocena raportu. prog: liczba calkowita >= 0 (inna wartosc = blad). chromeJest: czy plik Chrome
- * puppeteera istnieje na maszynie biegu. Zwraca { ok, linie } (linie do wypisania, pierwsza = sumy).
+ * puppeteera istnieje na maszynie biegu. root: katalog biegu vitest (MIX-2445, regula 5; brak = czerwono).
+ * Zwraca { ok, linie } (linie do wypisania, pierwsza = sumy).
+ * @param {any} report
+ * @param {{ prog: number, chromeJest: boolean, root?: string }} opcje
  */
-export function ocenRaport(report, { prog, chromeJest }) {
+export function ocenRaport(report, { prog, chromeJest, root }) {
   const passed = report?.numPassedTests;
   const skipped = report?.numPendingTests;
   const linie = [
@@ -52,7 +104,9 @@ export function ocenRaport(report, { prog, chromeJest }) {
     linie.push(`BLAD: brak testu Chrome "${CHROME_TEST_TITLE}" w ${CHROME_TEST_FILE}`);
     ok = false;
   } else if (!chromeJest && status === 'passed') {
-    linie.push('CICHY SKIP: test prawdziwego Chrome zaliczony, choc Chrome nie ma (ma byc skipped)');
+    linie.push(
+      'CICHY SKIP: test prawdziwego Chrome zaliczony, choc Chrome nie ma (ma byc skipped)',
+    );
     ok = false;
   } else if (chromeJest && status !== 'passed') {
     linie.push(`CHROME JEST: test prawdziwego Chrome ma status ${status} (ma byc passed)`);
@@ -66,6 +120,13 @@ export function ocenRaport(report, { prog, chromeJest }) {
     const ch = chromeJest ? 'jest' : 'brak';
     linie.push(`POMINIETE TESTY: skipped+todo=${pominiete} > ${dozwolone} (chrome=${ch})`);
     ok = false;
+  }
+  const bledy = bledyWymaganychPlikow(report, root);
+  if (bledy.length > 0) {
+    linie.push(...bledy);
+    ok = false;
+  } else {
+    linie.push(`wymagane pliki testow: ${WYMAGANE_PLIKI.length} uruchomione i zaliczone`);
   }
   return { ok, linie };
 }

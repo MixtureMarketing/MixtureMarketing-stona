@@ -1,6 +1,7 @@
 // MIX-2404: linia vitest pelnej kontroli (.agentic/testy-zawsze): prog liczby testow i widoczny skip testu Chrome.
 // Uzycie: node scripts/vitest-prog.mjs <raport-vitest.json> <prog>
-// rc 0 = dobrze, rc 1 = prog nie spelniony / cichy skip / brak testu Chrome / zly raport. Regula: scripts/lib/vitestProg.js.
+// Uruchamiac z katalogu, z ktorego biegl vitest (sciezki plikow w raporcie wzgledem cwd, MIX-2445).
+// rc 0 = dobrze, rc 1 = prog nie spelniony / cichy skip / brak testu Chrome / wymagany plik strazy nie zaliczony / zly raport. Regula: scripts/lib/vitestProg.js.
 import fs from 'node:fs';
 import { ocenRaport } from './lib/vitestProg.js';
 
@@ -9,7 +10,9 @@ let report;
 try {
   report = JSON.parse(fs.readFileSync(plik, 'utf8'));
 } catch (e) {
-  console.error(`vitest-prog: BLAD: nie czytam raportu ${plik}: ${e instanceof Error ? e.message : e}`);
+  console.error(
+    `vitest-prog: BLAD: nie czytam raportu ${plik}: ${e instanceof Error ? e.message : e}`,
+  );
   process.exit(1);
 }
 
@@ -23,6 +26,7 @@ try {
 }
 
 const prog = /^[0-9]+$/.test(String(progTxt ?? '')) ? Number(progTxt) : NaN;
-const { ok, linie } = ocenRaport(report, { prog, chromeJest });
+// MIX-2445: root = katalog biegu (vitest biegl z tego samego katalogu w linii listy; cwd to sciezka fizyczna).
+const { ok, linie } = ocenRaport(report, { prog, chromeJest, root: process.cwd() });
 for (const l of linie) (ok ? console.log : console.error)(l);
 process.exit(ok ? 0 : 1);
