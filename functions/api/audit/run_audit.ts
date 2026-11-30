@@ -37,6 +37,13 @@ import {
   type OwnHostList,
   safePublicFetch,
 } from '../_shared/publicUrl';
+import {
+  type NaglowkiBezpieczenstwa,
+  type StanNaglowka,
+  ocenNaglowki,
+  ocenPrzekierowanie,
+  sprawdzPrzekierowanieHttps,
+} from './_naglowkiBezpieczenstwa';
 
 const LIVE_AUDITS_PER_HOUR = 10;
 // Domyślny dzienny budżet audytów na żywo (wszystkie IP). Zmiana bez wdrożenia kodu:
@@ -65,6 +72,9 @@ interface Env {
   TURNSTILE_SECRET?: string;
   AUDIT_DAILY_BUDGET?: string;
   AUDIT_HOST_LIMIT?: string;
+  // MIX-2412 (Z6): '1' = dodatkowe żądanie http:// (≤ 3 s, bramka publicUrl) do oceny
+  // przekierowania http → https dla adresów https://. Inna wartość albo brak = nie mierzymy.
+  AUDIT_SPRAWDZ_HTTP?: string;
   // MIX-2409/MIX-2424 (A7): OPCJONALNY dodatek do config/audytHostyWlasne.json, lista po
   // przecinku. Brak albo pusta = sama lista z pliku; niepoprawny wpis = audyt odmawia (503).
   AUDYT_HOSTY_WLASNE_DOD?: string;
@@ -213,7 +223,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const psiFail: PsiFail = {};
     const psiStart = Date.now();
     const [scrapeRes, psiRes, placesRes] = await Promise.allSettled([
-      scrapePage(normalizedUrl, ownHosts),
+      scrapePage(normalizedUrl, ownHosts, env.AUDIT_SPRAWDZ_HTTP === '1'),
       fetchPSI(normalizedUrl, env.GOOGLE_BACKEND_KEY, psiFail).finally(() => {
         psiFail.czas_ms = Date.now() - psiStart;
       }),
@@ -384,6 +394,8 @@ interface ScrapeResult {
     schema_org?: boolean;
   };
   social: Record<string, boolean>;
+  // MIX-2412 (Z6): 7 pozycji bezpieczeństwa; brak pola = nie zmierzono (scrape nieudany).
+  security_headers?: NaglowkiBezpieczenstwa;
   content: {
     images_count: number;
     images_no_alt: number;
@@ -402,23 +414,54 @@ interface ScrapeResult {
 /**
  * Streaming scraper (HTMLRewriter) — jeden przebieg po HTML.
  */
-async function scrapePage(url: string, ownHosts: OwnHostList): Promise<ScrapeResult> {
+async function scrapePage(
+  url: string,
+  ownHosts: OwnHostList,
+  sprawdzHttp = false,
+): Promise<ScrapeResult> {
+  const UA = 'Mozilla/5.0 (compatible; MixtureBot/1.0; +https://mixturemarketing.pl)';
+  // MIX-2412 (Z6): skoki łańcucha (żądania z redirect: 'manual') — adres końcowy dla HSTS
+  // i pierwszy skok dla oceny http → https bez dodatkowego żądania. Zapytania DoH bramki
+  // idą bez 'manual', więc nie są skokami.
+  const skoki: Array<{ url: string; res: Response }> = [];
+  const sledzonyFetch = async (u: string, init?: RequestInit) => {
+    const res = await fetch(u, init);
+    if (init?.redirect === 'manual') skoki.push({ url: u, res });
+    return res;
+  };
   // Każdy skok (adres i przekierowania) sprawdzany allowlistą i listą własnych hostów (A7);
   // limit przekierowań.
   const response = await safePublicFetch(
     url,
     {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; MixtureBot/1.0; +https://mixturemarketing.pl)',
-      },
+      headers: { 'User-Agent': UA },
       signal: AbortSignal.timeout(TIMEOUTS_MS.scrape),
     },
-    fetch,
+    sledzonyFetch,
     ownHosts,
   );
   // Strona błędu (403 od WAF, 404, 5xx) to nie treść klienta — analiza takiego HTML-a
   // dawała zmyślone braki (H1, analityka). Traktujemy jako niedostępne źródło.
   if (!response.ok) throw new Error(`scrape HTTP ${response.status}`);
+
+  // Z6: http → https. Adres http:// = pierwszy skok tego łańcucha (0 nowych żądań);
+  // https:// = jedno żądanie http:// przez bramkę (tylko z AUDIT_SPRAWDZ_HTTP=1), równolegle
+  // z analizą HTML, w budżecie 3 s.
+  const pierwszy = skoki[0];
+  const koncowyUrl = skoki.length > 0 ? skoki[skoki.length - 1].url : url;
+  const przekierowanieP: Promise<StanNaglowka> = url.startsWith('http:')
+    ? Promise.resolve(
+        pierwszy
+          ? ocenPrzekierowanie(
+              pierwszy.res.status,
+              pierwszy.res.headers.get('location'),
+              pierwszy.url,
+            )
+          : 'nie_zmierzono',
+      )
+    : sprawdzHttp
+      ? sprawdzPrzekierowanieHttps(url, ownHosts, fetch, { headers: { 'User-Agent': UA } })
+      : Promise.resolve('nie_zmierzono');
 
   const cmsSet = new Set<string>();
   const social: Record<string, boolean> = { og_tags: false };
@@ -613,6 +656,8 @@ async function scrapePage(url: string, ownHosts: OwnHostList): Promise<ScrapeRes
   result.content.text_ratio = Math.min(100, Math.round((contentText.length / htmlLen) * 100));
   (result as any)._contentText = contentText; // do detekcji lokalnego SEO w calculateScore
 
+  // Z6: nagłówki z tej samej odpowiedzi co HTML; adres końcowy decyduje o HSTS (tylko https).
+  result.security_headers = ocenNaglowki(response.headers, koncowyUrl, await przekierowanieP);
   return result;
 }
 
@@ -971,6 +1016,9 @@ function calculateScore(data: any) {
         details: scrape.content.details,
       },
       social: scrape.social,
+      // MIX-2412 (Z6): szczegóły audytu, NIE wynik ogólny (P1) — bez wpływu na total_score
+      // i audit_results. null = nie zmierzono (scrape nieudany).
+      security_headers: scrape.security_headers ?? null,
       reputation: {
         rating,
         reviews_count: reviews,
