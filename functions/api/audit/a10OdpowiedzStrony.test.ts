@@ -80,16 +80,26 @@ function stall(probe: Probe): ReadableStream<Uint8Array> {
 }
 
 let page: () => Response | Promise<Response>;
+/** MIX-2444 (scalenie Z3 z Z4, A17): akcja, którą zwraca atrapa siteverify. */
+let siteverifyAction: string;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  siteverifyAction = 'audit_run';
   page = () =>
     new Response('<html><title>Firma</title></html>', { headers: { 'content-type': 'text/html' } });
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     if (u.includes('challenges.cloudflare.com')) {
       const token = new URLSearchParams(String(init?.body)).get('response');
-      return new Response(JSON.stringify({ success: token === 'good' }));
+      // MIX-2444 (scalenie z Z4, A17): siteverify zwraca host i akcję; audyt sprawdza je ściśle.
+      return new Response(
+        JSON.stringify({
+          success: token === 'good',
+          hostname: 'mixturemarketing.pl',
+          action: siteverifyAction,
+        }),
+      );
     }
     if (u.startsWith('https://cloudflare-dns.com/')) {
       const type = new URL(u).searchParams.get('type');
@@ -378,4 +388,15 @@ describe('A10 r2: wspólny limit kroku i charset (mutanty V1, V3)', () => {
     expect(Date.now() - t0).toBeLessThan(1_500);
     expect(probe.cancelled).toBe(true);
   }, 10_000);
+});
+
+describe('MIX-2444: A10 po scaleniu z Z4 (A17 ściśle)', () => {
+  it('noga negatywna: siteverify z inną akcją niż audit_run → 403, strona nie pobrana', async () => {
+    siteverifyAction = 'contact_form';
+    const { res } = await run();
+    expect(res.status).toBe(403);
+    expect(
+      fetchMock.mock.calls.filter(([u]) => String(u).startsWith('https://firma.pl')),
+    ).toHaveLength(0);
+  });
 });
