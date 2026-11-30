@@ -8,8 +8,9 @@
  *   - Google PageSpeed Insights (Core Web Vitals + kategorie + "opportunities")
  *   - Google Places (reputacja: ocena + liczba recenzji, po placeId lub nazwie firmy)
  *
- * Wynik zwracany jako { status, data: { client, competitor? } } — ksztalt zgodny
- * z services/auditService.ts (AuditResult). Cache KV 24h (klucz = SHA-256 URL).
+ * Wynik zwracany jako { status, audit_id, data: { client: <wynik ogólny> } } (MIX-2447);
+ * pełny wynik (AuditResult z services/auditService.ts) tylko w KV i z capture-lead.
+ * Cache KV 24h (klucz = SHA-256 URL).
  *
  * Bramka (MIX-1324): każdy audyt na żywo to płatne zapytania Google (PSI + Places),
  * a endpoint jest publiczny. Kolejność: kształt URL → Turnstile (zawsze) → cache →
@@ -23,6 +24,11 @@
  * Własny host (także w przekierowaniu) = 400.
  * MIX-2410 (Z4): Turnstile ściśle (hostname z allowlisty, action = audit_run, A17), a Turnstile,
  * cache, DNS i liczniki (IP, host celu A12, budżet) mają łącznie 3 s (_przedPsi.ts); po limicie 503 bez PSI.
+ * MIX-2447 (Z2, P1 = C): odpowiedź niesie TYLKO wynik ogólny (allowlista `wynikOgolny`) i nowy,
+ * losowy identyfikator audytu (`audit_id`, 256 bitów); pełny wynik (kategorie, poprawki, nagłówki
+ * bezpieczeństwa) leży 24 h w KV pod `audyt:szczegoly:<audit_id>` i wydaje go `capture-lead` po
+ * e-mailu i Turnstile. Dotyczy każdej drogi sukcesu: pomiar, trafienie w cache i wynik z cache
+ * przy awarii PSI. Cache wyniku pod kluczem z adresu (_shared/auditCache v9) działa jak dotąd.
  */
 
 import { safeHttpUrl } from '../_shared/security';
@@ -53,6 +59,12 @@ import {
   ocenPrzekierowanie,
   sprawdzPrzekierowanieHttps,
 } from './_naglowkiBezpieczenstwa';
+import {
+  audytNaZywoWlaczony,
+  nowyIdAudytu,
+  wynikOgolny,
+  zapiszSzczegoly,
+} from './_szczegolyAudytu';
 
 const LIVE_AUDITS_PER_HOUR = 10;
 // Domyślny dzienny budżet audytów na żywo (wszystkie IP). Zmiana bez wdrożenia kodu:
@@ -89,6 +101,8 @@ interface Env {
   // MIX-2409/MIX-2424 (A7): OPCJONALNY dodatek do config/audytHostyWlasne.json, lista po
   // przecinku. Brak albo pusta = sama lista z pliku; niepoprawny wpis = audyt odmawia (503).
   AUDYT_HOSTY_WLASNE_DOD?: string;
+  /** MIX-2447 (R2): '1' = podział wyniku (ogólny + audit_id); brak/inna wartość = pełny wynik. */
+  AUDIT_NA_ZYWO?: string;
   CACHE: KVNamespace;
   DB: D1Database;
 }
@@ -190,6 +204,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
     // Prefiks i historia wersji klucza: _shared/auditCache (wspólne z MIX-2194).
     const cacheKey = await auditCacheKey(normalizedUrl);
+    // Trafienie w cache (pełny wynik); odpowiedź (wynik ogólny + nowy id) powstaje po bloku 3 s,
+    // żeby zapis szczegółów w KV nie zjadał budżetu kroków przed PSI.
+    let trafienie: any = null;
 
     // Z4 (MIX-2410): Turnstile, cache, DNS i liczniki mają ŁĄCZNIE 3 s (PRE_PSI_LIMIT_MS);
     // zawieszony siteverify albo DoH = 503 po 3 s, nie czekanie. null = przejdź do pomiaru.
@@ -210,7 +227,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         // Cache: błąd odczytu = brak trafienia (dalej i tak obowiązują liczniki fail-closed).
         const cached = await kvGetJson<any>(env.CACHE, cacheKey);
         if (cached) {
-          return json({ status: 'success', source: 'cache', data: cached });
+          trafienie = cached;
+          return null;
         }
 
         // DNS przed licznikami: adres prywatny nie zużywa limitu, a PSI nie dostaje
@@ -242,6 +260,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       prePsiTimeout,
     );
     if (pre) return pre;
+    if (trafienie) return wydajWynikOgolny(env, trafienie, { source: 'cache' });
 
     // Silnik rownolegly: scrape + PSI + Places. allSettled: awaria jednego źródła
     // (DNS/TLS/403 od WAF przy scrape, timeout Places) nie zabija całego audytu —
@@ -295,12 +314,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     if (!psiData?.lighthouseResult) {
       const stale = await kvGetJson<any>(env.CACHE, cacheKey);
       if (stale?.client) {
-        return json({
-          status: 'success',
+        return wydajWynikOgolny(env, stale, {
           source: 'cache_stale',
           stale: true,
           notice: staleNotice(stale.client.generated_at),
-          data: stale,
         });
       }
       return json(
@@ -333,7 +350,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       else await put;
     }
 
-    return json({ status: 'success', data: auditResult, ...(partial ? { partial } : {}) });
+    return wydajWynikOgolny(env, auditResult, partial ? { partial } : {});
   } catch (err: unknown) {
     return serverError(err, 'audit/run_audit', {
       message: 'Nie udało się przeprowadzić audytu. Spróbuj ponownie za chwilę.',
@@ -357,6 +374,27 @@ function staleNotice(generatedAt: unknown): string {
     minute: '2-digit',
   });
   return `Wynik z ${when}, pomiar na żywo nie zdążył.`;
+}
+
+/**
+ * MIX-2447 (Z2): odpowiedź sukcesu = wynik ogólny + nowy identyfikator audytu; pełny wynik
+ * zapisany w KV pod identyfikatorem (24 h). Błąd zapisu KV nie zamienia gotowego wyniku w 500
+ * (fail-open jak cache) — `capture-lead` odda wtedy 404 i UI powie, że szczegóły wygasły.
+ */
+async function wydajWynikOgolny(
+  env: Pick<Env, 'CACHE' | 'AUDIT_NA_ZYWO'>,
+  pelny: unknown,
+  extra: Record<string, unknown>,
+): Promise<Response> {
+  // R2 (zasada ukrytej funkcji): flaga wyłączona = odpowiedź sprzed Z2 (pełny wynik, bez
+  // audit_id, bez zapisu szczegółów w KV) — dawny kreator dalej robi PDF i wysyła go mailem.
+  if (!audytNaZywoWlaczony(env)) return json({ status: 'success', ...extra, data: pelny });
+  const kv = env.CACHE;
+  const auditId = nowyIdAudytu();
+  if (!(await zapiszSzczegoly(kv, auditId, pelny))) {
+    console.error('[run_audit] szczegóły: zapis w KV nieudany');
+  }
+  return json({ status: 'success', ...extra, audit_id: auditId, data: wynikOgolny(pelny) });
 }
 
 function json(body: unknown, status = 200): Response {

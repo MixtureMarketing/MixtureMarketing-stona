@@ -17,6 +17,7 @@ import { resolve } from 'node:path';
 import { safeHttpUrl, sha256Hex } from '../_shared/security';
 import { AUDIT_CACHE_PREFIX, auditCacheKey } from '../_shared/auditCache';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
+import { zeSzczegolami } from '../../../tests/helpers/szczegolyAudytu';
 
 type Handler = (ctx: never) => Promise<Response>;
 
@@ -134,6 +135,9 @@ afterEach(() => {
 
 type KV = ReturnType<typeof createFakeKV>;
 
+/** R2 (MIX-2447): domyślnie flaga serwerowa wyłączona (produkcja); blok Z2 ustawia AUDIT_NA_ZYWO=1. */
+let envFlagi: Record<string, unknown> = {};
+
 async function run(
   kv: KV = createFakeKV(),
   body: Record<string, unknown> = {},
@@ -146,6 +150,7 @@ async function run(
       DB: {},
       TURNSTILE_SECRET: 'secret',
       AUDYT_HOSTY_WLASNE_DOD: 'wlasny-przyklad.example',
+      ...envFlagi,
       ...opts.env,
     },
     body: { url: 'https://firma.pl', companyName: 'Firma', captcha_token: 'good', ...body },
@@ -153,7 +158,9 @@ async function run(
   }) as { _waitUntil: Promise<unknown>[] };
   const res = await (onRequestPost as unknown as Handler)(ctx as never);
   await Promise.all(ctx._waitUntil);
-  return { res, json: await res.json(), kv };
+  // MIX-2447: ciało = wynik ogólny + audit_id; szczegóły pomiaru testy czytają z KV.
+  const cialo = await res.json();
+  return { res, json: zeSzczegolami(cialo, kv), cialo, kv };
 }
 
 const cachedKeys = (kv: KV) => [...kv.store.keys()].filter((k) => k.startsWith(AUDIT_CACHE_PREFIX));
@@ -1544,5 +1551,187 @@ describe('audit/run_audit — schema.org i ALT (MIX-2200)', () => {
     const kv = createFakeKV();
     await run(kv);
     expect(kv.store.has(oczekiwany)).toBe(true);
+  });
+});
+
+// ---- MIX-2447 (Z2, P1 = C): ciało run_audit = wynik ogólny + audit_id; szczegóły tylko w KV ----
+
+/** Klucze szczegółów (kategorie, poprawki, nagłówki, treść strony), które NIE mogą być w ciele. */
+const KLUCZE_SZCZEGOLOW = [
+  'metrics',
+  'scores',
+  'opportunities',
+  'tech',
+  'seo',
+  'content',
+  'social',
+  'security_headers',
+  'reputation',
+  'audit_results',
+  'screenshot',
+  'speed_score',
+];
+
+/** Wszystkie klucze obiektu JSON (rekurencyjnie). */
+function wszystkieKlucze(v: unknown, out = new Set<string>()): Set<string> {
+  if (v && typeof v === 'object') {
+    for (const [k, w] of Object.entries(v)) {
+      out.add(k);
+      wszystkieKlucze(w, out);
+    }
+  }
+  return out;
+}
+
+function oczekujTylkoWynikuOgolnego(cialo: Record<string, unknown>) {
+  const klucze = wszystkieKlucze(cialo);
+  for (const k of KLUCZE_SZCZEGOLOW) expect(klucze.has(k), `klucz ${k} w ciele`).toBe(false);
+  const client = (cialo.data as { client: Record<string, unknown> }).client;
+  for (const k of Object.keys(client)) {
+    expect(['url', 'generated_at', 'total_score', 'partial', 'unavailable']).toContain(k);
+  }
+  expect(Object.keys(cialo.data as object)).toEqual(['client']);
+  expect(String(cialo.audit_id)).toMatch(/^[0-9a-f]{64}$/);
+}
+
+describe('audit/run_audit — Z2: tylko wynik ogólny i audit_id (MIX-2447)', () => {
+  beforeEach(() => {
+    envFlagi = { AUDIT_NA_ZYWO: '1' };
+  });
+  afterEach(() => {
+    envFlagi = {};
+  });
+  it('(−) pomiar na żywo: ciało bez kategorii, poprawek i nagłówków; szczegóły w KV pod audit_id', async () => {
+    const { res, cialo, json, kv } = await run();
+    expect(res.status).toBe(200);
+    oczekujTylkoWynikuOgolnego(cialo);
+    expect(cialo.data.client.total_score).toEqual(expect.any(Number));
+    expect(cialo.data.client.url).toBe('https://firma.pl/');
+    // Bliźniak: pełny wynik jest — ale tylko w KV, pod kluczem z identyfikatora.
+    expect(kv.store.has(`audyt:szczegoly:${cialo.audit_id}`)).toBe(true);
+    expect(json.data.client.metrics.speed_score).toBe(91);
+    expect(json.data.client.metrics.scores).toBeDefined();
+    expect(json.data.client.total_score).toBe(cialo.data.client.total_score);
+  });
+
+  it('szczegóły zapisane w KV z TTL 24 h (86 400 s), osobno od cache wyniku (v9_live_)', async () => {
+    const kv = createFakeKV();
+    const opcje: Record<string, unknown> = {};
+    const { put } = kv;
+    kv.put = async (k: string, v: string, o?: unknown) => {
+      opcje[k] = o;
+      return put(k, v);
+    };
+    const { cialo } = await run(kv);
+    expect(opcje[`audyt:szczegoly:${cialo.audit_id}`]).toEqual({ expirationTtl: 86_400 });
+    expect(cachedKeys(kv)).toHaveLength(1);
+  });
+
+  it('(−) trafienie w cache: ciało też bez szczegółów, source=cache, nowy audit_id za każdym razem', async () => {
+    const kv = createFakeKV();
+    await seedCache(kv, CACHED);
+    const a = await run(kv, {}, { ip: '1.1.1.1' });
+    const b = await run(kv, {}, { ip: '1.1.1.2' });
+    for (const r of [a, b]) {
+      expect(r.res.status).toBe(200);
+      expect(r.cialo.source).toBe('cache');
+      oczekujTylkoWynikuOgolnego(r.cialo);
+      expect(r.cialo.data.client.total_score).toBe(77);
+      expect(r.json.data.client.metrics.speed_score).toBe(66);
+    }
+    expect(a.cialo.audit_id).not.toBe(b.cialo.audit_id);
+    expect(googleCalls()).toHaveLength(0);
+  });
+
+  it('(−) wynik z cache przy awarii PSI: ciało bez szczegółów, z oznaczeniem daty', async () => {
+    behaviour.psi = 'http500';
+    const { res, cialo } = await run(await kvStale(CACHED));
+    expect(res.status).toBe(200);
+    expect(cialo.stale).toBe(true);
+    oczekujTylkoWynikuOgolnego(cialo);
+    expect(cialo.data.client.generated_at).toBe('2026-11-03T10:15:00.000Z');
+  });
+
+  it('(−) wynik częściowy: ciało niesie partial/unavailable (T10), ale bez szczegółów', async () => {
+    behaviour.scrape = 'reject';
+    const { cialo, kv } = await run();
+    oczekujTylkoWynikuOgolnego(cialo);
+    expect(cialo.partial).toBe(true);
+    expect(cialo.data.client.unavailable).toEqual(['scrape']);
+    expect(kv.store.has(`audyt:szczegoly:${cialo.audit_id}`)).toBe(true);
+  });
+
+  it('(m5) audit_id: 64 znaki hex z crypto.getRandomValues (32 bajty), różny w każdym audycie', async () => {
+    const spy = vi.spyOn(crypto, 'getRandomValues');
+    const ids = new Set<string>();
+    for (let i = 0; i < 3; i += 1) {
+      const { cialo } = await run(createFakeKV(), {}, { ip: `2.2.2.${i}` });
+      expect(cialo.audit_id).toMatch(/^[0-9a-f]{64}$/);
+      ids.add(cialo.audit_id);
+    }
+    expect(ids.size).toBe(3);
+    const bufory = spy.mock.calls.map((c) => (c[0] as Uint8Array).byteLength);
+    expect(bufory.filter((n) => n >= 32).length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+// ---- R2 (MIX-2447, zasada ukrytej funkcji): flaga AUDIT_NA_ZYWO wyłączona = odpowiedź jak w e06fca7 ----
+
+const kluczeSzczegolowKV = (kv: KV) =>
+  [...kv.store.keys()].filter((k) => k.startsWith('audyt:szczegoly:'));
+
+describe('audit/run_audit — R2: flaga AUDIT_NA_ZYWO wyłączona, kontrakt sprzed Z2 (e06fca7)', () => {
+  it.each([undefined, '', '0', 'true', ' 1'])(
+    '(R2, −) flaga=%j, pomiar: ciało = { status, data: pełny wynik }, bez audit_id i bez wpisu szczegółów w KV',
+    async (flaga) => {
+      const { res, cialo, kv } = await run(createFakeKV(), {}, { env: { AUDIT_NA_ZYWO: flaga } });
+      expect(res.status).toBe(200);
+      expect(Object.keys(cialo).sort()).toEqual(['data', 'status']);
+      expect(cialo.status).toBe('success');
+      expect(cialo.data.client.metrics.speed_score).toBe(91);
+      expect(cialo.data.client.metrics.scores).toBeDefined();
+      expect(kluczeSzczegolowKV(kv)).toHaveLength(0);
+      // Pełny wynik w ciele = dokładnie to, co trafiło do cache wyniku (v9).
+      const [klucz] = cachedKeys(kv);
+      expect(cialo.data).toEqual(JSON.parse(kv.store.get(klucz) as string));
+    },
+  );
+
+  it('(R2) trafienie w cache: { status, source: "cache", data: wpis z cache } jak przed Z2', async () => {
+    const kv = createFakeKV();
+    await seedCache(kv, CACHED);
+    const { res, cialo } = await run(kv);
+    expect(res.status).toBe(200);
+    expect(cialo).toEqual({ status: 'success', source: 'cache', data: CACHED });
+    expect(kluczeSzczegolowKV(kv)).toHaveLength(0);
+  });
+
+  it('(R2) wynik z cache przy awarii PSI: pełny wpis z oznaczeniem stale/notice jak przed Z2', async () => {
+    behaviour.psi = 'http500';
+    const { res, cialo } = await run(await kvStale(CACHED));
+    expect(res.status).toBe(200);
+    expect(cialo).toEqual({
+      status: 'success',
+      source: 'cache_stale',
+      stale: true,
+      notice: expect.any(String),
+      data: CACHED,
+    });
+  });
+
+  it('(R2) wynik częściowy: pełny wynik + partial w ciele, bez audit_id', async () => {
+    behaviour.scrape = 'reject';
+    const { cialo } = await run();
+    expect(cialo.partial).toBe(true);
+    expect(cialo.audit_id).toBeUndefined();
+    expect(cialo.data.client.unavailable).toEqual(['scrape']);
+    expect(cialo.data.client.metrics).toBeDefined();
+  });
+
+  it('(R2) bliźniak: ta sama prośba z AUDIT_NA_ZYWO=1 → wynik ogólny + audit_id, szczegóły w KV', async () => {
+    const { cialo, kv } = await run(createFakeKV(), {}, { env: { AUDIT_NA_ZYWO: '1' } });
+    expect(String(cialo.audit_id)).toMatch(/^[0-9a-f]{64}$/);
+    expect(cialo.data.client.metrics).toBeUndefined();
+    expect(kluczeSzczegolowKV(kv)).toHaveLength(1);
   });
 });

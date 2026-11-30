@@ -37,6 +37,7 @@ vi.mock('../_shared/odpowiedzStrony', async (oryginal) => {
   };
 });
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
+import { zeSzczegolami } from '../../../tests/helpers/szczegolyAudytu';
 
 type Handler = (ctx: never) => Promise<Response>;
 
@@ -526,9 +527,10 @@ afterEach(() => {
 });
 
 async function run(url: string, env: Record<string, unknown> = {}) {
+  const kv = createFakeKV();
   const ctx = fnContext({
     env: {
-      CACHE: createFakeKV(),
+      CACHE: kv,
       GOOGLE_BACKEND_KEY: 'key',
       DB: {},
       TURNSTILE_SECRET: 'secret',
@@ -539,7 +541,8 @@ async function run(url: string, env: Record<string, unknown> = {}) {
   }) as { _waitUntil: Promise<unknown>[] };
   const res = await (onRequestPost as unknown as Handler)(ctx as never);
   await Promise.all(ctx._waitUntil);
-  return { res, json: await res.json() };
+  // MIX-2447: szczegóły (client.security_headers) z KV pod audit_id, nie z ciała odpowiedzi.
+  return { res, json: zeSzczegolami(await res.json(), kv) };
 }
 
 const celowe = () =>
