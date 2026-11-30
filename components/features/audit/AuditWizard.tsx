@@ -11,6 +11,8 @@ import { SITE_CONFIG } from '../../../config/site';
 import { reportError } from '../../../utils/errorReporter';
 import { trackEvent } from '../../../utils/analytics';
 import AuditPdfNotice from './AuditPdfNotice';
+import { createTokenPrefetch, type TokenPrefetch } from './auditTokenPrefetch';
+import { AUDIT_TURNSTILE_ACTION } from '../../../lib/audit/turnstileAction';
 import {
   readDeepLinkUrl,
   auditErrorMessage,
@@ -36,18 +38,31 @@ const AuditWizard: React.FC = () => {
   const [pdfDelivery, setPdfDelivery] = useState<PdfDelivery>({ state: 'idle' });
   // Niewidoczny Turnstile — serwer wymaga tokenu przed wysłaniem raportu mailem.
   const turnstileRef = useRef<TurnstileWidgetHandle | null>(null);
+  // Z4 (MIX-2410): token audytu pobierany w tle przy wpisywaniu adresu; po kliknięciu
+  // „Sprawdź” żądanie idzie od razu z gotowym tokenem.
+  // Tworzony leniwie w obsłudze zdarzeń (nie w renderze); jeden na montowanie kreatora.
+  const tokenPrefetchRef = useRef<TokenPrefetch | null>(null);
+  const tokenPrefetch = React.useCallback((): TokenPrefetch => {
+    if (!tokenPrefetchRef.current) {
+      tokenPrefetchRef.current = createTokenPrefetch(() => {
+        const handle = turnstileRef.current;
+        return handle ? handle.getToken() : Promise.reject(new Error('TURNSTILE_NOT_READY'));
+      });
+    }
+    return tokenPrefetchRef.current;
+  }, []);
+  const setUrlAndPrefetch = (value: string) => {
+    setUrl(value);
+    if (value.trim()) tokenPrefetch().prefetch();
+  };
 
   const startScanning = React.useCallback(
     async (targetUrl: string) => {
       setError(null);
-      // Turnstile jest jednorazowy: osobny token na audyt i osobny (getToken robi reset)
-      // na wysyłkę raportu. Brak tokenu = serwer odmówi (403), UI pokaże błąd.
-      let captchaToken: string | undefined;
-      try {
-        captchaToken = await turnstileRef.current?.getToken();
-      } catch (err) {
-        console.error('audit turnstile failed:', err);
-      }
+      // Turnstile jest jednorazowy: osobny token na audyt (gotowy z tła albo świeży) i osobny
+      // (getToken robi reset) na wysyłkę raportu. Brak tokenu = serwer odmówi (403), UI pokaże błąd.
+      const captchaToken = await tokenPrefetch().take();
+      if (!captchaToken) console.error('audit turnstile failed: brak tokenu');
       try {
         const data = await auditService.runAudit(targetUrl, companyName, captchaToken);
         setResult(data);
@@ -59,7 +74,7 @@ const AuditWizard: React.FC = () => {
         setStep('INPUT');
       }
     },
-    [companyName],
+    [companyName, tokenPrefetch],
   );
 
   useEffect(() => {
@@ -152,7 +167,12 @@ const AuditWizard: React.FC = () => {
       onFocusCapture={prepareCaptcha}
       onPointerDownCapture={prepareCaptcha}
     >
-      <TurnstileWidget ref={turnstileRef} siteKey={SITE_CONFIG.contact.turnstileSiteKey} defer />
+      <TurnstileWidget
+        ref={turnstileRef}
+        siteKey={SITE_CONFIG.contact.turnstileSiteKey}
+        action={AUDIT_TURNSTILE_ACTION}
+        defer
+      />
       <div className="absolute top-0 left-0 w-full h-[500px] bg-dark skew-y-3 origin-top-left z-0"></div>
       <Container className="relative z-10 py-12 flex-1 flex flex-col justify-center">
         {step === 'RESULT' && result?.notice && (
@@ -170,7 +190,7 @@ const AuditWizard: React.FC = () => {
           {step === 'INPUT' && (
             <AuditInputStep
               url={url}
-              setUrl={setUrl}
+              setUrl={setUrlAndPrefetch}
               companyName={companyName}
               setCompanyName={setCompanyName}
               onSubmit={handleUrlSubmit}
