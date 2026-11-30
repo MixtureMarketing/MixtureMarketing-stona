@@ -5,10 +5,18 @@ import {
   checkedHostname,
   ipLimitKey,
   isPublicIp,
+  ownHostsFor,
   parseIPv6,
   safePublicFetch,
   UnsafeUrlError,
 } from './publicUrl';
+
+// Pełna lista własnych hostów (MIX-2424: parametr obowiązkowy, bez wartości domyślnej).
+const OWN = (() => {
+  const r = ownHostsFor(undefined);
+  if (!r.ok) throw new Error(r.error);
+  return r.hosts;
+})();
 
 describe('isPublicIp', () => {
   it.each([
@@ -124,22 +132,22 @@ function dohFetch(map: Record<string, string[]>, status = 0) {
 describe('assertPublicUrl (DNS)', () => {
   it('host bez adresu → odmowa; publiczny → OK', async () => {
     const f = dohFetch({ 'a.pl': ['1.1.1.1'] });
-    await expect(assertPublicUrl('https://brak.pl/', f)).rejects.toThrow(/bez adresu/);
-    await expect(assertPublicUrl('https://a.pl/', f)).resolves.toBeInstanceOf(URL);
+    await expect(assertPublicUrl('https://brak.pl/', f, OWN)).rejects.toThrow(/bez adresu/);
+    await expect(assertPublicUrl('https://a.pl/', f, OWN)).resolves.toBeInstanceOf(URL);
   });
   it('status DNS SERVFAIL → odmowa', async () => {
     const f = dohFetch({ 'a.pl': ['1.1.1.1'] }, 2);
-    await expect(assertPublicUrl('https://a.pl/', f)).rejects.toThrow(UnsafeUrlError);
+    await expect(assertPublicUrl('https://a.pl/', f, OWN)).rejects.toThrow(UnsafeUrlError);
   });
   it('wyjątek sieci przy DNS → odmowa jako UnsafeUrlError', async () => {
     const f = vi.fn(async () => {
       throw new TypeError('network');
     });
-    await expect(assertPublicUrl('https://a.pl/', f)).rejects.toThrow(/DNS niedostępny/);
+    await expect(assertPublicUrl('https://a.pl/', f, OWN)).rejects.toThrow(/DNS niedostępny/);
   });
   it('literał IP nie odpytuje DNS', async () => {
     const f = dohFetch({});
-    await assertPublicUrl('http://1.1.1.1/', f);
+    await assertPublicUrl('http://1.1.1.1/', f, OWN);
     expect(f).not.toHaveBeenCalled();
   });
 });
@@ -153,7 +161,7 @@ describe('safePublicFetch', () => {
       expect(init?.redirect).toBe('manual');
       return new Response(null, { status: 304 });
     });
-    const res = await safePublicFetch('https://a.pl/', {}, f);
+    const res = await safePublicFetch('https://a.pl/', {}, f, OWN);
     expect(res.status).toBe(304);
   });
 });
@@ -210,14 +218,14 @@ describe('MIX-1395 (a) allowlista kształtu nazwy hosta przed DNS', () => {
 
   it('F1 odmowa zapada przed DNS; bliźniak z jedną kropką końcową idzie do DNS bez kropki', async () => {
     const f = dohFetch({ 'example.com': ['93.184.216.34'] });
-    await expect(assertPublicUrl('http://localhost../', f)).rejects.toThrow(
+    await expect(assertPublicUrl('http://localhost../', f, OWN)).rejects.toThrow(
       /pusta etykieta w nazwie hosta/,
     );
-    await expect(assertPublicUrl('http://example.com../', f)).rejects.toThrow(
+    await expect(assertPublicUrl('http://example.com../', f, OWN)).rejects.toThrow(
       /pusta etykieta w nazwie hosta/,
     );
     expect(f).not.toHaveBeenCalled();
-    await expect(assertPublicUrl('http://EXAMPLE.COM./', f)).resolves.toBeInstanceOf(URL);
+    await expect(assertPublicUrl('http://EXAMPLE.COM./', f, OWN)).resolves.toBeInstanceOf(URL);
     const names = f.mock.calls.map(([u]) => new URL(u).searchParams.get('name'));
     expect(names).toEqual(['example.com', 'example.com']);
   });
@@ -298,12 +306,12 @@ describe('MIX-1395 (a) allowlista kształtu nazwy hosta przed DNS', () => {
       }
       return new Response('ok');
     });
-    await expect(safePublicFetch('https://a.pl/', {}, f)).rejects.toThrow(
+    await expect(safePublicFetch('https://a.pl/', {}, f, OWN)).rejects.toThrow(
       /pusta etykieta w nazwie hosta/,
     );
     expect(fetched).toEqual(['https://a.pl/']);
     fetched.length = 0;
-    const res = await safePublicFetch('https://c.pl/', {}, f);
+    const res = await safePublicFetch('https://c.pl/', {}, f, OWN);
     expect(res.status).toBe(200);
     expect(fetched).toEqual(['https://c.pl/', 'https://b.pl./y']);
   });

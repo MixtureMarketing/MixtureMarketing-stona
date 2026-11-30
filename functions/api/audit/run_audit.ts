@@ -17,8 +17,10 @@
  * MIX-2411: 3/h) + dzienny budżet (fail-closed)
  * → audyt. Parametr `force` (pomijał cache) usunięty — ignorowany. Scrape idzie za
  * przekierowaniami ręcznie, każdy skok sprawdzany allowlistą (_shared/publicUrl).
- * MIX-2409: przed tym wszystkim lista własnych hostów (OWN_HOSTS + AUDYT_HOSTY_WLASNE_DOD);
- * brak zmiennej = 503 bez żadnego żądania i bez KV. Własny host (także w przekierowaniu) = 400.
+ * MIX-2409/MIX-2424: przed tym wszystkim lista własnych hostów (OWN_HOSTS + plik
+ * config/audytHostyWlasne.json w paczce funkcji + opcjonalna AUDYT_HOSTY_WLASNE_DOD); brak
+ * zmiennej = sama lista z kodu i pliku; niepoprawny wpis (plik albo zmienna) = 503 bez żądań i KV.
+ * Własny host (także w przekierowaniu) = 400.
  */
 
 import { safeHttpUrl } from '../_shared/security';
@@ -31,7 +33,8 @@ import {
   assertNotOwnHost,
   assertPublicUrl,
   assertUrlShape,
-  ownHostsFromEnv,
+  ownHostsFor,
+  type OwnHostList,
   safePublicFetch,
 } from '../_shared/publicUrl';
 
@@ -62,8 +65,8 @@ interface Env {
   TURNSTILE_SECRET?: string;
   AUDIT_DAILY_BUDGET?: string;
   AUDIT_HOST_LIMIT?: string;
-  // MIX-2409 (A7): dodatkowe własne hosty, lista po przecinku (panel Pages; lokalnie
-  // wrangler.toml [vars]). Brak, pusta albo bez poprawnego wpisu = audyt odmawia (503).
+  // MIX-2409/MIX-2424 (A7): OPCJONALNY dodatek do config/audytHostyWlasne.json, lista po
+  // przecinku. Brak albo pusta = sama lista z pliku; niepoprawny wpis = audyt odmawia (503).
   AUDYT_HOSTY_WLASNE_DOD?: string;
   CACHE: KVNamespace;
   DB: D1Database;
@@ -124,16 +127,18 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
 
   try {
-    // A7 (MIX-2409): pełna lista własnych hostów (OWN_HOSTS + AUDYT_HOSTY_WLASNE_DOD).
-    // Fail-closed przed czymkolwiek innym: bez niej 0 żądań (Turnstile, DNS, scrape, PSI) i 0 KV.
-    const ownHosts = ownHostsFromEnv(env.AUDYT_HOSTY_WLASNE_DOD);
-    if (!ownHosts) {
-      console.error('[gate:audit-run] odmowa 503: brak AUDYT_HOSTY_WLASNE_DOD (konfiguracja)');
+    // A7 (MIX-2409, MIX-2424): pełna lista własnych hostów (OWN_HOSTS + plik w paczce +
+    // opcjonalna zmienna). Brak zmiennej to NIE błąd. Niepoprawny wpis = fail-closed przed
+    // czymkolwiek innym: 0 żądań (Turnstile, DNS, scrape, PSI) i 0 KV.
+    const own = ownHostsFor(env.AUDYT_HOSTY_WLASNE_DOD);
+    if (!own.ok) {
+      console.error(`[gate:audit-run] odmowa 503: lista własnych hostów: ${own.error}`);
       return json(
         { status: 'error', message: 'Audyt jest chwilowo niedostępny. Spróbuj później.' },
         503,
       );
     }
+    const ownHosts = own.hosts;
 
     const input = (await request.json()) as {
       url: string;
@@ -397,7 +402,7 @@ interface ScrapeResult {
 /**
  * Streaming scraper (HTMLRewriter) — jeden przebieg po HTML.
  */
-async function scrapePage(url: string, ownHosts: readonly string[]): Promise<ScrapeResult> {
+async function scrapePage(url: string, ownHosts: OwnHostList): Promise<ScrapeResult> {
   // Każdy skok (adres i przekierowania) sprawdzany allowlistą i listą własnych hostów (A7);
   // limit przekierowań.
   const response = await safePublicFetch(

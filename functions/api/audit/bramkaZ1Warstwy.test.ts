@@ -1,4 +1,4 @@
-// MIX-2409 r2 (A7, druga warstwa): pełna lista własnych hostów (OWN_HOSTS +
+// MIX-2409 r2 (A7, druga warstwa): pełna lista własnych hostów (OWN_HOSTS + plik config +
 // AUDYT_HOSTY_WLASNE_DOD) jedzie także do kontroli DNS (assertPublicUrl) w run_audit, nie tylko
 // do bramki przed Turnstile. Bramka wcześniej odrzuca ten sam adres z tą samą listą, więc
 // zachowania z zewnątrz nie widać — dlatego szpieg na wywołaniu (zabija mutant „DNS bez listy”).

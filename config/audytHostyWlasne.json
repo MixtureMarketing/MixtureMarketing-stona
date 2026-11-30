@@ -1,0 +1,4 @@
+{
+  "_opis": "MIX-2424 (A7, MIX-2409): dodatkowe WŁASNE hosty, których publiczny audyt (/api/audit/run_audit) nie mierzy, także jako cel przekierowania; poddomeny też odrzucone. Plik leży poza functions/ (strażnik tests/archiwumCrm.test.ts), a funkcja go importuje, więc wchodzi do paczki funkcji przy każdym wgraniu. Wpis = sama nazwa hosta (bez *, schematu, portu, ścieżki). Niepoprawny wpis = audyt odpowiada 503 (fail-closed), nie jest pomijany.",
+  "hosty": ["mixture-crm.pages.dev", "mixturemarketing.cloudflareaccess.com"]
+}

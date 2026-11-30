@@ -9,6 +9,8 @@
 // (DNS rebinding); środowisko Workers i tak nie ma dostępu do sieci prywatnej operatora.
 // Bez handlerów → nie tworzy trasy.
 
+import AUDYT_HOSTY_WLASNE from '../../../config/audytHostyWlasne.json';
+
 export const MAX_REDIRECTS = 3;
 const ALLOWED_PORTS = new Set(['', '80', '443']);
 const DOH_URL = 'https://cloudflare-dns.com/dns-query';
@@ -25,22 +27,26 @@ const MAX_HOST_LEN = 253;
 // przy każdym skoku przekierowania, run_audit także przed Turnstile (0 żądań przy odmowie).
 // Porównanie po checkedHostname: małe litery, bez kropki końcowej; IDN i znaki pełnej
 // szerokości parser URL zamienia wcześniej na ASCII.
-// Runda 2: pozostałe własne hosty (m.in. dawny CRM i strona logowania Cloudflare Access) nie
-// mogą stać w functions/ (strażnik tests/archiwumCrm.test.ts), więc przychodzą ze zmiennej
-// AUDYT_HOSTY_WLASNE_DOD (panel Pages; lokalnie wrangler.toml [vars]). ownHostsFromEnv łączy
-// je z OWN_HOSTS; lista jedzie parametrem (bez globalnego stanu modułu) do każdej kontroli.
+// Runda 2 / MIX-2424: pozostałe własne hosty (m.in. dawny CRM i strona logowania Cloudflare
+// Access) nie mogą stać w functions/ (strażnik tests/archiwumCrm.test.ts), więc leżą w
+// config/audytHostyWlasne.json. Import wyżej wciąga plik do paczki funkcji przy budowie
+// (esbuild w `wrangler pages deploy`), więc lista działa bez żadnej zmiennej w panelu.
+// Zmienna AUDYT_HOSTY_WLASNE_DOD zostaje OPCJONALNYM dodatkiem (brak = sama lista z pliku).
+// ownHostsFor łączy OWN_HOSTS + plik + zmienną; lista jedzie parametrem do każdej kontroli.
 export const OWN_HOSTS: readonly string[] = Object.freeze([
   'mixturemarketing.pl',
   'mixturemarketing-stona.pages.dev',
 ]);
 
 // Wpis listy dodatkowej: sama nazwa hosta. Gwiazdka, schemat, port, ścieżka, zapytanie,
-// fragment, dane logowania, ukośnik odwrotny, spacja, %, nawias = wpis pominięty.
+// fragment, dane logowania, ukośnik odwrotny, spacja, %, nawias = wpis niepoprawny.
 const EXTRA_HOST_FORBIDDEN = /[*/:@?#\\\s%[\]]/;
+const CONFIG_NAME = 'config/audytHostyWlasne.json';
+const ENV_NAME = 'AUDYT_HOSTY_WLASNE_DOD';
 
 /**
- * Jeden wpis AUDYT_HOSTY_WLASNE_DOD → nazwa w tej samej postaci co checkedHostname (małe
- * litery, bez kropki końcowej, IDN w punycode przez parser URL) albo null (wpis pominięty).
+ * Jeden wpis listy dodatkowej → nazwa w tej samej postaci co checkedHostname (małe litery,
+ * bez kropki końcowej, IDN w punycode przez parser URL) albo null (wpis niepoprawny).
  * Co najmniej dwie etykiety (sam sufiks typu `dev` to błąd konfiguracji, nie host).
  */
 export function normalizeOwnHost(entry: string): string | null {
@@ -62,29 +68,66 @@ export function normalizeOwnHost(entry: string): string | null {
   return host;
 }
 
-/**
- * OWN_HOSTS + poprawne wpisy AUDYT_HOSTY_WLASNE_DOD (lista po przecinku), bez powtórzeń.
- * Fail-closed: zmienna nie-tekst, pusta albo bez ANI JEDNEGO poprawnego wpisu = null — audyt
- * wtedy odmawia (konfiguracja produkcji niepełna, nie wiemy, których hostów nie wolno mierzyć).
- */
-export function ownHostsFromEnv(raw: unknown): readonly string[] | null {
-  if (typeof raw !== 'string') return null;
-  const extra: string[] = [];
-  for (const part of raw.split(',')) {
-    const host = normalizeOwnHost(part);
-    if (host && !extra.includes(host)) extra.push(host);
+// K3 (MIX-2424): pełną listę tworzy WYŁĄCZNIE ownHostsFor. Typ z marką (kompilator) i rejestr
+// list (w czasie działania): kontrola z gołą tablicą, samymi OWN_HOSTS albo bez listy rzuca
+// UnsafeUrlError, więc nikt nie ominie listy z pliku ani zmiennej. Bez wartości domyślnych.
+declare const OWN_HOST_LIST: unique symbol;
+export type OwnHostList = readonly string[] & { readonly [OWN_HOST_LIST]: true };
+const FULL_LISTS = new WeakSet<readonly string[]>();
+
+export type OwnHostsResult = { ok: true; hosts: OwnHostList } | { ok: false; error: string };
+
+/** Wpisy jednego źródła; pierwszy niepoprawny = komunikat błędu (fail-closed, nie pomijamy). */
+function parseOwnEntries(source: string, entries: readonly unknown[]): string[] | string {
+  const out: string[] = [];
+  for (const entry of entries) {
+    const host = typeof entry === 'string' ? normalizeOwnHost(entry) : null;
+    if (!host) return `${source}: niepoprawny wpis ${String(JSON.stringify(entry)).slice(0, 80)}`;
+    if (!out.includes(host)) out.push(host);
   }
-  if (extra.length === 0) return null;
-  return Object.freeze([...OWN_HOSTS, ...extra.filter((h) => !OWN_HOSTS.includes(h))]);
+  return out;
+}
+
+/**
+ * Pełna lista własnych hostów: OWN_HOSTS + config/audytHostyWlasne.json (w paczce funkcji) +
+ * opcjonalna zmienna AUDYT_HOSTY_WLASNE_DOD (lista po przecinku), bez powtórzeń.
+ * Brak zmiennej albo pusta = kod + plik (ok, bez 503). Fail-closed (ok: false → audyt 503):
+ * plik bez niepustej tablicy `hosty`, niepoprawny wpis w pliku, zmienna nie-tekst, niepoprawny
+ * albo pusty wpis w zmiennej (także przecinek na końcu).
+ */
+export function ownHostsFor(envRaw: unknown): OwnHostsResult {
+  const cfg = (AUDYT_HOSTY_WLASNE as { hosty?: unknown }).hosty;
+  if (!Array.isArray(cfg) || cfg.length === 0) {
+    return { ok: false, error: `${CONFIG_NAME}: brak niepustej tablicy "hosty"` };
+  }
+  const fromConfig = parseOwnEntries(CONFIG_NAME, cfg);
+  if (typeof fromConfig === 'string') return { ok: false, error: fromConfig };
+  let fromEnv: string[] = [];
+  if (envRaw !== undefined && envRaw !== null) {
+    if (typeof envRaw !== 'string') return { ok: false, error: `${ENV_NAME}: nie jest tekstem` };
+    if (envRaw.trim() !== '') {
+      const parsed = parseOwnEntries(ENV_NAME, envRaw.split(','));
+      if (typeof parsed === 'string') return { ok: false, error: parsed };
+      fromEnv = parsed;
+    }
+  }
+  const all: string[] = [...OWN_HOSTS];
+  for (const host of [...fromConfig, ...fromEnv]) if (!all.includes(host)) all.push(host);
+  const hosts = Object.freeze(all);
+  FULL_LISTS.add(hosts);
+  return { ok: true, hosts: hosts as OwnHostList };
 }
 
 /** true, gdy host (po checkedHostname) to host z listy albo jego poddomena. */
-export function isOwnHost(host: string, own: readonly string[] = OWN_HOSTS): boolean {
+export function isOwnHost(host: string, own: OwnHostList): boolean {
+  if (!Array.isArray(own) || !FULL_LISTS.has(own)) {
+    throw new UnsafeUrlError('brak pełnej listy własnych hostów');
+  }
   return own.some((o) => host === o || host.endsWith(`.${o}`));
 }
 
 /** A7: odmowa (UnsafeUrlError „własny host”) dla hosta z listy i jego poddomen. */
-export function assertNotOwnHost(u: URL, own: readonly string[] = OWN_HOSTS): void {
+export function assertNotOwnHost(u: URL, own: OwnHostList): void {
   if (isOwnHost(checkedHostname(u.hostname), own)) throw new UnsafeUrlError('własny host');
 }
 
@@ -304,13 +347,9 @@ export async function assertPublicHost(host: string, f: FetchLike = fetch): Prom
 
 /**
  * Pełna kontrola jednego adresu: kształt + własne hosty (`own`, A7) + (dla nazw) DNS.
- * run_audit podaje listę z ownHostsFromEnv; domyślnie same OWN_HOSTS.
+ * `own` obowiązkowe: lista z ownHostsFor (K3 MIX-2424, bez wartości domyślnej).
  */
-export async function assertPublicUrl(
-  raw: string,
-  f: FetchLike = fetch,
-  own: readonly string[] = OWN_HOSTS,
-): Promise<URL> {
+export async function assertPublicUrl(raw: string, f: FetchLike, own: OwnHostList): Promise<URL> {
   const u = assertUrlShape(raw);
   assertNotOwnHost(u, own);
   const host = checkedHostname(u.hostname);
@@ -325,9 +364,9 @@ export async function assertPublicUrl(
  */
 export async function safePublicFetch(
   raw: string,
-  init: RequestInit = {},
-  f: FetchLike = fetch,
-  own: readonly string[] = OWN_HOSTS,
+  init: RequestInit,
+  f: FetchLike,
+  own: OwnHostList,
 ): Promise<Response> {
   let current = raw;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
