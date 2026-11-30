@@ -1,7 +1,12 @@
 // services/auditService.ts
 import { AuditError, czytajStrumienAudytu, wynikZCiala, type KrokAudytu } from './auditStrumien';
 
-export { AuditError, czytajStrumienAudytu, type KrokAudytu, type KrokAudytuId } from './auditStrumien';
+export {
+  AuditError,
+  czytajStrumienAudytu,
+  type KrokAudytu,
+  type KrokAudytuId,
+} from './auditStrumien';
 
 const API_URL = '/api/audit/run_audit';
 const CAPTURE_URL = '/api/audit/capture-lead';

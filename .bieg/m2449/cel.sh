@@ -3,7 +3,7 @@
 ( [ -d node_modules ] || PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error ) >/dev/null 2>&1 || exit 70
 ZM="components/features/audit/AuditWizard.tsx components/features/audit/steps/AuditPostep.tsx services/auditService.ts functions/api/audit/run_audit.ts services/auditStrumien.ts"
 TS="functions/api/audit/strumienZ7.test.ts tests/components/auditPostepZ7.test.tsx functions/api/audit/run_audit.test.ts tests/components/auditWizardZ2.test.tsx"
-if [ "${1:-}" = "--fmt" ]; then npx prettier --write $ZM $TS .bieg/m2449/*.sh >/dev/null; git diff --stat; fi
+
 npx tsc --noEmit -p tsconfig.json; echo TSC_ROOT_RC=$?
 npx tsc --noEmit -p functions/tsconfig.json; echo TSC_FN_RC=$?
 npx eslint --max-warnings 0 $ZM $TS; echo ESLINT_RC=$?

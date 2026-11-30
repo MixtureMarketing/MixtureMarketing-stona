@@ -30,7 +30,11 @@ const KROKI_AUDYTU: readonly string[] = ['pre_psi', 'html', 'psi', 'maps', 'scor
 const STATUSY_KROKU: readonly string[] = ['ok', 'error', 'skipped'];
 
 /** Ciało sukcesu run_audit (JSON albo linia końcowa strumienia) → wynik ogólny dla UI. */
-export function wynikZCiala(json: { data?: unknown; notice?: unknown; audit_id?: unknown }): AuditOgolny {
+export function wynikZCiala(json: {
+  data?: unknown;
+  notice?: unknown;
+  audit_id?: unknown;
+}): AuditOgolny {
   const out: AuditOgolny = { ...(json.data as AuditOgolny) };
   if (typeof json.notice === 'string') out.notice = json.notice;
   if (typeof json.audit_id === 'string') out.audit_id = json.audit_id;
