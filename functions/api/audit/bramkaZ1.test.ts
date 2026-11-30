@@ -32,6 +32,9 @@ const OWN = full();
 type Handler = (ctx: never) => Promise<Response>;
 type KV = ReturnType<typeof createFakeKV>;
 
+// MIX-2437 (A10): scrape przyjmuje tylko text/html — atrapa strony wysyła ten nagłówek jak prawdziwa strona.
+const HTML_CT = { 'content-type': 'text/html; charset=utf-8' };
+
 class HTMLRewriterStub {
   on() {
     return this;
@@ -74,7 +77,7 @@ beforeEach(() => {
         headers: p.location ? { location: p.location } : {},
       });
     }
-    return new Response('<html><title>Firma</title></html>', { status: 200 });
+    return new Response('<html><title>Firma</title></html>', { status: 200, headers: HTML_CT });
   });
   vi.stubGlobal('fetch', fetchMock);
   vi.stubGlobal('HTMLRewriter', HTMLRewriterStub);
