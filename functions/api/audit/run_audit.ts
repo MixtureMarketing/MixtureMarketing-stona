@@ -59,7 +59,12 @@ import {
   ocenPrzekierowanie,
   sprawdzPrzekierowanieHttps,
 } from './_naglowkiBezpieczenstwa';
-import { nowyIdAudytu, wynikOgolny, zapiszSzczegoly } from './_szczegolyAudytu';
+import {
+  audytNaZywoWlaczony,
+  nowyIdAudytu,
+  wynikOgolny,
+  zapiszSzczegoly,
+} from './_szczegolyAudytu';
 
 const LIVE_AUDITS_PER_HOUR = 10;
 // Domyślny dzienny budżet audytów na żywo (wszystkie IP). Zmiana bez wdrożenia kodu:
@@ -96,6 +101,8 @@ interface Env {
   // MIX-2409/MIX-2424 (A7): OPCJONALNY dodatek do config/audytHostyWlasne.json, lista po
   // przecinku. Brak albo pusta = sama lista z pliku; niepoprawny wpis = audyt odmawia (503).
   AUDYT_HOSTY_WLASNE_DOD?: string;
+  /** MIX-2447 (R2): '1' = podział wyniku (ogólny + audit_id); brak/inna wartość = pełny wynik. */
+  AUDIT_NA_ZYWO?: string;
   CACHE: KVNamespace;
   DB: D1Database;
 }
@@ -253,7 +260,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       prePsiTimeout,
     );
     if (pre) return pre;
-    if (trafienie) return wydajWynikOgolny(env.CACHE, trafienie, { source: 'cache' });
+    if (trafienie) return wydajWynikOgolny(env, trafienie, { source: 'cache' });
 
     // Silnik rownolegly: scrape + PSI + Places. allSettled: awaria jednego źródła
     // (DNS/TLS/403 od WAF przy scrape, timeout Places) nie zabija całego audytu —
@@ -307,7 +314,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     if (!psiData?.lighthouseResult) {
       const stale = await kvGetJson<any>(env.CACHE, cacheKey);
       if (stale?.client) {
-        return wydajWynikOgolny(env.CACHE, stale, {
+        return wydajWynikOgolny(env, stale, {
           source: 'cache_stale',
           stale: true,
           notice: staleNotice(stale.client.generated_at),
@@ -343,7 +350,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       else await put;
     }
 
-    return wydajWynikOgolny(env.CACHE, auditResult, partial ? { partial } : {});
+    return wydajWynikOgolny(env, auditResult, partial ? { partial } : {});
   } catch (err: unknown) {
     return serverError(err, 'audit/run_audit', {
       message: 'Nie udało się przeprowadzić audytu. Spróbuj ponownie za chwilę.',
@@ -375,10 +382,14 @@ function staleNotice(generatedAt: unknown): string {
  * (fail-open jak cache) — `capture-lead` odda wtedy 404 i UI powie, że szczegóły wygasły.
  */
 async function wydajWynikOgolny(
-  kv: KVNamespace | undefined,
+  env: Pick<Env, 'CACHE' | 'AUDIT_NA_ZYWO'>,
   pelny: unknown,
   extra: Record<string, unknown>,
 ): Promise<Response> {
+  // R2 (zasada ukrytej funkcji): flaga wyłączona = odpowiedź sprzed Z2 (pełny wynik, bez
+  // audit_id, bez zapisu szczegółów w KV) — dawny kreator dalej robi PDF i wysyła go mailem.
+  if (!audytNaZywoWlaczony(env)) return json({ status: 'success', ...extra, data: pelny });
+  const kv = env.CACHE;
   const auditId = nowyIdAudytu();
   if (!(await zapiszSzczegoly(kv, auditId, pelny))) {
     console.error('[run_audit] szczegóły: zapis w KV nieudany');

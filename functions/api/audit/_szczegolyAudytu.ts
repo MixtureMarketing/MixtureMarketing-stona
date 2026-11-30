@@ -32,6 +32,14 @@ export function poprawnyIdAudytu(v: unknown): v is string {
   return typeof v === 'string' && ID_AUDYTU_RE.test(v);
 }
 
+/**
+ * R2 (MIX-2447, zasada ukrytej funkcji): podział wyniku działa WYŁĄCZNIE przy zmiennej Pages
+ * `AUDIT_NA_ZYWO` równej dokładnie „1” (Preview). Brak albo inna wartość (produkcja dziś) =
+ * zachowanie sprzed Z2: run_audit oddaje pełny wynik, capture-lead dawny przepływ z PDF.
+ */
+export const audytNaZywoWlaczony = (env: { AUDIT_NA_ZYWO?: string }): boolean =>
+  env.AUDIT_NA_ZYWO === '1';
+
 export const kluczSzczegolow = (id: string) => `${SZCZEGOLY_PREFIX}${id}`;
 
 /**

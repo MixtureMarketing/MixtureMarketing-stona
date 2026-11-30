@@ -61,8 +61,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function srodowisko(opcje: { secret?: string } = {}) {
-  const { DB, db } = d1Sqlite(MIGRACJE_WEJSC);
+/** R2: domyślnie flaga serwerowa AUDIT_NA_ZYWO=1 (Preview); `flaga` podmienia wartość (undefined = brak). */
+function srodowisko(
+  opcje: { secret?: string; flaga?: string | undefined; bez0011?: boolean } = {},
+) {
+  const migracje = opcje.bez0011
+    ? MIGRACJE_WEJSC.filter((m) => !m.startsWith('0011'))
+    : MIGRACJE_WEJSC;
+  const { DB, db } = d1Sqlite(migracje);
   const kv = createFakeKV();
   const env = {
     DB,
@@ -70,6 +76,7 @@ function srodowisko(opcje: { secret?: string } = {}) {
     RESEND_API_KEY: 're_test',
     NOTIFY_EMAIL: 'agencja@example.com',
     TURNSTILE_SECRET: opcje.secret ?? 'secret',
+    AUDIT_NA_ZYWO: 'flaga' in opcje ? opcje.flaga : '1',
   };
   return { env, db, kv };
 }
@@ -352,5 +359,80 @@ describe('capture-lead Z2 — tryb testowy Turnstile (MIX-1934) spójnie z Z2', 
     });
     expect(res.status).toBe(404);
     expect(cialo.data).toBeUndefined();
+  });
+});
+
+// ---- R2 (MIX-2447, zasada ukrytej funkcji): flaga AUDIT_NA_ZYWO wyłączona = przepływ sprzed Z2 ----
+
+describe('capture-lead R2 — flaga AUDIT_NA_ZYWO wyłączona: zachowanie jak w e06fca7', () => {
+  const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]); // "%PDF-1.4"
+
+  function zPdf(pola: Record<string, string>): FormData {
+    const fd = zgloszenie(pola);
+    fd.append('pdf', new Blob([PDF]), 'audyt_mixture.pdf');
+    return fd;
+  }
+
+  it.each([undefined, '', '0', 'true', 'tak', ' 1'])(
+    '(R2, −) flaga=%j: audit_id, telefon i zgoda pominięte; bez `data`, zapis jak przed Z2',
+    async (flaga) => {
+      const { env, kv, db } = srodowisko({ flaga });
+      const id = await audyt(kv);
+      const { res, cialo } = await wyslij(
+        env,
+        zgloszenie({ audit_id: id, phone: '+48 600 100 200', marketing_consent: '1' }),
+      );
+      expect(res.status).toBe(200);
+      expect(Object.keys(cialo).sort()).toEqual(['id', 'status']);
+      expect(cialo.data).toBeUndefined();
+      const [w] = wiersze(db);
+      expect(w.email).toBe('jan@firma.pl');
+      expect(w.phone).toBeNull();
+      expect(w.marketing_consent).toBe(0);
+      expect(w.marketing_consent_at).toBeNull();
+      expect(w.marketing_consent_text_hash).toBeNull();
+      expect(w.website_retain_until).toBeNull();
+      expect(w.website).toBe('https://firma.pl/');
+    },
+  );
+
+  it('(R2-2) flaga wył., baza BEZ migracji 0011: dawny kreator zapisuje leada i wysyła PDF (2 maile)', async () => {
+    const { env, db } = srodowisko({ flaga: undefined, bez0011: true });
+    const { res, cialo } = await wyslij(env, zPdf({}));
+    expect(res.status).toBe(200);
+    expect(cialo.status).toBe('success');
+    const rows = db.prepare('SELECT email, website, source FROM leads').all();
+    expect(rows).toEqual([
+      { email: 'jan@firma.pl', website: 'https://firma.pl/', source: 'audit' },
+    ]);
+    expect(emaile).toHaveLength(2);
+    expect(emaile.every((m) => m.includes('audyt_mixture.pdf'))).toBe(true);
+  });
+
+  it('(R2-2) flaga wył., baza Z migracją 0011: dawny kreator działa tak samo (PDF, 2 maile)', async () => {
+    const { env, db } = srodowisko({ flaga: undefined });
+    const { res } = await wyslij(env, zPdf({}));
+    expect(res.status).toBe(200);
+    expect(wiersze(db)).toHaveLength(1);
+    expect(emaile).toHaveLength(2);
+  });
+
+  it('(R2, −) flaga wył.: zły kształt audit_id i zły telefon NIE dają 400 (pola nieznane jak przed Z2)', async () => {
+    const { env } = srodowisko({ flaga: undefined });
+    const { res, cialo } = await wyslij(env, zgloszenie({ audit_id: 'xyz', phone: 'abc' }));
+    expect(res.status).toBe(200);
+    expect(cialo.data).toBeUndefined();
+    // Bliźniak: przy fladze włączonej ten sam formularz = 400.
+    const wl = srodowisko();
+    expect((await wyslij(wl.env, zgloszenie({ audit_id: 'xyz' }))).res.status).toBe(400);
+  });
+
+  it('(R2) flaga wył., nieznany audit_id → 200 bez szczegółów (brak bramki 404); flaga wł. → 404', async () => {
+    const wyl = srodowisko({ flaga: undefined });
+    const a = await wyslij(wyl.env, zgloszenie({ audit_id: nowyIdAudytu() }));
+    expect(a.res.status).toBe(200);
+    const wl = srodowisko();
+    const b = await wyslij(wl.env, zgloszenie({ audit_id: nowyIdAudytu() }));
+    expect(b.res.status).toBe(404);
   });
 });

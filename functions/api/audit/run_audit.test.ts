@@ -135,6 +135,9 @@ afterEach(() => {
 
 type KV = ReturnType<typeof createFakeKV>;
 
+/** R2 (MIX-2447): domyślnie flaga serwerowa wyłączona (produkcja); blok Z2 ustawia AUDIT_NA_ZYWO=1. */
+let envFlagi: Record<string, unknown> = {};
+
 async function run(
   kv: KV = createFakeKV(),
   body: Record<string, unknown> = {},
@@ -147,6 +150,7 @@ async function run(
       DB: {},
       TURNSTILE_SECRET: 'secret',
       AUDYT_HOSTY_WLASNE_DOD: 'wlasny-przyklad.example',
+      ...envFlagi,
       ...opts.env,
     },
     body: { url: 'https://firma.pl', companyName: 'Firma', captcha_token: 'good', ...body },
@@ -1591,6 +1595,12 @@ function oczekujTylkoWynikuOgolnego(cialo: Record<string, unknown>) {
 }
 
 describe('audit/run_audit — Z2: tylko wynik ogólny i audit_id (MIX-2447)', () => {
+  beforeEach(() => {
+    envFlagi = { AUDIT_NA_ZYWO: '1' };
+  });
+  afterEach(() => {
+    envFlagi = {};
+  });
   it('(−) pomiar na żywo: ciało bez kategorii, poprawek i nagłówków; szczegóły w KV pod audit_id', async () => {
     const { res, cialo, json, kv } = await run();
     expect(res.status).toBe(200);
@@ -1662,5 +1672,66 @@ describe('audit/run_audit — Z2: tylko wynik ogólny i audit_id (MIX-2447)', ()
     expect(ids.size).toBe(3);
     const bufory = spy.mock.calls.map((c) => (c[0] as Uint8Array).byteLength);
     expect(bufory.filter((n) => n >= 32).length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+// ---- R2 (MIX-2447, zasada ukrytej funkcji): flaga AUDIT_NA_ZYWO wyłączona = odpowiedź jak w e06fca7 ----
+
+const kluczeSzczegolowKV = (kv: KV) =>
+  [...kv.store.keys()].filter((k) => k.startsWith('audyt:szczegoly:'));
+
+describe('audit/run_audit — R2: flaga AUDIT_NA_ZYWO wyłączona, kontrakt sprzed Z2 (e06fca7)', () => {
+  it.each([undefined, '', '0', 'true', ' 1'])(
+    '(R2, −) flaga=%j, pomiar: ciało = { status, data: pełny wynik }, bez audit_id i bez wpisu szczegółów w KV',
+    async (flaga) => {
+      const { res, cialo, kv } = await run(createFakeKV(), {}, { env: { AUDIT_NA_ZYWO: flaga } });
+      expect(res.status).toBe(200);
+      expect(Object.keys(cialo).sort()).toEqual(['data', 'status']);
+      expect(cialo.status).toBe('success');
+      expect(cialo.data.client.metrics.speed_score).toBe(91);
+      expect(cialo.data.client.metrics.scores).toBeDefined();
+      expect(kluczeSzczegolowKV(kv)).toHaveLength(0);
+      // Pełny wynik w ciele = dokładnie to, co trafiło do cache wyniku (v9).
+      const [klucz] = cachedKeys(kv);
+      expect(cialo.data).toEqual(JSON.parse(kv.store.get(klucz) as string));
+    },
+  );
+
+  it('(R2) trafienie w cache: { status, source: "cache", data: wpis z cache } jak przed Z2', async () => {
+    const kv = createFakeKV();
+    await seedCache(kv, CACHED);
+    const { res, cialo } = await run(kv);
+    expect(res.status).toBe(200);
+    expect(cialo).toEqual({ status: 'success', source: 'cache', data: CACHED });
+    expect(kluczeSzczegolowKV(kv)).toHaveLength(0);
+  });
+
+  it('(R2) wynik z cache przy awarii PSI: pełny wpis z oznaczeniem stale/notice jak przed Z2', async () => {
+    behaviour.psi = 'http500';
+    const { res, cialo } = await run(await kvStale(CACHED));
+    expect(res.status).toBe(200);
+    expect(cialo).toEqual({
+      status: 'success',
+      source: 'cache_stale',
+      stale: true,
+      notice: expect.any(String),
+      data: CACHED,
+    });
+  });
+
+  it('(R2) wynik częściowy: pełny wynik + partial w ciele, bez audit_id', async () => {
+    behaviour.scrape = 'reject';
+    const { cialo } = await run();
+    expect(cialo.partial).toBe(true);
+    expect(cialo.audit_id).toBeUndefined();
+    expect(cialo.data.client.unavailable).toEqual(['scrape']);
+    expect(cialo.data.client.metrics).toBeDefined();
+  });
+
+  it('(R2) bliźniak: ta sama prośba z AUDIT_NA_ZYWO=1 → wynik ogólny + audit_id, szczegóły w KV', async () => {
+    const { cialo, kv } = await run(createFakeKV(), {}, { env: { AUDIT_NA_ZYWO: '1' } });
+    expect(String(cialo.audit_id)).toMatch(/^[0-9a-f]{64}$/);
+    expect(cialo.data.client.metrics).toBeUndefined();
+    expect(kluczeSzczegolowKV(kv)).toHaveLength(1);
   });
 });

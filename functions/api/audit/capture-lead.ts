@@ -32,7 +32,7 @@ import { zglosLeadWTle, type LinearEnv } from '../_linear';
 import { markTestMode, turnstileMode } from '../_shared/turnstileMode';
 import { sprawdzTekst } from '../_shared/limity';
 import { czytajSkrotAudytu } from './_skrotAudytu';
-import { czytajSzczegoly, poprawnyIdAudytu } from './_szczegolyAudytu';
+import { audytNaZywoWlaczony, czytajSzczegoly, poprawnyIdAudytu } from './_szczegolyAudytu';
 import { TRESC_ZGODY_MARKETINGOWEJ } from '../../../lib/audit/zgodaMarketingowa';
 
 interface Env extends LinearEnv {
@@ -43,6 +43,8 @@ interface Env extends LinearEnv {
   NOTIFY_EMAIL?: string;
   TURNSTILE_SECRET?: string;
   AUDIT_LEAD_DAILY_BUDGET?: string;
+  /** MIX-2447 (R2): '1' = bramka szczegółów Z2 (audit_id, telefon, zgoda); brak = przepływ sprzed Z2. */
+  AUDIT_NA_ZYWO?: string;
 }
 
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
@@ -132,7 +134,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   }
 
   // Limity długości pól tekstowych przed jakąkolwiek pracą (mail, captcha, zapis): 400 po polsku.
-  for (const pole of ['email', 'url', 'companyName', 'score', 'captcha_token', 'audit_id']) {
+  // R2 (MIX-2447): flaga AUDIT_NA_ZYWO wyłączona = pola Z2 (audit_id, phone, marketing_consent)
+  // pomijane, przepływ i zapis jak przed Z2 (działa też bez migracji 0011).
+  const naZywo = audytNaZywoWlaczony(env);
+  const polaTekstowe = ['email', 'url', 'companyName', 'score', 'captcha_token'];
+  if (naZywo) polaTekstowe.push('audit_id');
+  for (const pole of polaTekstowe) {
     const wartosc = formData.get(pole);
     const blad = typeof wartosc === 'string' ? sprawdzTekst(wartosc, pole) : null;
     if (blad) return json({ status: 'error', message: blad }, 400);
@@ -157,14 +164,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   if (pdf && pdf.size > MAX_PDF_BYTES) {
     return json({ status: 'error', message: 'Plik raportu jest za duży' }, 413);
   }
-  const telefon = telefonZFormularza(formData.get('phone'));
+  const telefon = naZywo ? telefonZFormularza(formData.get('phone')) : null;
   if (telefon === false) {
     return json({ status: 'error', message: 'Niepoprawny numer telefonu' }, 400);
   }
-  const zgoda = zgodaZFormularza(formData.get('marketing_consent'));
+  const zgoda = naZywo && zgodaZFormularza(formData.get('marketing_consent'));
   // Identyfikator audytu (opcjonalny): pusty = stary przepływ bez szczegółów; obecny musi mieć
   // dokładny kształt z run_audit (allowlista), inaczej 400 przed Turnstile.
-  const auditIdPole = formData.get('audit_id');
+  const auditIdPole = naZywo ? formData.get('audit_id') : null;
   let auditId: string | null = null;
   if (auditIdPole !== null && auditIdPole !== '') {
     if (!poprawnyIdAudytu(auditIdPole)) {
@@ -261,27 +268,37 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   const zgodaHash = zgoda ? await sha256Hex(TRESC_ZGODY_MARKETINGOWEJ) : null;
   // P2: adres strony z e-mailem trzymamy 90 dni; usuwa go codzienne zadanie (Z14).
   const retencjaDo = new Date(teraz + RETENCJA_ADRESU_DNI * 86_400_000).toISOString();
+  const details = JSON.stringify({ score, pdf_key: r2Key, ...(audyt ? { audyt } : {}) });
   try {
-    await env.DB.prepare(
-      `INSERT INTO leads (id, email, name, company, website, source, source_url, details, status,
+    if (!naZywo) {
+      // R2: flaga wyłączona = zapis sprzed Z2 (bez kolumn migracji 0011; działa bez niej).
+      await env.DB.prepare(
+        `INSERT INTO leads (id, email, name, company, website, source, source_url, details, status)
+       VALUES (?, ?, ?, ?, ?, 'audit', ?, ?, 'new')`,
+      )
+        .bind(id, email, companyName || 'Lead z audytu', companyName || null, url, url, details)
+        .run();
+    } else
+      await env.DB.prepare(
+        `INSERT INTO leads (id, email, name, company, website, source, source_url, details, status,
          phone, marketing_consent, marketing_consent_at, marketing_consent_text_hash, website_retain_until)
        VALUES (?, ?, ?, ?, ?, 'audit', ?, ?, 'new', ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        id,
-        email,
-        companyName || 'Lead z audytu',
-        companyName || null,
-        adres,
-        adres,
-        JSON.stringify({ score, pdf_key: r2Key, ...(audyt ? { audyt } : {}) }),
-        telefon,
-        zgoda ? 1 : 0,
-        zgodaAt,
-        zgodaHash,
-        retencjaDo,
       )
-      .run();
+        .bind(
+          id,
+          email,
+          companyName || 'Lead z audytu',
+          companyName || null,
+          adres,
+          adres,
+          details,
+          telefon,
+          zgoda ? 1 : 0,
+          zgodaAt,
+          zgodaHash,
+          retencjaDo,
+        )
+        .run();
   } catch (e) {
     console.error('D1 insert audit lead failed:', e);
     return json({ status: 'error', message: 'DB error' }, 500);
