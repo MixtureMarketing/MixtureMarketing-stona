@@ -35,6 +35,7 @@ export const MIGRACJE_WEJSC = [
   '0002_leads_add_source_company.sql',
   '0009_leads_updated_at.sql',
   '0010_linear_leady.sql',
+  '0011_leads_audyt_zgoda.sql',
 ];
 
 /** Podmienia `fetch`: Turnstile (`captchaOk`), Resend, CRM i Linear (domyślne odpowiedzi bez błędów). */

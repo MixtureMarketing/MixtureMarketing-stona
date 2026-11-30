@@ -14,6 +14,15 @@
  * Turnstile → limit per IP → limit per adres odbiorcy → zapis + maile (escapowane).
  * MIX-1324: Turnstile + limit IP (/64 dla IPv6) + dzienny budżet ze wspólnej bramki
  * (_shared/publicGate); błąd licznika (też brak KV) = odmowa 503 zamiast przepuszczenia.
+ *
+ * MIX-2447 (Z2, P1 = C, P2 = 90 dni, P4 = A): bramka szczegółów audytu na żywo. Pole `audit_id`
+ * (z `run_audit`) jest opcjonalne; gdy jest: kształt sprawdzany razem z e-mailem (400), a wpis
+ * w KV dopiero PO Turnstile i limitach i PRZED zapisem — nieznany/wygasły = 404 bez szczegółów
+ * i bez zapisu leada. Po zapisie odpowiedź niesie pełny wynik (`data`). Adres strony leada
+ * pochodzi wtedy z wyniku policzonego przez serwer (KV), nie z formularza. Dalej: opcjonalny
+ * telefon (kształt + limit 40 znaków), zgoda marketingowa tylko przy `marketing_consent=1`
+ * (domyślnie brak; przy zgodzie czas i SHA-256 treści z lib/audit/zgodaMarketingowa.ts) oraz
+ * znacznik retencji adresu strony (zapis + 90 dni) w D1 (migracja 0011).
  */
 
 import { safeHttpUrl, sha256Hex } from '../_shared/security';
@@ -23,6 +32,8 @@ import { zglosLeadWTle, type LinearEnv } from '../_linear';
 import { markTestMode, turnstileMode } from '../_shared/turnstileMode';
 import { sprawdzTekst } from '../_shared/limity';
 import { czytajSkrotAudytu } from './_skrotAudytu';
+import { czytajSzczegoly, poprawnyIdAudytu } from './_szczegolyAudytu';
+import { TRESC_ZGODY_MARKETINGOWEJ } from '../../../lib/audit/zgodaMarketingowa';
 
 interface Env extends LinearEnv {
   DB: D1Database;
@@ -39,6 +50,25 @@ const IP_LIMIT_PER_HOUR = 5;
 const LEADS_PER_DAY = 50;
 const RECIPIENT_LIMIT_PER_DAY = 3;
 const EMAIL_RE = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/;
+/** P2 (MIX-2447): adres strony leada z audytu trzymamy 90 dni od zapisu. */
+export const RETENCJA_ADRESU_DNI = 90;
+/** Telefon (opcjonalny): allowlista znaków, 6–15 cyfr (E.164), całość ≤ 40 znaków (LIMITY_POL.phone). */
+const TELEFON_RE = /^\+?[0-9 ()-]+$/;
+const TELEFON_MAX = 40;
+
+/** Telefon po przycięciu albo null (puste pole); `false` = zły kształt (400). */
+export function telefonZFormularza(v: FormDataEntryValue | null): string | null | false {
+  if (v === null) return null;
+  if (typeof v !== 'string') return false;
+  const t = v.trim();
+  if (t === '') return null;
+  if (t.length > TELEFON_MAX || !TELEFON_RE.test(t)) return false;
+  const cyfry = t.replace(/\D/g, '').length;
+  return cyfry >= 6 && cyfry <= 15 ? t : false;
+}
+
+/** Zgoda marketingowa: WYŁĄCZNIE dokładne „1”. Brak pola, puste albo cokolwiek innego = brak zgody. */
+export const zgodaZFormularza = (v: FormDataEntryValue | null): boolean => v === '1';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -102,7 +132,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   }
 
   // Limity długości pól tekstowych przed jakąkolwiek pracą (mail, captcha, zapis): 400 po polsku.
-  for (const pole of ['email', 'url', 'companyName', 'score', 'captcha_token']) {
+  for (const pole of ['email', 'url', 'companyName', 'score', 'captcha_token', 'audit_id']) {
     const wartosc = formData.get(pole);
     const blad = typeof wartosc === 'string' ? sprawdzTekst(wartosc, pole) : null;
     if (blad) return json({ status: 'error', message: blad }, 400);
@@ -126,6 +156,21 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   }
   if (pdf && pdf.size > MAX_PDF_BYTES) {
     return json({ status: 'error', message: 'Plik raportu jest za duży' }, 413);
+  }
+  const telefon = telefonZFormularza(formData.get('phone'));
+  if (telefon === false) {
+    return json({ status: 'error', message: 'Niepoprawny numer telefonu' }, 400);
+  }
+  const zgoda = zgodaZFormularza(formData.get('marketing_consent'));
+  // Identyfikator audytu (opcjonalny): pusty = stary przepływ bez szczegółów; obecny musi mieć
+  // dokładny kształt z run_audit (allowlista), inaczej 400 przed Turnstile.
+  const auditIdPole = formData.get('audit_id');
+  let auditId: string | null = null;
+  if (auditIdPole !== null && auditIdPole !== '') {
+    if (!poprawnyIdAudytu(auditIdPole)) {
+      return json({ status: 'error', message: 'Niepoprawny identyfikator audytu' }, 400);
+    }
+    auditId = auditIdPole;
   }
 
   const captcha = await gateCaptcha(
@@ -155,10 +200,33 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
     return json({ status: 'error', message: 'Usługa chwilowo niedostępna. Spróbuj później.' }, 503);
   }
 
+  // MIX-2447: szczegóły audytu PO Turnstile i limitach, PRZED zapisem leada. Nieznany albo
+  // wygasły identyfikator (KV 24 h) = 404 bez szczegółów i bez zapisu (bez D1, R2, maili, Lineara).
+  let szczegoly: Awaited<ReturnType<typeof czytajSzczegoly>> = null;
+  if (auditId !== null) {
+    szczegoly = await czytajSzczegoly(env.CACHE, auditId);
+    if (!szczegoly) {
+      return json(
+        {
+          status: 'error',
+          reason: 'audit_id',
+          message: 'Wynik audytu wygasł albo nie istnieje. Sprawdź stronę jeszcze raz.',
+        },
+        404,
+      );
+    }
+  }
+  const szczegolyOdp = szczegoly ? { data: szczegoly } : {};
+
   // MIX-1934: tryb testowy Turnstile (alias Preview dev; inne hosty odrzuca gateCaptcha 503):
   // lead NIE trafia do CRM (bez R2, D1, Lineara i maili), odpowiedź jak zwykle + nagłówek.
+  // MIX-2447: szczegóły audytu wracają także tu (Preview pokazuje E3b), zapisu dalej brak.
   if (turnstileMode(env.TURNSTILE_SECRET, request.url).kind === 'test')
-    return markTestMode(json({ status: 'success', id: crypto.randomUUID() }));
+    return markTestMode(json({ status: 'success', id: crypto.randomUUID(), ...szczegolyOdp }));
+
+  // Adres strony leada: przy audycie z identyfikatorem ten zmierzony przez serwer (KV), nie
+  // z formularza; uszkodzony adres we wpisie = adres z formularza (już sprawdzony wyżej).
+  const adres = (szczegoly && safeHttpUrl(szczegoly.client.url)) || url;
 
   let pdfB64: string | undefined;
   let r2Key: string | null = null;
@@ -183,22 +251,35 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   // MIX-2194: skrót wyniku audytu dla Lineara wyłącznie z wyniku policzonego przez serwer
   // (KV, klucz jak w run_audit, adres znormalizowany tak samo). Pola formularza (score, nazwa)
   // nie wchodzą do skrótu. Brak/awaria/wynik częściowy = null, lead zapisuje się jak dotąd.
-  const audyt = await czytajSkrotAudytu(env.CACHE, url);
+  const audyt = await czytajSkrotAudytu(env.CACHE, adres);
 
   const id = crypto.randomUUID();
+  const teraz = Date.now();
+  // P4: zgoda tylko przy zaznaczonym polu; wtedy czas i skrót DOKŁADNIE tej treści, którą widzi
+  // użytkownik (jedna stała dla frontu i serwera). Bez zgody oba pola NULL.
+  const zgodaAt = zgoda ? new Date(teraz).toISOString() : null;
+  const zgodaHash = zgoda ? await sha256Hex(TRESC_ZGODY_MARKETINGOWEJ) : null;
+  // P2: adres strony z e-mailem trzymamy 90 dni; usuwa go codzienne zadanie (Z14).
+  const retencjaDo = new Date(teraz + RETENCJA_ADRESU_DNI * 86_400_000).toISOString();
   try {
     await env.DB.prepare(
-      `INSERT INTO leads (id, email, name, company, website, source, source_url, details, status)
-       VALUES (?, ?, ?, ?, ?, 'audit', ?, ?, 'new')`,
+      `INSERT INTO leads (id, email, name, company, website, source, source_url, details, status,
+         phone, marketing_consent, marketing_consent_at, marketing_consent_text_hash, website_retain_until)
+       VALUES (?, ?, ?, ?, ?, 'audit', ?, ?, 'new', ?, ?, ?, ?, ?)`,
     )
       .bind(
         id,
         email,
         companyName || 'Lead z audytu',
         companyName || null,
-        url,
-        url,
+        adres,
+        adres,
         JSON.stringify({ score, pdf_key: r2Key, ...(audyt ? { audyt } : {}) }),
+        telefon,
+        zgoda ? 1 : 0,
+        zgodaAt,
+        zgodaHash,
+        retencjaDo,
       )
       .run();
   } catch (e) {
@@ -212,13 +293,18 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   // Treść i oprawa: wspólny szablon maili (MIX-1866); escapowanie w emailLayout.
   // Raport PDF do użytkownika (obietnica z bramki — teraz prawdziwa).
   if (pdfB64) {
-    await sendEmail(env, email, auditReportEmail(url), pdfB64);
+    await sendEmail(env, email, auditReportEmail(adres), pdfB64);
   }
 
   // Powiadomienie do agencji.
   if (env.NOTIFY_EMAIL) {
-    await sendEmail(env, env.NOTIFY_EMAIL, auditLeadTeamEmail(email, url, score, !!pdfB64), pdfB64);
+    await sendEmail(
+      env,
+      env.NOTIFY_EMAIL,
+      auditLeadTeamEmail(email, adres, score, !!pdfB64),
+      pdfB64,
+    );
   }
 
-  return json({ status: 'success', id });
+  return json({ status: 'success', id, ...szczegolyOdp });
 };

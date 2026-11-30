@@ -99,10 +99,30 @@ export class AuditError extends Error {
   }
 }
 
+/**
+ * Odpowiedź `run_audit` od MIX-2447 (Z2, P1 = C): tylko wynik ogólny (E3a) i identyfikator audytu.
+ * Kategorie, poprawki i reszta szczegółów (AuditResult) przychodzą wyłącznie z `capture-lead`
+ * po e-mailu i Turnstile. Pełny AuditResult też pasuje do tego typu (stare atrapy w testach).
+ */
+export interface AuditOgolny {
+  client: {
+    url?: string;
+    generated_at?: string;
+    total_score: number | null;
+    partial?: boolean;
+    unavailable?: Array<'scrape' | 'reputation'>;
+  };
+  /** Nieprzewidywalny identyfikator audytu (64 znaki hex); klucz do szczegółów w capture-lead. */
+  audit_id?: string;
+  notice?: string;
+}
+
 export interface CaptureLeadResult {
   ok: boolean;
   /** Status HTTP; 0 = błąd sieci (fetch odrzucony). */
   status: number;
+  /** MIX-2447: szczegóły audytu (gdy wysłano `auditId` i serwer je wydał). */
+  data?: AuditResult;
 }
 
 export const auditService = {
@@ -112,7 +132,7 @@ export const auditService = {
     url: string,
     companyName: string = '',
     captchaToken?: string,
-  ): Promise<AuditResult> {
+  ): Promise<AuditOgolny> {
     const response = await fetch(API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -133,7 +153,10 @@ export const auditService = {
     }
 
     const json = await response.json();
-    return typeof json.notice === 'string' ? { ...json.data, notice: json.notice } : json.data;
+    const out: AuditOgolny = { ...json.data };
+    if (typeof json.notice === 'string') out.notice = json.notice;
+    if (typeof json.audit_id === 'string') out.audit_id = json.audit_id;
+    return out;
   },
 
   // Zapis leada po przejsciu bramki e-mail (source='audit') + wysyłka raportu
@@ -148,6 +171,12 @@ export const auditService = {
     score?: number;
     pdf?: Blob;
     captchaToken?: string;
+    /** MIX-2447: identyfikator z run_audit — serwer odda szczegóły audytu w `data`. */
+    auditId?: string;
+    /** MIX-2447: telefon (opcjonalny). */
+    phone?: string;
+    /** MIX-2447 (P4): osobna zgoda marketingowa; pole idzie tylko przy `true` (domyślnie brak). */
+    marketingConsent?: boolean;
   }): Promise<CaptureLeadResult> {
     try {
       const form = new FormData();
@@ -157,8 +186,21 @@ export const auditService = {
       if (typeof payload.score === 'number') form.append('score', String(payload.score));
       if (payload.pdf) form.append('pdf', payload.pdf, 'audyt_mixture.pdf');
       if (payload.captchaToken) form.append('captcha_token', payload.captchaToken);
+      if (payload.auditId) form.append('audit_id', payload.auditId);
+      if (payload.phone?.trim()) form.append('phone', payload.phone.trim());
+      if (payload.marketingConsent === true) form.append('marketing_consent', '1');
       const res = await fetch(CAPTURE_URL, { method: 'POST', body: form });
-      return { ok: res.ok, status: res.status };
+      if (!res.ok || !payload.auditId) return { ok: res.ok, status: res.status };
+      let data: AuditResult | undefined;
+      try {
+        const body = (await res.json()) as { data?: { client?: unknown } };
+        if (body?.data?.client && typeof body.data.client === 'object') {
+          data = body.data as AuditResult;
+        }
+      } catch {
+        /* odpowiedź bez JSON — szczegółów brak */
+      }
+      return { ok: true, status: res.status, ...(data ? { data } : {}) };
     } catch {
       return { ok: false, status: 0 };
     }

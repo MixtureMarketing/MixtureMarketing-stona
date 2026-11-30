@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { Zap } from 'lucide-react';
-import { auditService, AuditResult } from '../../../services/auditService';
+import { auditService, AuditResult, type AuditOgolny } from '../../../services/auditService';
 import AuditInputStep from './AuditInputStep';
 import AuditEmailGateStep from './AuditEmailGateStep';
+import AuditWynikOgolny from './AuditWynikOgolny';
 import Container from '../../common/Container';
 import TurnstileWidget from '../contact/TurnstileWidget';
 import type { TurnstileWidgetHandle } from '../../../utils/turnstile';
 import { SITE_CONFIG } from '../../../config/site';
+import { isAudytNaZywoEnabled } from '../../../config/flags';
 import { reportError } from '../../../utils/errorReporter';
 import { trackEvent } from '../../../utils/analytics';
 import AuditPdfNotice from './AuditPdfNotice';
@@ -16,6 +18,7 @@ import { AUDIT_TURNSTILE_ACTION } from '../../../lib/audit/turnstileAction';
 import {
   readDeepLinkUrl,
   auditErrorMessage,
+  deliveryFailureReason,
   PDF_NOT_GENERATED,
   type PdfDelivery,
 } from './auditDelivery';
@@ -24,16 +27,45 @@ import {
 const AuditProgress = lazy(() => import('./steps/AuditProgress'));
 const AuditDashboard = lazy(() => import('./steps/AuditDashboard'));
 
-type Step = 'INPUT' | 'SCANNING' | 'EMAIL_GATE' | 'RESULT';
+// EMAIL_GATE + RESULT: dawny kreator (flaga wył.). OGOLNY (E3a + E4) + SZCZEGOLY (E3b): audyt
+// na żywo Z2 za flagą VITE_MM_AUDYT_NA_ZYWO (MIX-2447).
+type Step = 'INPUT' | 'SCANNING' | 'EMAIL_GATE' | 'RESULT' | 'OGOLNY' | 'SZCZEGOLY';
+
+/** Komunikat E4 po nieudanym capture-lead (404 = wynik wygasł w KV po 24 h albo nieznany id). */
+export function komunikatE4(status: number): string {
+  if (status === 404) return 'Wynik audytu wygasł albo nie istnieje. Sprawdź stronę jeszcze raz.';
+  if (status === 400) return 'Sprawdź adres e-mail i numer telefonu.';
+  // 200 bez szczegółów w odpowiedzi: nic nie zmyślamy, prosimy o ponowienie.
+  if (status === PDF_NOT_GENERATED)
+    return 'Szczegóły są chwilowo niedostępne. Spróbuj ponownie za chwilę.';
+  return deliveryFailureReason(status);
+}
+
+const Ladowanie: React.FC = () => (
+  <div className="flex flex-col items-center justify-center p-20 bg-white rounded-[3rem] shadow-xl h-[600px]">
+    <Zap className="animate-spin text-blue-500 mb-4" size={48} />
+    <p className="text-gray-500 font-bold">Generowanie raportu...</p>
+  </div>
+);
 
 const AuditWizard: React.FC = () => {
+  const naZywo = isAudytNaZywoEnabled();
   // Deep-link `?url=` czytany RAZ (bez podwójnego dekodowania — `%` w adresie wywracał stronę).
   const [deepLinkUrl] = useState(() => readDeepLinkUrl(window.location.search));
   const [step, setStep] = useState<Step>(deepLinkUrl ? 'SCANNING' : 'INPUT');
   const [companyName, setCompanyName] = useState('');
   const [url, setUrl] = useState(deepLinkUrl);
   const [email, setEmail] = useState('');
-  const [result, setResult] = useState<AuditResult | null>(null);
+  // MIX-2447: run_audit oddaje tylko wynik ogólny + audit_id; szczegóły (AuditResult) przychodzą
+  // dopiero z capture-lead po e-mailu.
+  const [result, setResult] = useState<AuditOgolny | null>(null);
+  const [szczegoly, setSzczegoly] = useState<AuditResult | null>(null);
+  const [telefon, setTelefon] = useState('');
+  // P4: zgoda marketingowa domyślnie NIEzaznaczona.
+  const [zgoda, setZgoda] = useState(false);
+  const [wysylanieE4, setWysylanieE4] = useState(false);
+  const [bladE4, setBladE4] = useState<string | null>(null);
+  const zgloszonoRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [pdfDelivery, setPdfDelivery] = useState<PdfDelivery>({ state: 'idle' });
   // Niewidoczny Turnstile — serwer wymaga tokenu przed wysłaniem raportu mailem.
@@ -93,31 +125,55 @@ const AuditWizard: React.FC = () => {
     startScanning(url);
   };
 
-  // Zapis leada + wysyłka PDF do użytkownika (obietnica z bramki — realna od 2026-07-17).
-  // Działa w tle (raport online pokazujemy od razu), ale WYNIK trafia do UI: przy porażce
-  // (403 captcha, 429, 5xx, sieć, PDF się nie wygenerował) użytkownik widzi komunikat
-  // z ponowieniem, zamiast czekać na maila, który nie przyjdzie.
+  const captchaDoLeada = React.useCallback(async (): Promise<string | undefined> => {
+    try {
+      return await turnstileRef.current?.getToken();
+    } catch (err) {
+      console.error('audit turnstile failed:', err);
+      return undefined;
+    }
+  }, []);
+
+  // Dawny kreator (flaga wył.): zapis leada + wysyłka PDF do użytkownika. Działa w tle, ale
+  // WYNIK trafia do UI: przy porażce (403 captcha, 429, 5xx, sieć, PDF się nie wygenerował)
+  // użytkownik widzi komunikat z ponowieniem, zamiast czekać na maila, który nie przyjdzie.
+  // MIX-2447: z audit_id (run_audit bez szczegółów) szczegóły przychodzą z capture-lead; PDF-a
+  // nie ma z czego zrobić przed e-mailem, więc to zgłoszenie idzie bez załącznika.
   const sendReport = React.useCallback(
-    async (data: AuditResult, mail: string, isRetry: boolean) => {
+    async (data: AuditOgolny, mail: string, isRetry: boolean) => {
+      if (data.audit_id) {
+        const res = await auditService.captureLead({
+          captchaToken: await captchaDoLeada(),
+          email: mail,
+          url: data.client.url || url,
+          companyName: companyName || undefined,
+          score: data.client.total_score ?? undefined,
+          auditId: data.audit_id,
+        });
+        if (res.ok && res.data) {
+          setSzczegoly(res.data);
+          setPdfDelivery({ state: 'idle' });
+          return;
+        }
+        const status = res.ok ? PDF_NOT_GENERATED : res.status;
+        reportError('audit_capture_lead', new Error(`capture-lead failed: ${status}`));
+        setPdfDelivery({ state: 'failed', status });
+        return;
+      }
+      const pelny = data as AuditResult;
       let pdf: Blob | undefined;
       try {
         const { generateAuditPdf } = await import('../../../services/auditPdfService');
-        pdf = await generateAuditPdf(data);
+        pdf = await generateAuditPdf(pelny);
       } catch (err) {
         console.error('audit pdf generation failed:', err);
       }
-      let captchaToken: string | undefined;
-      try {
-        captchaToken = await turnstileRef.current?.getToken();
-      } catch (err) {
-        console.error('audit turnstile failed:', err);
-      }
       const res = await auditService.captureLead({
-        captchaToken,
+        captchaToken: await captchaDoLeada(),
         email: mail,
-        url: data.client.url || url,
+        url: pelny.client.url || url,
         companyName: companyName || undefined,
-        score: data.client.total_score,
+        score: pelny.client.total_score,
         pdf,
       });
       if (res.ok && pdf) {
@@ -128,7 +184,7 @@ const AuditWizard: React.FC = () => {
       reportError('audit_capture_lead', new Error(`capture-lead failed: ${status}`));
       setPdfDelivery({ state: 'failed', status });
     },
-    [companyName, url],
+    [companyName, url, captchaDoLeada],
   );
 
   const handleEmailSubmit = (e: React.FormEvent) => {
@@ -147,6 +203,45 @@ const AuditWizard: React.FC = () => {
     setStep('RESULT');
   };
 
+  // Z2 (MIX-2447), E4: e-mail (wymagany), telefon (opcjonalny), osobna zgoda (domyślnie brak).
+  // Szczegóły (E3b) dopiero z odpowiedzi capture-lead; przy błędzie zostajemy na E3a + E4.
+  const handleE4Submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email || !result || wysylanieE4) return;
+    if (!result.audit_id) {
+      setBladE4(komunikatE4(404));
+      return;
+    }
+    if (!zgloszonoRef.current) {
+      zgloszonoRef.current = true;
+      trackEvent('audit_request', {
+        source: window.location.pathname,
+        score: result.client.total_score,
+      });
+    }
+    setWysylanieE4(true);
+    setBladE4(null);
+    const res = await auditService.captureLead({
+      captchaToken: await captchaDoLeada(),
+      email,
+      url: result.client.url || url,
+      companyName: companyName || undefined,
+      score: result.client.total_score ?? undefined,
+      auditId: result.audit_id,
+      phone: telefon,
+      marketingConsent: zgoda,
+    });
+    setWysylanieE4(false);
+    if (res.ok && res.data) {
+      setSzczegoly(res.data);
+      setStep('SZCZEGOLY');
+      return;
+    }
+    const status = res.ok ? PDF_NOT_GENERATED : res.status;
+    reportError('audit_capture_lead', new Error(`capture-lead failed: ${status}`));
+    setBladE4(komunikatE4(status));
+  };
+
   const retryReport = () => {
     if (!result) return;
     setPdfDelivery((d) => (d.state === 'failed' ? { ...d, retrying: true } : d));
@@ -154,8 +249,22 @@ const AuditWizard: React.FC = () => {
   };
 
   const handleAnimationComplete = () => {
-    if (result) setStep('EMAIL_GATE');
+    if (result) setStep(naZywo ? 'OGOLNY' : 'EMAIL_GATE');
   };
+
+  const reset = () => {
+    setStep('INPUT');
+    setResult(null);
+    setSzczegoly(null);
+    setBladE4(null);
+    setZgoda(false);
+    zgloszonoRef.current = false;
+    setPdfDelivery({ state: 'idle' });
+  };
+
+  // Dawny kreator: pełny wynik od razu (stary kształt bez audit_id) albo dopiero z capture-lead.
+  const pelnyWynik: AuditResult | null =
+    szczegoly ?? (result && !result.audit_id ? (result as AuditResult) : null);
 
   // Turnstile (api.js ~85 kB) dopiero przy pierwszej interakcji z kreatorem, nie przy
   // wejściu na stronę; wysyłka leada i tak poczeka na skrypt (getToken w trybie defer).
@@ -175,7 +284,7 @@ const AuditWizard: React.FC = () => {
       />
       <div className="absolute top-0 left-0 w-full h-[500px] bg-dark skew-y-3 origin-top-left z-0"></div>
       <Container className="relative z-10 py-12 flex-1 flex flex-col justify-center">
-        {step === 'RESULT' && result?.notice && (
+        {(step === 'RESULT' || step === 'OGOLNY' || step === 'SZCZEGOLY') && result?.notice && (
           <div
             role="status"
             className="max-w-3xl w-full mx-auto mb-6 rounded-2xl border-2 border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-slate-900"
@@ -185,6 +294,14 @@ const AuditWizard: React.FC = () => {
         )}
         {step === 'RESULT' && result && (
           <AuditPdfNotice delivery={pdfDelivery} email={email} onRetry={retryReport} />
+        )}
+        {step === 'SZCZEGOLY' && (
+          <div
+            role="status"
+            className="max-w-3xl w-full mx-auto mb-6 rounded-2xl border-2 border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-slate-900"
+          >
+            Dziękujemy. Pełny raport przygotujemy ręcznie i wyślemy na {email}.
+          </div>
         )}
         <AnimatePresence mode="wait">
           {step === 'INPUT' && (
@@ -210,23 +327,28 @@ const AuditWizard: React.FC = () => {
             <AuditEmailGateStep email={email} setEmail={setEmail} onSubmit={handleEmailSubmit} />
           )}
 
-          {step === 'RESULT' && result && (
-            <Suspense
-              fallback={
-                <div className="flex flex-col items-center justify-center p-20 bg-white rounded-[3rem] shadow-xl h-[600px]">
-                  <Zap className="animate-spin text-blue-500 mb-4" size={48} />
-                  <p className="text-gray-500 font-bold">Generowanie raportu...</p>
-                </div>
-              }
-            >
-              <AuditDashboard
-                data={result}
-                onReset={() => {
-                  setStep('INPUT');
-                  setResult(null);
-                  setPdfDelivery({ state: 'idle' });
-                }}
-              />
+          {step === 'OGOLNY' && result && (
+            <AuditWynikOgolny
+              ogolny={result}
+              email={email}
+              setEmail={setEmail}
+              telefon={telefon}
+              setTelefon={setTelefon}
+              zgoda={zgoda}
+              setZgoda={setZgoda}
+              onSubmit={handleE4Submit}
+              wysylanie={wysylanieE4}
+              blad={bladE4}
+            />
+          )}
+
+          {(step === 'RESULT' || step === 'SZCZEGOLY') && result && (
+            <Suspense fallback={<Ladowanie />}>
+              {pelnyWynik ? (
+                <AuditDashboard data={pelnyWynik} onReset={reset} />
+              ) : pdfDelivery.state === 'failed' ? null : (
+                <Ladowanie />
+              )}
             </Suspense>
           )}
         </AnimatePresence>

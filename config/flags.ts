@@ -114,3 +114,12 @@ export const isHeroPriceEnabled = (): boolean => import.meta.env.VITE_MM_HERO_PR
  */
 export const isArtykulySprzedazEnabled = (): boolean =>
   import.meta.env?.VITE_MM_ARTYKULY_SPRZEDAZ === '1';
+
+/**
+ * Audyt na żywo Z2 (MIX-2447, decyzja P1 = C): na /audyt-360/ wynik ogólny (E3a) widać od razu,
+ * bez e-maila; szczegóły (E3b) dopiero po E4 (e-mail wymagany, telefon opcjonalny, osobna, domyślnie
+ * pusta zgoda marketingowa). Serwer i tak oddaje szczegóły wyłącznie przez capture-lead.
+ * Wyłączony (domyślnie) = dawny kreator (bramka e-mail przed wynikiem). Preview buduje się
+ * z `VITE_MM_AUDYT_NA_ZYWO=1` (ci.yml); produkcja i PR puste do `TAK <SHA>`.
+ */
+export const isAudytNaZywoEnabled = (): boolean => import.meta.env.VITE_MM_AUDYT_NA_ZYWO === '1';

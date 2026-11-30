@@ -13,6 +13,7 @@ import {
   readCappedBody,
 } from '../_shared/odpowiedzStrony';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
+import { zeSzczegolami } from '../../../tests/helpers/szczegolyAudytu';
 
 type Handler = (ctx: never) => Promise<Response>;
 
@@ -121,9 +122,10 @@ afterEach(() => {
 });
 
 async function run() {
+  const kv = createFakeKV();
   const ctx = fnContext({
     env: {
-      CACHE: createFakeKV(),
+      CACHE: kv,
       GOOGLE_BACKEND_KEY: 'key',
       DB: {},
       TURNSTILE_SECRET: 'secret',
@@ -134,7 +136,7 @@ async function run() {
   }) as { _waitUntil: Promise<unknown>[] };
   const res = await (onRequestPost as unknown as Handler)(ctx as never);
   await Promise.all(ctx._waitUntil);
-  const json = (await res.json()) as {
+  const json = zeSzczegolami(await res.json(), kv) as {
     status: string;
     data: { client: { unavailable?: string[]; partial?: boolean; performance?: unknown } };
   };

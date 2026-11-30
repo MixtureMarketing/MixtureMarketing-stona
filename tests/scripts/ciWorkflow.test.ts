@@ -145,9 +145,12 @@ const WYRAZENIE_PREVIEW_I_PROD =
   "${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '1' || '' }}";
 /** Orientacyjna cena w hero strony głównej (MIX-1327): Preview 1, produkcja i PR puste do akceptacji Jakuba. */
 const HERO_PRICE_WYLACZONY_NA_PROD = ['VITE_MM_HERO_PRICE'];
+/** Audyt na żywo Z2 (MIX-2447): wynik ogólny bez e-maila, szczegóły po e-mailu; Preview 1, produkcja i PR puste. */
+const AUDYT_NA_ZYWO_WYLACZONY_NA_PROD = ['VITE_MM_AUDYT_NA_ZYWO'];
 /** Wszystkie przełączniki wyłączone na produkcji (kolejność alfabetyczna jak lista z kodu). */
 const WYLACZONE_NA_PROD = [
   ...ARTYKULY_WYLACZONE_NA_PROD,
+  ...AUDYT_NA_ZYWO_WYLACZONY_NA_PROD,
   ...HOME_SEO_WYLACZONY_NA_PROD,
   ...HERO_PRICE_WYLACZONY_NA_PROD,
   ...PROCES_K1_WYLACZONY_NA_PROD,
