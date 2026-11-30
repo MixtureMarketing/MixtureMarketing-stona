@@ -10,7 +10,9 @@ let report;
 try {
   report = JSON.parse(fs.readFileSync(plik, 'utf8'));
 } catch (e) {
-  console.error(`vitest-prog: BLAD: nie czytam raportu ${plik}: ${e instanceof Error ? e.message : e}`);
+  console.error(
+    `vitest-prog: BLAD: nie czytam raportu ${plik}: ${e instanceof Error ? e.message : e}`,
+  );
   process.exit(1);
 }
 

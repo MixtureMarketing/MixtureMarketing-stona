@@ -16,7 +16,10 @@ const PLIK_PROGU = 'tests/scripts/vitestProg.test.ts';
 const plikZaliczony = (rel: string, n = 2) => ({
   name: `${ROOT}/${rel}`,
   status: 'passed',
-  assertionResults: Array.from({ length: n }, (_, i) => ({ title: `${rel} ${i}`, status: 'passed' })),
+  assertionResults: Array.from({ length: n }, (_, i) => ({
+    title: `${rel} ${i}`,
+    status: 'passed',
+  })),
 });
 
 const raport = (passed: number, chromeStatus: string | null, pending = 0) => ({
@@ -45,7 +48,9 @@ const raport = (passed: number, chromeStatus: string | null, pending = 0) => ({
 
 describe('vitestProg: prog liczby zaliczonych testow', () => {
   it('zaliczonych == prog: zielono', () => {
-    expect(ocenRaport(raport(100, 'skipped', 1), { prog: 100, chromeJest: false, root: ROOT }).ok).toBe(true);
+    expect(
+      ocenRaport(raport(100, 'skipped', 1), { prog: 100, chromeJest: false, root: ROOT }).ok,
+    ).toBe(true);
   });
   it('zaliczonych < prog o jeden: czerwono z komunikatem PROG TESTOW', () => {
     const w = ocenRaport(raport(99, 'skipped', 1), { prog: 100, chromeJest: false, root: ROOT });
@@ -54,7 +59,9 @@ describe('vitestProg: prog liczby zaliczonych testow', () => {
   });
   it('prog nie jest liczba (NaN, ujemny, ulamek): czerwono', () => {
     for (const prog of [NaN, -1, 1.5]) {
-      expect(ocenRaport(raport(100, 'skipped', 1), { prog, chromeJest: false, root: ROOT }).ok).toBe(false);
+      expect(
+        ocenRaport(raport(100, 'skipped', 1), { prog, chromeJest: false, root: ROOT }).ok,
+      ).toBe(false);
     }
   });
   it('raport bez numPassedTests: czerwono', () => {
@@ -62,15 +69,17 @@ describe('vitestProg: prog liczby zaliczonych testow', () => {
     expect(ocenRaport(r, { prog: 0, chromeJest: false, root: ROOT }).ok).toBe(false);
   });
   it('pierwsza linia to sumy z progiem', () => {
-    expect(ocenRaport(raport(7, 'skipped', 1), { prog: 5, chromeJest: false, root: ROOT }).linie[0]).toBe(
-      'prog testow: passed=7 skipped=1 todo=0 failed=0 prog=5 chrome=brak',
-    );
+    expect(
+      ocenRaport(raport(7, 'skipped', 1), { prog: 5, chromeJest: false, root: ROOT }).linie[0],
+    ).toBe('prog testow: passed=7 skipped=1 todo=0 failed=0 prog=5 chrome=brak');
   });
 });
 
 describe('vitestProg: test prawdziwego Chrome', () => {
   it('bez Chrome i skipped: zielono', () => {
-    expect(ocenRaport(raport(10, 'skipped', 1), { prog: 0, chromeJest: false, root: ROOT }).ok).toBe(true);
+    expect(
+      ocenRaport(raport(10, 'skipped', 1), { prog: 0, chromeJest: false, root: ROOT }).ok,
+    ).toBe(true);
   });
   it('bez Chrome i passed (cichy skip wrocil): czerwono', () => {
     const w = ocenRaport(raport(10, 'passed'), { prog: 0, chromeJest: false, root: ROOT });
@@ -78,7 +87,9 @@ describe('vitestProg: test prawdziwego Chrome', () => {
     expect(w.linie.join('\n')).toMatch(/CICHY SKIP/);
   });
   it('Chrome jest i passed: zielono (noga pozytywna bez zmian)', () => {
-    expect(ocenRaport(raport(10, 'passed'), { prog: 0, chromeJest: true, root: ROOT }).ok).toBe(true);
+    expect(ocenRaport(raport(10, 'passed'), { prog: 0, chromeJest: true, root: ROOT }).ok).toBe(
+      true,
+    );
   });
   it('brak testu Chrome w raporcie (zmieniona nazwa/plik): czerwono', () => {
     const w = ocenRaport(raport(10, null), { prog: 0, chromeJest: false, root: ROOT });
@@ -100,7 +111,9 @@ describe('vitestProg: Chrome jest = test Chrome zaliczony i zero pominietych (MI
   });
   it('Chrome jest i test Chrome pending/todo: czerwono', () => {
     for (const s of ['pending', 'todo']) {
-      expect(ocenRaport(raport(10, s, 1), { prog: 0, chromeJest: true, root: ROOT }).ok).toBe(false);
+      expect(ocenRaport(raport(10, s, 1), { prog: 0, chromeJest: true, root: ROOT }).ok).toBe(
+        false,
+      );
     }
   });
   it('Chrome jest, test Chrome passed, ale inny test pominiety: czerwono z POMINIETE TESTY', () => {
@@ -113,7 +126,9 @@ describe('vitestProg: Chrome jest = test Chrome zaliczony i zero pominietych (MI
     expect(ocenRaport(r, { prog: 0, chromeJest: true, root: ROOT }).ok).toBe(false);
   });
   it('bez Chrome: 1 pominiety (test Chrome) zielono, 2 pominiete czerwono', () => {
-    expect(ocenRaport(raport(10, 'skipped', 1), { prog: 0, chromeJest: false, root: ROOT }).ok).toBe(true);
+    expect(
+      ocenRaport(raport(10, 'skipped', 1), { prog: 0, chromeJest: false, root: ROOT }).ok,
+    ).toBe(true);
     const w = ocenRaport(raport(10, 'skipped', 2), { prog: 0, chromeJest: false, root: ROOT });
     expect(w.ok).toBe(false);
     expect(w.linie.join('\n')).toMatch(/POMINIETE TESTY: skipped\+todo=2 > 1 \(chrome=brak\)/);
@@ -175,7 +190,10 @@ describe('MIX-2445: wymagane pliki testow strazy', () => {
     const r = zmien(raport(10, 'skipped', 1), (p) =>
       p.map((x) =>
         x.name === `${ROOT}/${PLIK_PROGU}`
-          ? { ...x, assertionResults: [x.assertionResults[0], { title: 'wylaczony', status: 'skipped' }] }
+          ? {
+              ...x,
+              assertionResults: [x.assertionResults[0], { title: 'wylaczony', status: 'skipped' }],
+            }
           : x,
       ),
     );
@@ -201,7 +219,9 @@ describe('MIX-2445: wymagane pliki testow strazy', () => {
   it('atak: zmiana nazwy pliku listy (testyZawsze2.test.ts) = czerwono', () => {
     const r = zmien(raport(10, 'skipped', 1), (p) =>
       p.map((x) =>
-        x.name === `${ROOT}/${PLIK_LISTY}` ? { ...x, name: `${ROOT}/tests/scripts/testyZawsze2.test.ts` } : x,
+        x.name === `${ROOT}/${PLIK_LISTY}`
+          ? { ...x, name: `${ROOT}/tests/scripts/testyZawsze2.test.ts` }
+          : x,
       ),
     );
     const w = ocen(r);
@@ -210,25 +230,37 @@ describe('MIX-2445: wymagane pliki testow strazy', () => {
   });
   it('atak: kopia pliku w innym katalogu (ta sama koncowka sciezki) nie zastepuje pliku z root', () => {
     const r = zmien(raport(10, 'skipped', 1), (p) =>
-      p.map((x) => (x.name === `${ROOT}/${PLIK_LISTY}` ? { ...x, name: `${ROOT}/kopia/${PLIK_LISTY}` } : x)),
+      p.map((x) =>
+        x.name === `${ROOT}/${PLIK_LISTY}` ? { ...x, name: `${ROOT}/kopia/${PLIK_LISTY}` } : x,
+      ),
     );
     expect(ocen(r).ok).toBe(false);
   });
   it('atak: pusty wymagany plik (0 testow; vitest: brak suite, status failed albo passed) = czerwono', () => {
     for (const status of ['failed', 'passed']) {
       const r = zmien(raport(10, 'skipped', 1), (p) =>
-        p.map((x) => (x.name === `${ROOT}/${PLIK_PROGU}` ? { ...x, status, assertionResults: [] } : x)),
+        p.map((x) =>
+          x.name === `${ROOT}/${PLIK_PROGU}` ? { ...x, status, assertionResults: [] } : x,
+        ),
       );
       const w = ocen(r);
       expect(w.ok, status).toBe(false);
-      expect(w.linie.join('\n')).toContain(`WYMAGANY PLIK: ${PLIK_PROGU} ma 0 zaliczonych testow (z 0)`);
+      expect(w.linie.join('\n')).toContain(
+        `WYMAGANY PLIK: ${PLIK_PROGU} ma 0 zaliczonych testow (z 0)`,
+      );
     }
   });
   it('atak: .only w innym tescie pliku (reszta skipped) = czerwono z nazwa testu', () => {
     const r = zmien(raport(10, 'skipped', 1), (p) =>
       p.map((x) =>
         x.name === `${ROOT}/${PLIK_LISTY}`
-          ? { ...x, assertionResults: [{ title: 'tylko ten', status: 'passed' }, { title: 'odciety', status: 'skipped' }] }
+          ? {
+              ...x,
+              assertionResults: [
+                { title: 'tylko ten', status: 'passed' },
+                { title: 'odciety', status: 'skipped' },
+              ],
+            }
           : x,
       ),
     );
@@ -246,7 +278,9 @@ describe('MIX-2445: wymagane pliki testow strazy', () => {
     );
     const w = ocen(r);
     expect(w.ok).toBe(false);
-    expect(w.linie.join('\n')).toContain(`WYMAGANY PLIK: ${CHROME_TEST_FILE} ma 0 zaliczonych testow`);
+    expect(w.linie.join('\n')).toContain(
+      `WYMAGANY PLIK: ${CHROME_TEST_FILE} ma 0 zaliczonych testow`,
+    );
   });
   it('atak: plik z bledem (status failed, testy passed) = czerwono', () => {
     const r = zmien(raport(10, 'skipped', 1), (p) =>
@@ -260,7 +294,13 @@ describe('MIX-2445: wymagane pliki testow strazy', () => {
     const r = zmien(raport(10, 'skipped', 1), (p) =>
       p.map((x) =>
         x.name === `${ROOT}/${PLIK_LISTY}`
-          ? { ...x, assertionResults: [...x.assertionResults, { title: CHROME_TEST_TITLE, status: 'skipped' }] }
+          ? {
+              ...x,
+              assertionResults: [
+                ...x.assertionResults,
+                { title: CHROME_TEST_TITLE, status: 'skipped' },
+              ],
+            }
           : x,
       ),
     );
@@ -273,7 +313,9 @@ describe('MIX-2445: wymagane pliki testow strazy', () => {
   });
   it('root z koncowym / i sciezki z \\ (Windows) dzialaja tak samo', () => {
     expect(bledyWymaganychPlikow(raport(10, 'skipped', 1), `${ROOT}/`)).toEqual([]);
-    const win = zmien(raport(10, 'skipped', 1), (p) => p.map((x) => ({ ...x, name: x.name.replace(/\//g, '\\') })));
+    const win = zmien(raport(10, 'skipped', 1), (p) =>
+      p.map((x) => ({ ...x, name: x.name.replace(/\//g, '\\') })),
+    );
     expect(bledyWymaganychPlikow(win, ROOT.replace(/\//g, '\\'))).toEqual([]);
   });
 });
