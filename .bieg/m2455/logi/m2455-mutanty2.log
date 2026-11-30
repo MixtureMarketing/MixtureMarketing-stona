@@ -1,0 +1,44 @@
+[bieg-na-stacji] MIX-1060: /mnt/HC_Volume_107315024 nie jest punktem montowania (dysk danych niezamontowany albo brak mountpoint); katalog roboczy biegu wraca na dotychczasowa sciezke /home/mixture/.cache/bieg-na-stacji (dysk /); zamontuj dysk albo ustaw BIEG_CACHE_DIR
+BIEG:GIT-OK=a370a1d
+[bieg-na-stacji] synchronizacja ok, start polecenia na stacji
+BIEG:SLOT=1 z 14
+BIEG:LIMIT_PROCESOW=4096
+npm-ci rc=0
+HEAD=a370a1d host=chmura
+BAZA rc=0  Tests 37 passed (37)
+Z1-a17-bez-akcji linia=146 diff=1+/1-
+Z1-a17-bez-akcji rc=1 ZABITY ( Tests 4 failed | 22 passed (26))
+         × atak: zła akcja (token z kalkulatora) → 403, 0 żądań do Google i DNS, 0 liczników 20ms
+         × atak: akcja wielkimi literami → 403, 0 żądań do Google i DNS, 0 liczników 6ms
+         × atak: brak akcji → 403, 0 żądań do Google i DNS, 0 liczników 15ms
+Z2-limit-o-1ms-pozniej linia=50 diff=1+/1-
+Z2-limit-o-1ms-pozniej rc=1 ZABITY ( Tests 8 failed | 18 passed (26))
+         × zawieszony siteverify → odmowa 503 dokładnie po 3 s (nie wcześniej), bez PSI i liczników 5010ms
+         × zawieszony DoH → 503 po 3 s, bez PSI i bez zużycia limitów 3025ms
+         × zawieszony odczyt KV (cache) → 503 po 3 s 5019ms
+Z3-spozniony-wynik-przechodzi linia=53 diff=1+/1-
+Z3-spozniony-wynik-przechodzi rc=0 PRZEZYL ( Tests 26 passed (26))
+Z4-bez-sprzatania-zegara linia=59 diff=1+/1-
+Z4-bez-sprzatania-zegara rc=1 ZABITY ( Tests 1 failed | 25 passed (26))
+         × po udanym przejściu zegar limitu jest sprzątnięty (brak wiszących timerów) 17ms
+Z5-dns-po-przerwaniu linia=219 diff=0+/1-
+Z5-dns-po-przerwaniu rc=1 ZABITY ( Tests 1 failed | 25 passed (26))
+         × spóźniony siteverify (odpowiada po 3,5 s mimo przerwania) → 503, później ani PSI, ani liczników 21ms
+C1-brak-fokusu linia=49 diff=1+/1-
+C1-brak-fokusu rc=1 ZABITY ( Tests 4 failed | 7 passed (11))
+         × wygląd=1, oś=pusta, terminy=puste 5295ms
+         × wygląd=1, oś=pusta, terminy=1 5387ms
+         × wygląd=1, oś=1, terminy=puste 5297ms
+C2-fokus-w-starym-wygladzie-zamiast-nowego linia=49 diff=1+/1-
+C2-fokus-w-starym-wygladzie-zamiast-nowego rc=1 ZABITY ( Tests 4 failed | 7 passed (11))
+         × wygląd=1, oś=pusta, terminy=puste 5362ms
+         × wygląd=1, oś=pusta, terminy=1 5246ms
+         × wygląd=1, oś=1, terminy=puste 5197ms
+C3-alfa-60 linia=96 diff=1+/1-
+C3-alfa-60 rc=1 ZABITY ( Tests 4 failed | 7 passed (11))
+         × wygląd=1, oś=pusta, terminy=puste 223ms
+         × wygląd=1, oś=pusta, terminy=1 311ms
+         × wygląd=1, oś=1, terminy=puste 237ms
+dirty po: 0
+KONIEC
+[bieg-na-stacji] rc=0, synchronizacja 10 s, bieg 177 s, log: /home/mixture/.local/state/bieg-na-stacji/logi/bieg-stacja-m2455-mutanty2-20261130-141047.log

@@ -1,0 +1,36 @@
+[bieg-na-stacji] MIX-1060: /mnt/HC_Volume_107315024 nie jest punktem montowania (dysk danych niezamontowany albo brak mountpoint); katalog roboczy biegu wraca na dotychczasowa sciezke /home/mixture/.cache/bieg-na-stacji (dysk /); zamontuj dysk albo ustaw BIEG_CACHE_DIR
+BIEG:GIT-OK=2f69bcf
+[bieg-na-stacji] synchronizacja ok, start polecenia na stacji
+BIEG:SLOT=7 z 14
+BIEG:LIMIT_PROCESOW=4096
+przed: wersja 0207cee (bez waitFor na fokus)
+npm-ci rc=0
+HEAD=2f69bcf host=chmura nproc=16 faza=przed-combos N=15 pin=0-3 pliki=components/features/calculator
+sha256sum: components/features/calculator: Is a directory
+  sha256  components/features/calculator
+przed-combos 1 rc=0 load=44.66  Tests 365 passed (365)
+przed-combos 2 rc=0 load=39.85  Tests 365 passed (365)
+przed-combos 3 rc=0 load=40.82  Tests 365 passed (365)
+przed-combos 4 rc=0 load=43.61  Tests 365 passed (365)
+przed-combos 5 rc=0 load=45.50  Tests 365 passed (365)
+przed-combos 6 rc=0 load=38.20  Tests 365 passed (365)
+przed-combos 7 rc=0 load=36.39  Tests 365 passed (365)
+przed-combos 8 rc=0 load=36.20  Tests 365 passed (365)
+przed-combos 9 rc=0 load=34.63  Tests 365 passed (365)
+przed-combos 10 rc=0 load=36.81  Tests 365 passed (365)
+przed-combos 11 rc=1 load=38.28  Tests 1 failed | 364 passed (365)
+         × wygląd=1, oś=pusta, terminy=1 1808ms
+     FAIL  components/features/calculator/ResultContact.combos.test.tsx > MIX-1815 r3: Z11 × nowy wygląd × terminy × oś czasu (8 kombinacji) > wygląd=1, oś=pusta, terminy=1
+    AssertionError: expected <body><div>…(1)</div></body> to be <h2 tabindex="-1" …(1)></h2> // Object.is equality
+     ❯ components/features/calculator/ResultContact.combos.test.tsx:129:40
+przed-combos 12 rc=0 load=40.29  Tests 365 passed (365)
+przed-combos 13 rc=0 load=34.26  Tests 365 passed (365)
+przed-combos 14 rc=0 load=30.58  Tests 365 passed (365)
+przed-combos 15 rc=0 load=33.21  Tests 365 passed (365)
+przed-combos ZIELONE 14/15
+po: plik z bazy (waitFor na fokus, MIX-2435)
+HEAD=2f69bcf host=chmura nproc=16 faza=po-combos N=0 pin=0-3 pliki=components/features/calculator
+sha256sum: components/features/calculator: Is a directory
+  sha256  components/features/calculator
+po-combos ZIELONE 0/0
+[bieg-na-stacji] rc=0, synchronizacja 9 s, bieg 1037 s, log: /home/mixture/.local/state/bieg-na-stacji/logi/bieg-stacja-m2455-combos-pin-20261130-140021.log

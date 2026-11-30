@@ -1,0 +1,75 @@
+[bieg-na-stacji] MIX-1060: /mnt/HC_Volume_107315024 nie jest punktem montowania (dysk danych niezamontowany albo brak mountpoint); katalog roboczy biegu wraca na dotychczasowa sciezke /home/mixture/.cache/bieg-na-stacji (dysk /); zamontuj dysk albo ustaw BIEG_CACHE_DIR
+BIEG:GIT-OK=28686d8
+[bieg-na-stacji] synchronizacja ok, start polecenia na stacji
+BIEG:SLOT=3 z 14
+BIEG:LIMIT_PROCESOW=4096
+przed: wersja 0207cee (bez waitFor na fokus)
+npm-ci rc=0
+HEAD=28686d8 host=chmura nproc=16 faza=przed-combos N=20 pliki=components/features/calculator
+sha256sum: components/features/calculator: Is a directory
+  sha256  components/features/calculator
+przed-combos 1 rc=0 load=19.30  Tests 365 passed (365)
+przed-combos 2 rc=0 load=21.33  Tests 365 passed (365)
+przed-combos 3 rc=0 load=24.18  Tests 365 passed (365)
+przed-combos 4 rc=0 load=25.87  Tests 365 passed (365)
+przed-combos 5 rc=0 load=27.61  Tests 365 passed (365)
+przed-combos 6 rc=0 load=30.06  Tests 365 passed (365)
+przed-combos 7 rc=0 load=30.73  Tests 365 passed (365)
+przed-combos 8 rc=0 load=32.21  Tests 365 passed (365)
+przed-combos 9 rc=0 load=37.80  Tests 365 passed (365)
+przed-combos 10 rc=0 load=39.52  Tests 365 passed (365)
+przed-combos 11 rc=0 load=42.97  Tests 365 passed (365)
+przed-combos 12 rc=0 load=43.81  Tests 365 passed (365)
+przed-combos 13 rc=0 load=40.37  Tests 365 passed (365)
+przed-combos 14 rc=0 load=39.30  Tests 365 passed (365)
+przed-combos 15 rc=0 load=41.84  Tests 365 passed (365)
+przed-combos 16 rc=0 load=39.55  Tests 365 passed (365)
+przed-combos 17 rc=1 load=43.04  Tests 1 failed | 364 passed (365)
+         × wygląd=1, oś=pusta, terminy=1 426ms
+     FAIL  components/features/calculator/ResultContact.combos.test.tsx > MIX-1815 r3: Z11 × nowy wygląd × terminy × oś czasu (8 kombinacji) > wygląd=1, oś=pusta, terminy=1
+    AssertionError: expected <body><div>…(1)</div></body> to be <h2 tabindex="-1" …(1)></h2> // Object.is equality
+     ❯ components/features/calculator/ResultContact.combos.test.tsx:129:40
+przed-combos 18 rc=0 load=44.97  Tests 365 passed (365)
+przed-combos 19 rc=1 load=46.31  Tests 1 failed | 364 passed (365)
+         × wygląd=1, oś=1, terminy=1 659ms
+     FAIL  components/features/calculator/ResultContact.combos.test.tsx > MIX-1815 r3: Z11 × nowy wygląd × terminy × oś czasu (8 kombinacji) > wygląd=1, oś=1, terminy=1
+    AssertionError: expected <body><div>…(1)</div></body> to be <h2 tabindex="-1" …(1)></h2> // Object.is equality
+     ❯ components/features/calculator/ResultContact.combos.test.tsx:129:40
+przed-combos 20 rc=0 load=42.39  Tests 365 passed (365)
+przed-combos ZIELONE 18/20
+po: plik z bazy (waitFor na fokus, MIX-2435)
+HEAD=28686d8 host=chmura nproc=16 faza=po-combos N=30 pliki=components/features/calculator
+sha256sum: components/features/calculator: Is a directory
+  sha256  components/features/calculator
+po-combos 1 rc=0 load=38.81  Tests 365 passed (365)
+po-combos 2 rc=0 load=38.20  Tests 365 passed (365)
+po-combos 3 rc=0 load=38.83  Tests 365 passed (365)
+po-combos 4 rc=0 load=37.04  Tests 365 passed (365)
+po-combos 5 rc=0 load=35.62  Tests 365 passed (365)
+po-combos 6 rc=0 load=36.75  Tests 365 passed (365)
+po-combos 7 rc=0 load=36.42  Tests 365 passed (365)
+po-combos 8 rc=0 load=34.54  Tests 365 passed (365)
+po-combos 9 rc=0 load=35.03  Tests 365 passed (365)
+po-combos 10 rc=0 load=36.16  Tests 365 passed (365)
+po-combos 11 rc=0 load=38.47  Tests 365 passed (365)
+po-combos 12 rc=0 load=36.07  Tests 365 passed (365)
+po-combos 13 rc=0 load=39.07  Tests 365 passed (365)
+po-combos 14 rc=0 load=38.61  Tests 365 passed (365)
+po-combos 15 rc=0 load=38.16  Tests 365 passed (365)
+po-combos 16 rc=0 load=40.67  Tests 365 passed (365)
+po-combos 17 rc=0 load=38.82  Tests 365 passed (365)
+po-combos 18 rc=0 load=37.08  Tests 365 passed (365)
+po-combos 19 rc=0 load=33.76  Tests 365 passed (365)
+po-combos 20 rc=0 load=30.92  Tests 365 passed (365)
+po-combos 21 rc=0 load=30.65  Tests 365 passed (365)
+po-combos 22 rc=0 load=33.57  Tests 365 passed (365)
+po-combos 23 rc=0 load=30.32  Tests 365 passed (365)
+po-combos 24 rc=0 load=27.63  Tests 365 passed (365)
+po-combos 25 rc=0 load=25.14  Tests 365 passed (365)
+po-combos 26 rc=0 load=23.71  Tests 365 passed (365)
+po-combos 27 rc=0 load=22.57  Tests 365 passed (365)
+po-combos 28 rc=0 load=21.34  Tests 365 passed (365)
+po-combos 29 rc=0 load=22.21  Tests 365 passed (365)
+po-combos 30 rc=0 load=20.86  Tests 365 passed (365)
+po-combos ZIELONE 30/30
+[bieg-na-stacji] rc=0, synchronizacja 9 s, bieg 1518 s, log: /home/mixture/.local/state/bieg-na-stacji/logi/bieg-stacja-m2455-combos-20261130-135502.log
