@@ -34,6 +34,14 @@ name = "mixturemarketing-stona"
 # RÓWNA dashboardowi produkcji (zweryfikowane przez API: 2026-02-05). Zmiana daty runtime
 # to osobna świadoma decyzja, nie efekt uboczny porządków — trzymamy zgodność local↔prod.
 compatibility_date = "2026-02-05"
+# MIX-2437 (SPEC-MIX-1315 Z3, A10): fetch() z funkcji idzie zawsze jak z publicznego internetu,
+# także do hostów naszej strefy (bez skrótu do serwera źródłowego strefy). Docs:
+# developers.cloudflare.com/workers/configuration/compatibility-flags/ (global_fetch_strictly_public).
+# Flaga NIE blokuje adresów prywatnych (to robi functions/api/_shared/publicUrl.ts).
+# Ten plik działa tylko lokalnie (patrz nagłówek): na produkcji i Preview flagę ustawia L-SYS
+# w panelu Pages (ustawienia Functions, flagi zgodności; decyzja w RAPORT-MIX-2437).
+# Pilnuje: tests/audit/flagaFetch.test.ts.
+compatibility_flags = ["global_fetch_strictly_public"]
 
 # D1 — baza modułu wycen i portalu
 [[d1_databases]]

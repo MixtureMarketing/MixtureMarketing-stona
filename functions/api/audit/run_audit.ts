@@ -37,6 +37,12 @@ import {
   type OwnHostList,
   safePublicFetch,
 } from '../_shared/publicUrl';
+import {
+  PageRefusedError,
+  SCRAPE_MAX_BYTES,
+  isHtmlContentType,
+  readCappedBody,
+} from '../_shared/odpowiedzStrony';
 
 const LIVE_AUDITS_PER_HOUR = 10;
 // Domyślny dzienny budżet audytów na żywo (wszystkie IP). Zmiana bez wdrożenia kodu:
@@ -404,21 +410,37 @@ interface ScrapeResult {
  */
 async function scrapePage(url: string, ownHosts: OwnHostList): Promise<ScrapeResult> {
   // Każdy skok (adres i przekierowania) sprawdzany allowlistą i listą własnych hostów (A7);
-  // limit przekierowań.
-  const response = await safePublicFetch(
+  // limit przekierowań. Ten sam sygnał (8 s) ucina nagłówki i czytanie treści (A10).
+  const signal = AbortSignal.timeout(TIMEOUTS_MS.scrape);
+  const fetched = await safePublicFetch(
     url,
     {
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; MixtureBot/1.0; +https://mixturemarketing.pl)',
       },
-      signal: AbortSignal.timeout(TIMEOUTS_MS.scrape),
+      signal,
     },
     fetch,
     ownHosts,
   );
   // Strona błędu (403 od WAF, 404, 5xx) to nie treść klienta — analiza takiego HTML-a
   // dawała zmyślone braki (H1, analityka). Traktujemy jako niedostępne źródło.
-  if (!response.ok) throw new Error(`scrape HTTP ${response.status}`);
+  if (!fetched.ok) {
+    fetched.body?.cancel().catch(() => {});
+    throw new Error(`scrape HTTP ${fetched.status}`);
+  }
+  // A10 (MIX-2437): tylko text/html (allowlista) i najwyżej 2 MB treści; inaczej wynik
+  // częściowy (scrape niedostępny). Czytnik anulowany przy limicie i przy timeoucie.
+  if (!isHtmlContentType(fetched.headers.get('content-type'))) {
+    fetched.body?.cancel().catch(() => {});
+    throw new PageRefusedError('scrape: typ treści inny niż text/html');
+  }
+  const html = await readCappedBody(fetched, SCRAPE_MAX_BYTES, signal);
+  const response = new Response(html, {
+    status: fetched.status,
+    // Oryginalny nagłówek (już sprawdzony): zachowuje charset strony dla HTMLRewritera.
+    headers: { 'content-type': fetched.headers.get('content-type') ?? 'text/html' },
+  });
 
   const cmsSet = new Set<string>();
   const social: Record<string, boolean> = { og_tags: false };

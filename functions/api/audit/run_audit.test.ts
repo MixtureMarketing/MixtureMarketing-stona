@@ -65,7 +65,9 @@ function respond(kind: 'scrape' | 'psi' | 'places', init?: RequestInit): Promise
     });
   }
   const body = kind === 'scrape' ? scrapeHtml : JSON.stringify(kind === 'psi' ? PSI_OK : PLACES_OK);
-  return Promise.resolve(new Response(body, { status: 200 }));
+  // MIX-2437 (A10): scrape przyjmuje tylko text/html — strona odpowiada jak prawdziwa.
+  const headers = kind === 'scrape' ? { 'content-type': 'text/html; charset=utf-8' } : undefined;
+  return Promise.resolve(new Response(body, { status: 200, headers }));
 }
 
 function doh(u: URL): Response {
