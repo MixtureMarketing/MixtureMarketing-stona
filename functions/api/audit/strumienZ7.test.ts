@@ -1,0 +1,440 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { onRequestPost, NDJSON_CONTENT_TYPE, chceStrumienia } from './run_audit';
+import { auditCacheKey } from '../_shared/auditCache';
+import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
+
+/**
+ * MIX-2449 (Z7, spec MIX-1315 §2 i E2): `run_audit` przy fladze AUDIT_NA_ZYWO=1 i
+ * `Accept: application/x-ndjson` oddaje strumień postępu NDJSON. Linie kroków w kolejności
+ * UKOŃCZENIA (obietnice sterowane z testu), potem jedna linia końcowa w kształcie Z2 (wynik ogólny
+ * + audit_id, bez szczegółów) albo linia błędu (bez zmyślonych liczb). Odmowy przed PSI zostają
+ * zwykłym JSON-em ze statusem 400/403/429/503. Budżet: 10 prób z najgorszymi czasami kroków
+ * (sztuczny zegar) kończy się ≤ 60 s.
+ */
+
+type Handler = (ctx: never) => Promise<Response>;
+type KV = ReturnType<typeof createFakeKV>;
+type Zrodlo = 'html' | 'psi' | 'maps';
+
+class HTMLRewriterStub {
+  on() {
+    return this;
+  }
+  transform(res: Response) {
+    return res;
+  }
+}
+
+const PSI_OK = {
+  lighthouseResult: {
+    audits: {
+      'largest-contentful-paint': { numericValue: 1800 },
+      'render-blocking-resources': {
+        details: { type: 'opportunity' },
+        numericValue: 900,
+        score: 0.2,
+        title: 'Usuń zasoby blokujące renderowanie',
+      },
+    },
+    categories: {
+      performance: { score: 0.91 },
+      accessibility: { score: 0.77 },
+      seo: { score: 0.88 },
+      'best-practices': { score: 0.6 },
+    },
+  },
+};
+const PLACES_OK = { places: [{ rating: 4.8, userRatingCount: 120 }] };
+
+/** Odpowiedź źródła; domyślnie od razu. `sterowane` = test sam zwalnia źródło. */
+let sterowane: Partial<Record<Zrodlo, { zwolnij: () => void; ruszyl: boolean }>>;
+let opoznienia: Partial<Record<Zrodlo | 'siteverify', number>>;
+let psiTryb: 'ok' | 'http500' | 'bez-lighthouse';
+let fetchMock: ReturnType<typeof vi.fn>;
+
+function cialoZrodla(z: Zrodlo): Response {
+  if (z === 'html') {
+    return new Response('<html><title>Firma</title></html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    });
+  }
+  if (z === 'psi') {
+    if (psiTryb === 'http500') return new Response('err', { status: 500 });
+    if (psiTryb === 'bez-lighthouse') return new Response('{}', { status: 200 });
+    return new Response(JSON.stringify(PSI_OK), { status: 200 });
+  }
+  return new Response(JSON.stringify(PLACES_OK), { status: 200 });
+}
+
+function zrodlo(z: Zrodlo): Promise<Response> {
+  const s = sterowane[z];
+  if (s) {
+    return new Promise((resolve) => {
+      s.ruszyl = true;
+      s.zwolnij = () => resolve(cialoZrodla(z));
+    });
+  }
+  const ms = opoznienia[z];
+  if (ms) return new Promise((resolve) => setTimeout(() => resolve(cialoZrodla(z)), ms));
+  return Promise.resolve(cialoZrodla(z));
+}
+
+function steruj(...zrodla: Zrodlo[]) {
+  for (const z of zrodla) sterowane[z] = { zwolnij: () => undefined, ruszyl: false };
+}
+
+beforeEach(() => {
+  sterowane = {};
+  opoznienia = {};
+  psiTryb = 'ok';
+  fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const u = String(url);
+    if (u.includes('challenges.cloudflare.com')) {
+      const token = new URLSearchParams(String(init?.body)).get('response');
+      const odp = () =>
+        new Response(
+          JSON.stringify({
+            success: token === 'good',
+            hostname: 'mixturemarketing.pl',
+            action: 'audit_run',
+          }),
+        );
+      const ms = opoznienia.siteverify;
+      return ms ? new Promise<Response>((r) => setTimeout(() => r(odp()), ms)) : odp();
+    }
+    if (u.startsWith('https://cloudflare-dns.com/')) {
+      const type = new URL(u).searchParams.get('type');
+      const answer = type === 'A' ? [{ type: 1, data: '93.184.216.34' }] : [];
+      return new Response(JSON.stringify({ Status: 0, Answer: answer }), { status: 200 });
+    }
+    if (u.includes('pagespeedonline')) return zrodlo('psi');
+    if (u.includes('places.googleapis')) return zrodlo('maps');
+    return zrodlo('html');
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('HTMLRewriter', HTMLRewriterStub);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function kontekst(
+  kv: KV,
+  opts: { accept?: string | null; env?: Record<string, unknown>; body?: object; ip?: string } = {},
+) {
+  const headers: Record<string, string> = { 'cf-connecting-ip': opts.ip ?? '9.9.9.9' };
+  const accept = opts.accept === undefined ? 'application/x-ndjson' : opts.accept;
+  if (accept !== null) headers.Accept = accept;
+  return fnContext({
+    env: {
+      CACHE: kv,
+      GOOGLE_BACKEND_KEY: 'key',
+      DB: {},
+      TURNSTILE_SECRET: 'secret',
+      AUDYT_HOSTY_WLASNE_DOD: 'wlasny-przyklad.example',
+      AUDIT_NA_ZYWO: '1',
+      ...opts.env,
+    },
+    body: { url: 'https://firma.pl', companyName: 'Firma', captcha_token: 'good', ...opts.body },
+    headers,
+  }) as { _waitUntil: Promise<unknown>[] };
+}
+
+const start = (kv: KV, opts?: Parameters<typeof kontekst>[1]) => {
+  const ctx = kontekst(kv, opts);
+  return { ctx, p: (onRequestPost as unknown as Handler)(ctx as never) };
+};
+
+/** Czytnik linii strumienia: kolejna pełna linia (JSON) albo null na końcu strumienia. */
+function czytnik(res: Response) {
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let bufor = '';
+  return async (): Promise<Record<string, unknown> | null> => {
+    for (;;) {
+      const nl = bufor.indexOf('\n');
+      if (nl >= 0) {
+        const l = bufor.slice(0, nl);
+        bufor = bufor.slice(nl + 1);
+        return JSON.parse(l) as Record<string, unknown>;
+      }
+      const { done, value } = await reader.read();
+      if (done) {
+        expect(bufor).toBe(''); // każda linia zakończona znakiem nowej linii
+        return null;
+      }
+      bufor += dec.decode(value, { stream: true });
+    }
+  };
+}
+
+async function wszystkieLinie(res: Response) {
+  const nast = czytnik(res);
+  const out: Record<string, unknown>[] = [];
+  for (let l = await nast(); l; l = await nast()) out.push(l);
+  return out;
+}
+
+const krokiZ = (linie: Record<string, unknown>[]) =>
+  linie.filter((l) => l.type === 'step').map((l) => `${l.step}:${l.status}`);
+
+/** Czeka (prawdziwe ticki), aż wszystkie sterowane źródła ruszą. */
+async function czekajNaStart(...zrodla: Zrodlo[]) {
+  await vi.waitFor(() => {
+    for (const z of zrodla) expect(sterowane[z]?.ruszyl).toBe(true);
+  });
+}
+
+describe('Z7: strumień NDJSON — linie w kolejności ukończenia', () => {
+  it.each([
+    [['maps', 'psi', 'html'] as Zrodlo[]],
+    [['html', 'maps', 'psi'] as Zrodlo[]],
+    [['psi', 'html', 'maps'] as Zrodlo[]],
+  ])(
+    'źródła kończą się w kolejności %j → linie kroków w tej samej kolejności, każda zaraz po ukończeniu',
+    async (kolejnosc) => {
+      steruj('html', 'psi', 'maps');
+      const { p } = start(createFakeKV());
+      const res = await p;
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Content-Type')).toBe(NDJSON_CONTENT_TYPE);
+      const nast = czytnik(res);
+
+      const pierwsza = await nast();
+      expect(pierwsza).toMatchObject({ type: 'step', step: 'pre_psi', status: 'ok' });
+      await czekajNaStart('html', 'psi', 'maps');
+      // Linia kroku przychodzi, zanim pozostałe źródła się skończą (prawdziwy strumień).
+      for (const z of kolejnosc) {
+        sterowane[z]!.zwolnij();
+        const l = await nast();
+        expect(l).toMatchObject({ type: 'step', step: z, status: 'ok' });
+        expect(typeof l!.elapsed_ms).toBe('number');
+      }
+      expect(await nast()).toMatchObject({ type: 'step', step: 'score', status: 'ok' });
+      const koniec = await nast();
+      expect(koniec).toMatchObject({ type: 'result', status: 'success' });
+      expect(await nast()).toBeNull();
+    },
+  );
+
+  it('elapsed_ms rośnie razem z kolejnością linii', async () => {
+    const linie = await wszystkieLinie(await start(createFakeKV()).p);
+    const czasy = linie.map((l) => l.elapsed_ms as number);
+    for (let i = 1; i < czasy.length; i++) expect(czasy[i]).toBeGreaterThanOrEqual(czasy[i - 1]);
+  });
+});
+
+describe('Z7: linia końcowa = wynik ogólny Z2, bez szczegółów', () => {
+  it('dokładnie jedna linia końcowa, ostatnia; tylko wynik ogólny i audit_id', async () => {
+    const kv = createFakeKV();
+    const linie = await wszystkieLinie(await start(kv).p);
+    const koncowe = linie.filter((l) => l.type !== 'step');
+    expect(koncowe).toHaveLength(1);
+    expect(linie[linie.length - 1]).toBe(koncowe[0]);
+    const k = koncowe[0] as {
+      status: string;
+      audit_id: string;
+      data: { client: Record<string, unknown> };
+    };
+    expect(k.status).toBe('success');
+    expect(k.audit_id).toMatch(/^[0-9a-f]{64}$/);
+    expect(Object.keys(k).sort()).toEqual(['audit_id', 'data', 'elapsed_ms', 'status', 'type']);
+    expect(Object.keys(k.data)).toEqual(['client']);
+    // Allowlista wyniku ogólnego: żadnych kategorii, metryk ani poprawek.
+    for (const pole of Object.keys(k.data.client)) {
+      expect(['url', 'generated_at', 'total_score', 'partial', 'unavailable']).toContain(pole);
+    }
+    expect(typeof k.data.client.total_score).toBe('number');
+    const tekst = JSON.stringify(linie);
+    for (const szczegol of ['categories', 'metrics', 'speed_score', 'opportunit', 'reputation']) {
+      expect(tekst).not.toContain(szczegol);
+    }
+    expect(tekst).not.toContain('Usuń zasoby blokujące');
+    // Szczegóły leżą w KV pod identyfikatorem (capture-lead wyda je po e-mailu).
+    const wpis = JSON.parse(kv.store.get(`audyt:szczegoly:${k.audit_id}`) ?? 'null');
+    expect(wpis?.client?.metrics).toBeDefined();
+  });
+
+  it('trafienie w cache: pre_psi i linia końcowa source=cache, bez szczegółów', async () => {
+    const kv = createFakeKV();
+    await wszystkieLinie(await start(kv).p); // pierwszy pomiar zapisuje cache
+    fetchMock.mockClear();
+    const linie = await wszystkieLinie(await start(kv).p);
+    expect(krokiZ(linie)).toEqual(['pre_psi:ok']);
+    const k = linie[linie.length - 1] as { type: string; source: string; data: object };
+    expect(k).toMatchObject({ type: 'result', status: 'success', source: 'cache' });
+    expect(JSON.stringify(k)).not.toContain('categories');
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('pagespeedonline'))).toBe(false);
+  });
+
+  it('Mapy bez nazwy firmy i placeId → krok maps „skipped”', async () => {
+    const linie = await wszystkieLinie(
+      await start(createFakeKV(), { body: { companyName: '' } }).p,
+    );
+    expect(krokiZ(linie)).toContain('maps:skipped');
+  });
+});
+
+describe('Z7: porażka w strumieniu = linia błędu, bez zmyślonych liczb', () => {
+  it.each(['http500', 'bez-lighthouse'] as const)(
+    'PSI %s bez wyniku w cache → krok psi:error, linia końcowa error code 503, bez wyniku',
+    async (tryb) => {
+      psiTryb = tryb;
+      const linie = await wszystkieLinie(await start(createFakeKV()).p);
+      expect(krokiZ(linie)).toContain('psi:error');
+      expect(krokiZ(linie)).not.toContain('score:ok');
+      const k = linie[linie.length - 1];
+      expect(k).toMatchObject({ type: 'error', status: 'error', code: 503 });
+      expect(String(k.message)).toContain('PageSpeed Insights');
+      expect(k).not.toHaveProperty('data');
+      expect(k).not.toHaveProperty('audit_id');
+      expect(JSON.stringify(k)).not.toContain('total_score');
+      expect(linie.filter((l) => l.type !== 'step')).toHaveLength(1);
+    },
+  );
+
+  it('PSI pada, a w cache jest wcześniejszy wynik → result source=cache_stale z datą', async () => {
+    const kv = createFakeKV();
+    const klucz = await auditCacheKey('https://firma.pl');
+    const wpis = JSON.stringify({
+      client: { url: 'https://firma.pl/', total_score: 66, generated_at: '2026-11-29T10:00:00Z' },
+    });
+    // Odczyt cache przed PSI = brak (wpis „dojechał” w trakcie pomiaru), odczyt po awarii PSI = wpis.
+    const get0 = kv.get;
+    let odczyty = 0;
+    kv.get = async (k: string, typ?: 'json' | 'text') => {
+      if (k === klucz) return odczyty++ === 0 ? null : typ === 'json' ? JSON.parse(wpis) : wpis;
+      return get0(k, typ);
+    };
+    psiTryb = 'http500';
+    const linie = await wszystkieLinie(await start(kv).p);
+    expect(odczyty).toBe(2);
+    expect(krokiZ(linie)).toContain('psi:error');
+    const k = linie[linie.length - 1];
+    expect(k).toMatchObject({
+      type: 'result',
+      status: 'success',
+      source: 'cache_stale',
+      stale: true,
+    });
+    expect(String(k.notice)).toContain('pomiar na żywo nie zdążył');
+    expect((k.data as { client: { total_score: number } }).client.total_score).toBe(66);
+  });
+
+  it('wyjątek w trakcie pomiaru → linia error code 500 (z kodem zgłoszenia), strumień zamknięty', async () => {
+    const kv = createFakeKV();
+    // Zapis szczegółów rzuca synchronicznie poza obsługą fail-open (symulacja błędu kodu).
+    const crypto0 = globalThis.crypto;
+    vi.stubGlobal('crypto', {
+      subtle: crypto0.subtle,
+      randomUUID: () => crypto0.randomUUID(),
+      getRandomValues: () => {
+        throw new Error('awaria CSPRNG');
+      },
+    });
+    const linie = await wszystkieLinie(await start(kv).p);
+    const k = linie[linie.length - 1];
+    expect(k).toMatchObject({ type: 'error', status: 'error', code: 500 });
+    expect(k).not.toHaveProperty('data');
+    expect(String(k.message)).toMatch(/kod błędu/);
+  });
+});
+
+describe('Z7: odmowy przed strumieniem i klienci bez strumienia', () => {
+  it('zły token Turnstile → 403 JSON, nie strumień', async () => {
+    const res = await start(createFakeKV(), { body: { captcha_token: 'zly' } }).p;
+    expect(res.status).toBe(403);
+    expect(res.headers.get('Content-Type')).toContain('application/json');
+  });
+
+  it('limit IP wyczerpany → 429 JSON, nie strumień', async () => {
+    const kv = createFakeKV();
+    let res: Response | null = null;
+    for (let i = 0; i < 12; i++) {
+      res = await start(kv, { body: { url: `https://firma${i}.pl` } }).p;
+      if (res.status === 429) break;
+      await res.text();
+    }
+    expect(res!.status).toBe(429);
+    expect(res!.headers.get('Content-Type')).toContain('application/json');
+  });
+
+  it('nieprawidłowy adres → 400 JSON, nie strumień', async () => {
+    const res = await start(createFakeKV(), { body: { url: 'javascript:alert(1)' } }).p;
+    expect(res.status).toBe(400);
+    expect(res.headers.get('Content-Type')).toContain('application/json');
+  });
+
+  it('klient bez Accept NDJSON (flaga wł.) → jeden JSON Z2 jak dotąd', async () => {
+    const res = await start(createFakeKV(), { accept: null }).p;
+    expect(res.headers.get('Content-Type')).toBe('application/json');
+    const b = (await res.json()) as { status: string; audit_id: string; data: object };
+    expect(b.status).toBe('success');
+    expect(b.audit_id).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it.each([undefined, '', '0', 'true'])(
+    'flaga AUDIT_NA_ZYWO=%j + Accept NDJSON → zwykły JSON sprzed Z2 (pełny wynik, bez strumienia)',
+    async (flaga) => {
+      const res = await start(createFakeKV(), { env: { AUDIT_NA_ZYWO: flaga } }).p;
+      expect(res.headers.get('Content-Type')).toBe('application/json');
+      const b = (await res.json()) as { data: { client: Record<string, unknown> } };
+      expect(b.data.client.metrics).toBeDefined();
+    },
+  );
+
+  it('chceStrumienia: tylko Accept z application/x-ndjson', () => {
+    const r = (a?: string) =>
+      new Request('https://x.test/', a === undefined ? {} : { headers: { Accept: a } });
+    expect(chceStrumienia(r('application/x-ndjson'))).toBe(true);
+    expect(chceStrumienia(r('application/x-ndjson, application/json;q=0.5'))).toBe(true);
+    expect(chceStrumienia(r('application/json'))).toBe(false);
+    expect(chceStrumienia(r('*/*'))).toBe(false);
+    expect(chceStrumienia(r())).toBe(false);
+  });
+});
+
+describe('Z7: budżet 60 s — 10 prób z najgorszymi czasami kroków (zegar sztuczny)', () => {
+  /** Pętla zdarzeń (prawdziwa): crypto.subtle i odczyt treści żądania są poza mikrozadaniami. */
+  const tick = () => new Promise<void>((r) => setImmediate(r));
+  const czekaj = async (warunek: () => boolean) => {
+    const t0 = performance.now();
+    while (!warunek() && performance.now() - t0 < 4_000) await tick();
+    expect(warunek()).toBe(true);
+  };
+  const wolano = (fragment: string) =>
+    fetchMock.mock.calls.some(([u]) => String(u).includes(fragment));
+
+  it.each(Array.from({ length: 10 }, (_, i) => i))(
+    'próba %i: kroki przed PSI ≈ 3 s, HTML i Mapy ≈ 8 s, PSI 55 s → linia końcowa ≤ 60 s',
+    async (i) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      // Górne limity z §2 specyfikacji (kroki przed PSI tuż pod łącznym limitem 3 s).
+      opoznienia = { siteverify: 2_900 + i * 9, html: 7_900, maps: 8_000, psi: 55_000 };
+      const { p } = start(createFakeKV());
+      let res: Response | null = null;
+      void p.then((r) => (res = r));
+      await czekaj(() => wolano('challenges.cloudflare.com'));
+      await vi.advanceTimersByTimeAsync(opoznienia.siteverify!);
+      await czekaj(
+        () =>
+          wolano('pagespeedonline') &&
+          wolano('places.googleapis') &&
+          wolano('https://firma.pl') &&
+          res !== null,
+      );
+      await vi.advanceTimersByTimeAsync(8_000);
+      await vi.advanceTimersByTimeAsync(47_000);
+      const linie = await wszystkieLinie(res!);
+      const k = linie[linie.length - 1];
+      expect(k.type).toBe('result');
+      expect(k.elapsed_ms as number).toBeGreaterThanOrEqual(55_000);
+      expect(k.elapsed_ms as number).toBeLessThanOrEqual(60_000);
+      expect(krokiZ(linie)).toEqual(['pre_psi:ok', 'html:ok', 'maps:ok', 'psi:ok', 'score:ok']);
+    },
+  );
+});

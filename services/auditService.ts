@@ -1,4 +1,8 @@
 // services/auditService.ts
+import { AuditError, czytajStrumienAudytu, wynikZCiala, type KrokAudytu } from './auditStrumien';
+
+export { AuditError, czytajStrumienAudytu, type KrokAudytu, type KrokAudytuId } from './auditStrumien';
+
 const API_URL = '/api/audit/run_audit';
 const CAPTURE_URL = '/api/audit/capture-lead';
 
@@ -88,17 +92,6 @@ export interface AuditResult {
   notice?: string;
 }
 
-/** Błąd odpowiedzi serwera audytu: status HTTP + komunikat z pola `message`. */
-export class AuditError extends Error {
-  constructor(
-    public readonly status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'AuditError';
-  }
-}
-
 /**
  * Odpowiedź `run_audit` od MIX-2447 (Z2, P1 = C): tylko wynik ogólny (E3a) i identyfikator audytu.
  * Kategorie, poprawki i reszta szczegółów (AuditResult) przychodzą wyłącznie z `capture-lead`
@@ -128,14 +121,19 @@ export interface CaptureLeadResult {
 export const auditService = {
   // MIX-1324: serwer wymaga tokenu Turnstile; `force` (pomijanie cache) usunięty.
   // Błąd (AuditError) niesie status HTTP i komunikat serwera (np. 429 = limit z bramki).
+  // MIX-2449 (Z7): z `onKrok` kreator prosi o strumień postępu (NDJSON); serwer bez flagi
+  // AUDIT_NA_ZYWO i tak odda zwykły JSON, więc oba typy treści są obsłużone.
   async runAudit(
     url: string,
     companyName: string = '',
     captchaToken?: string,
+    onKrok?: (k: KrokAudytu) => void,
   ): Promise<AuditOgolny> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (onKrok) headers.Accept = 'application/x-ndjson, application/json;q=0.5';
     const response = await fetch(API_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ url, companyName, captcha_token: captchaToken }),
     });
 
@@ -152,11 +150,11 @@ export const auditService = {
       throw new AuditError(response.status, message);
     }
 
-    const json = await response.json();
-    const out: AuditOgolny = { ...json.data };
-    if (typeof json.notice === 'string') out.notice = json.notice;
-    if (typeof json.audit_id === 'string') out.audit_id = json.audit_id;
-    return out;
+    const typ = response.headers.get('Content-Type') ?? '';
+    if (onKrok && response.body && /application\/x-ndjson/i.test(typ)) {
+      return czytajStrumienAudytu(response.body, onKrok);
+    }
+    return wynikZCiala(await response.json());
   },
 
   // Zapis leada po przejsciu bramki e-mail (source='audit') + wysyłka raportu
