@@ -34,6 +34,8 @@ describe('wrangler.toml po scaleniu Z4 + Z5 (MIX-2441 K3)', () => {
       [
         ':name="mixturemarketing-stona"',
         ':compatibility_date="2026-02-05"',
+        // MIX-2437 (Z3, A10) — flaga z drzewa integracji; MIX-2444: oba strażniki naraz
+        ':compatibility_flags=["global_fetch_strictly_public"]',
         'd1_databases:binding="DB"',
         'd1_databases:database_name="mixture-db"',
         'd1_databases:database_id="8a11290b-b947-431a-996d-4bedd08ee988"',
