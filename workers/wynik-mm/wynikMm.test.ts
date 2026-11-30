@@ -143,7 +143,7 @@ describe('workers/wynik-mm — cron zapisuje wynik', () => {
 
   it('handler scheduled (domyślny eksport) mierzy i zapisuje', async () => {
     const { kv, env } = nowyEnv();
-    await worker.scheduled({} as never, env, {} as never);
+    await worker.scheduled({} as never, env);
     expect(kv.store.has(KLUCZ_WYNIKU_MM)).toBe(true);
   });
 });

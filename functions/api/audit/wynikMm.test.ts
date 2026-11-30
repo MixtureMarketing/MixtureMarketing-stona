@@ -21,6 +21,8 @@ import { auditCacheKey } from '../_shared/auditCache';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
 
 const GODZINA = 3_600_000;
+// Atrapa KV z tests/helpers nie ma pełnego typu KVNamespace (tsc dla funkcji sprawdza te testy ręcznie).
+const jakoKv = (kv: unknown) => kv as unknown as KVNamespace;
 const TERAZ = new Date('2026-11-30T12:00:00.000Z');
 const KAT = { szybkosc: 91, dostepnosc: 80, seo: 100, bezpieczenstwo: 86 };
 const wpisZ = (wiekMs: number, nad: Record<string, unknown> = {}) => ({
@@ -107,18 +109,18 @@ describe('_wynikMm — wpis w KV i granica aktualności', () => {
   });
 
   it('czytajWynikMm: brak wpisu, zepsuty JSON, błąd KV, brak KV → null, bez wyjątku', async () => {
-    expect(await czytajWynikMm(createFakeKV(), TERAZ)).toBeNull();
+    expect(await czytajWynikMm(jakoKv(createFakeKV()), TERAZ)).toBeNull();
     const zepsuty = createFakeKV();
     zepsuty.store.set(KLUCZ_WYNIKU_MM, '{nie-json');
-    expect(await czytajWynikMm(zepsuty, TERAZ)).toBeNull();
-    expect(await czytajWynikMm(createFakeKV({ failReads: true }), TERAZ)).toBeNull();
+    expect(await czytajWynikMm(jakoKv(zepsuty), TERAZ)).toBeNull();
+    expect(await czytajWynikMm(jakoKv(createFakeKV({ failReads: true })), TERAZ)).toBeNull();
     expect(await czytajWynikMm(undefined, TERAZ)).toBeNull();
   });
 
   it('czytajWynikMm: poprawny wpis z KV', async () => {
     const kv = createFakeKV();
     kv.store.set(KLUCZ_WYNIKU_MM, JSON.stringify(wpisZ(3 * GODZINA)));
-    expect((await czytajWynikMm(kv, TERAZ))?.zmierzono).toBe('2026-11-30T09:00:00.000Z');
+    expect((await czytajWynikMm(jakoKv(kv), TERAZ))?.zmierzono).toBe('2026-11-30T09:00:00.000Z');
   });
 });
 
