@@ -126,7 +126,9 @@ describe('MIX-1815 r3: Z11 × nowy wygląd × terminy × oś czasu (8 kombinacji
         expect(link.querySelector('svg')).not.toBeNull();
         expect(link.textContent).toBe('Umów rozmowę');
         for (const el of [link, again]) expect(cls(el)).toContain('min-h-12');
-        expect(document.activeElement).toBe(h);
+        // MIX-2435: fokus ustawia useEffect po pojawieniu się ekranu; findBy (waitFor bez act) może
+        // zwrócić ekran, zanim React wykona efekty pasywne (obciążona maszyna) — czekamy na fokus.
+        await waitFor(() => expect(document.activeElement).toBe(h), { timeout: 5000 });
         // Tekst Z11 na granacie ≥ text-white/75 (terminy i oś czasu to osobne komponenty).
         const own = [...box.children].filter(
           (el) =>
