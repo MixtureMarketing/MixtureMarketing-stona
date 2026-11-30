@@ -1,0 +1,123 @@
+[bieg-na-stacji] MIX-1060: /mnt/HC_Volume_107315024 nie jest punktem montowania (dysk danych niezamontowany albo brak mountpoint); katalog roboczy biegu wraca na dotychczasowa sciezke /home/mixture/.cache/bieg-na-stacji (dysk /); zamontuj dysk albo ustaw BIEG_CACHE_DIR
+BIEG:GIT-OK=28686d8
+[bieg-na-stacji] synchronizacja ok, start polecenia na stacji
+BIEG:SLOT=1 z 14
+BIEG:LIMIT_PROCESOW=4096
+npm-ci rc=0
+HEAD=28686d8 host=chmura nproc=16 faza=przed-z4 N=30 pliki=functions/api/audit/przedPsiZ4.test.ts functions/api/audit/a10OdpowiedzStrony.test.ts functions/api/audit/run_audit.test.ts tests/scripts/wranglerWiazania.test.ts
+  sha256 ceea942877fb functions/api/audit/przedPsiZ4.test.ts
+  sha256 38cc0ae30226 functions/api/audit/a10OdpowiedzStrony.test.ts
+  sha256 8d8742ee56c2 functions/api/audit/run_audit.test.ts
+  sha256 f069641e2e70 tests/scripts/wranglerWiazania.test.ts
+przed-z4 1 rc=0 load=17.39  Tests 175 passed (175)
+przed-z4 2 rc=0 load=15.68  Tests 175 passed (175)
+przed-z4 3 rc=0 load=15.54  Tests 175 passed (175)
+przed-z4 4 rc=0 load=15.14  Tests 175 passed (175)
+przed-z4 5 rc=0 load=19.27  Tests 175 passed (175)
+przed-z4 6 rc=0 load=22.03  Tests 175 passed (175)
+przed-z4 7 rc=0 load=24.18  Tests 175 passed (175)
+przed-z4 8 rc=1 load=25.78  Tests 2 failed | 173 passed (175)
+         × A12 w budżecie 3 s: zawieszony odczyt licznika hosta → 503 dokładnie po 3 s, bez PSI 33ms
+         × po udanym przejściu zegar limitu jest sprzątnięty (brak wiszących timerów) 8ms
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > A12 w budżecie 3 s: zawieszony odczyt licznika hosta → 503 dokładnie po 3 s, bez PSI
+    AssertionError: expected false to be true // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:407:24
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > po udanym przejściu zegar limitu jest sprzątnięty (brak wiszących timerów)
+    AssertionError: expected 1 to be +0 // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:423:32
+przed-z4 9 rc=1 load=25.20  Tests 1 failed | 174 passed (175)
+         × po udanym przejściu zegar limitu jest sprzątnięty (brak wiszących timerów) 17ms
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > po udanym przejściu zegar limitu jest sprzątnięty (brak wiszących timerów)
+    AssertionError: expected false to be true // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:420:19
+przed-z4 10 rc=0 load=28.72  Tests 175 passed (175)
+przed-z4 11 rc=0 load=30.06  Tests 175 passed (175)
+przed-z4 12 rc=0 load=30.41  Tests 175 passed (175)
+przed-z4 13 rc=1 load=31.19  Tests 2 failed | 173 passed (175)
+         × zawieszony odczyt KV (cache) → 503 po 3 s 21ms
+         × limit ŁĄCZNY: siteverify 2 s + DoH 2 s (każdy krok osobno < 3 s) → 503 po 3 s 8ms
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > zawieszony odczyt KV (cache) → 503 po 3 s
+    AssertionError: expected false to be true // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:304:24
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > limit ŁĄCZNY: siteverify 2 s + DoH 2 s (każdy krok osobno < 3 s) → 503 po 3 s
+    AssertionError: expected true to be false // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:322:22
+przed-z4 14 rc=1 load=32.21  Tests 4 failed | 171 passed (175)
+         × zawieszony odczyt KV (cache) → 503 po 3 s 119ms
+         × limit ŁĄCZNY: siteverify 2 s + DoH 2 s (każdy krok osobno < 3 s) → 503 po 3 s 5033ms
+         × spóźniony siteverify (odpowiada po 3,5 s mimo przerwania) → 503, później ani PSI, ani liczników 7ms
+         × spóźniony DoH (odpowiada po 3,5 s mimo przerwania) → 503, później liczniki nietknięte 7ms
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > zawieszony odczyt KV (cache) → 503 po 3 s
+    AssertionError: expected false to be true // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:304:24
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > limit ŁĄCZNY: siteverify 2 s + DoH 2 s (każdy krok osobno < 3 s) → 503 po 3 s
+    Error: Test timed out in 5000ms.
+     ❯ functions/api/audit/przedPsiZ4.test.ts:315:3
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > spóźniony siteverify (odpowiada po 3,5 s mimo przerwania) → 503, później ani PSI, ani liczników
+    AssertionError: expected false to be true // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:334:19
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > spóźniony DoH (odpowiada po 3,5 s mimo przerwania) → 503, później liczniki nietknięte
+    AssertionError: expected 403 to be 503 // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:351:24
+przed-z4 15 rc=1 load=36.87  Tests 4 failed | 171 passed (175)
+         × spóźniony siteverify (odpowiada po 3,5 s mimo przerwania) → 503, później ani PSI, ani liczników 48ms
+         × spóźniony DoH (odpowiada po 3,5 s mimo przerwania) → 503, później liczniki nietknięte 15ms
+         × A12 w budżecie 3 s: zawieszony odczyt licznika hosta → 503 dokładnie po 3 s, bez PSI 37ms
+         × po udanym przejściu zegar limitu jest sprzątnięty (brak wiszących timerów) 22ms
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > spóźniony siteverify (odpowiada po 3,5 s mimo przerwania) → 503, później ani PSI, ani liczników
+    AssertionError: expected false to be true // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:334:19
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > spóźniony DoH (odpowiada po 3,5 s mimo przerwania) → 503, później liczniki nietknięte
+    AssertionError: expected 403 to be 503 // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:351:24
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > A12 w budżecie 3 s: zawieszony odczyt licznika hosta → 503 dokładnie po 3 s, bez PSI
+    AssertionError: expected false to be true // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:407:24
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > po udanym przejściu zegar limitu jest sprzątnięty (brak wiszących timerów)
+    AssertionError: expected 1 to be +0 // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:423:32
+przed-z4 16 rc=0 load=37.35  Tests 175 passed (175)
+przed-z4 17 rc=1 load=39.47  Tests 1 failed | 174 passed (175)
+         × po udanym przejściu zegar limitu jest sprzątnięty (brak wiszących timerów) 19ms
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > po udanym przejściu zegar limitu jest sprzątnięty (brak wiszących timerów)
+    AssertionError: expected false to be true // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:420:19
+przed-z4 18 rc=0 load=42.90  Tests 175 passed (175)
+przed-z4 19 rc=0 load=42.93  Tests 175 passed (175)
+przed-z4 20 rc=0 load=44.66  Tests 175 passed (175)
+przed-z4 21 rc=1 load=41.74  Tests 2 failed | 173 passed (175)
+         × A12 w budżecie 3 s: host wyczerpany, siteverify 1,5 s + DoH 1 s → 429 przed 3 s, 0 PSI, budżet doby nietknięty 52ms
+         × A12 w budżecie 3 s: zawieszony odczyt licznika hosta → 503 dokładnie po 3 s, bez PSI 7ms
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > A12 w budżecie 3 s: host wyczerpany, siteverify 1,5 s + DoH 1 s → 429 przed 3 s, 0 PSI, budżet doby nietkni
+    AssertionError: expected false to be true // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:380:24
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > A12 w budżecie 3 s: zawieszony odczyt licznika hosta → 503 dokładnie po 3 s, bez PSI
+    AssertionError: expected 403 to be 503 // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:413:24
+przed-z4 22 rc=0 load=39.87  Tests 175 passed (175)
+przed-z4 23 rc=0 load=39.92  Tests 175 passed (175)
+przed-z4 24 rc=1 load=40.09  Tests 2 failed | 173 passed (175)
+         × A12 w budżecie 3 s: zawieszony odczyt licznika hosta → 503 dokładnie po 3 s, bez PSI 39ms
+         × po udanym przejściu zegar limitu jest sprzątnięty (brak wiszących timerów) 21ms
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > A12 w budżecie 3 s: zawieszony odczyt licznika hosta → 503 dokładnie po 3 s, bez PSI
+    AssertionError: expected false to be true // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:407:24
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > po udanym przejściu zegar limitu jest sprzątnięty (brak wiszących timerów)
+    AssertionError: expected 1 to be +0 // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:423:32
+przed-z4 25 rc=0 load=40.45  Tests 175 passed (175)
+przed-z4 26 rc=0 load=39.83  Tests 175 passed (175)
+przed-z4 27 rc=0 load=41.13  Tests 175 passed (175)
+przed-z4 28 rc=0 load=44.11  Tests 175 passed (175)
+przed-z4 29 rc=0 load=45.06  Tests 175 passed (175)
+przed-z4 30 rc=1 load=45.83  Tests 2 failed | 173 passed (175)
+         × spóźniony DoH (odpowiada po 3,5 s mimo przerwania) → 503, później liczniki nietknięte 49ms
+         × noga dozwolona: siteverify 1,5 s + DoH 1 s (razem 2,5 s) → pomiar idzie (200) 5006ms
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > spóźniony DoH (odpowiada po 3,5 s mimo przerwania) → 503, później liczniki nietknięte
+    AssertionError: expected false to be true // Object.is equality
+     ❯ functions/api/audit/przedPsiZ4.test.ts:348:19
+     FAIL  functions/api/audit/przedPsiZ4.test.ts > Z4: łączny limit 3 s na kroki przed PSI (zegar sztuczny) > noga dozwolona: siteverify 1,5 s + DoH 1 s (razem 2,5 s) → pomiar idzie (200)
+    Error: Test timed out in 5000ms.
+     ❯ functions/api/audit/przedPsiZ4.test.ts:359:3
+przed-z4 ZIELONE 21/30
+[bieg-na-stacji] rc=0, synchronizacja 9 s, bieg 810 s, log: /home/mixture/.local/state/bieg-na-stacji/logi/bieg-stacja-m2455-przed-z4-20261130-135341.log

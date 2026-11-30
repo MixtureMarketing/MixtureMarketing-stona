@@ -1,0 +1,43 @@
+[bieg-na-stacji] MIX-1060: /mnt/HC_Volume_107315024 nie jest punktem montowania (dysk danych niezamontowany albo brak mountpoint); katalog roboczy biegu wraca na dotychczasowa sciezke /home/mixture/.cache/bieg-na-stacji (dysk /); zamontuj dysk albo ustaw BIEG_CACHE_DIR
+BIEG:GIT-OK=28686d8
+[bieg-na-stacji] synchronizacja ok, start polecenia na stacji
+BIEG:SLOT=5 z 14
+BIEG:LIMIT_PROCESOW=4096
+npm-ci rc=0
+HEAD=28686d8 host=chmura nproc=16 faza=po-z4p N=30 pin=0-3 pliki=functions/api/audit/przedPsiZ4.test.ts functions/api/audit/a10OdpowiedzStrony.test.ts functions/api/audit/run_audit.test.ts tests/scripts/wranglerWiazania.test.ts
+  sha256 7212bee1c37d functions/api/audit/przedPsiZ4.test.ts
+  sha256 38cc0ae30226 functions/api/audit/a10OdpowiedzStrony.test.ts
+  sha256 8d8742ee56c2 functions/api/audit/run_audit.test.ts
+  sha256 f069641e2e70 tests/scripts/wranglerWiazania.test.ts
+po-z4p 1 rc=0 load=33.15  Tests 175 passed (175)
+po-z4p 2 rc=0 load=37.07  Tests 175 passed (175)
+po-z4p 3 rc=0 load=39.21  Tests 175 passed (175)
+po-z4p 4 rc=0 load=42.02  Tests 175 passed (175)
+po-z4p 5 rc=0 load=42.93  Tests 175 passed (175)
+po-z4p 6 rc=0 load=43.10  Tests 175 passed (175)
+po-z4p 7 rc=0 load=40.37  Tests 175 passed (175)
+po-z4p 8 rc=0 load=39.85  Tests 175 passed (175)
+po-z4p 9 rc=0 load=39.22  Tests 175 passed (175)
+po-z4p 10 rc=0 load=40.45  Tests 175 passed (175)
+po-z4p 11 rc=0 load=39.92  Tests 175 passed (175)
+po-z4p 12 rc=0 load=42.34  Tests 175 passed (175)
+po-z4p 13 rc=0 load=43.64  Tests 175 passed (175)
+po-z4p 14 rc=0 load=45.38  Tests 175 passed (175)
+po-z4p 15 rc=0 load=47.16  Tests 175 passed (175)
+po-z4p 16 rc=0 load=41.32  Tests 175 passed (175)
+po-z4p 17 rc=0 load=37.90  Tests 175 passed (175)
+po-z4p 18 rc=0 load=38.38  Tests 175 passed (175)
+po-z4p 19 rc=0 load=37.04  Tests 175 passed (175)
+po-z4p 20 rc=0 load=36.33  Tests 175 passed (175)
+po-z4p 21 rc=0 load=35.43  Tests 175 passed (175)
+po-z4p 22 rc=0 load=34.76  Tests 175 passed (175)
+po-z4p 23 rc=0 load=34.63  Tests 175 passed (175)
+po-z4p 24 rc=0 load=35.83  Tests 175 passed (175)
+po-z4p 25 rc=0 load=37.22  Tests 175 passed (175)
+po-z4p 26 rc=0 load=37.03  Tests 175 passed (175)
+po-z4p 27 rc=0 load=37.48  Tests 175 passed (175)
+po-z4p 28 rc=0 load=37.30  Tests 175 passed (175)
+po-z4p 29 rc=0 load=37.92  Tests 175 passed (175)
+po-z4p 30 rc=0 load=40.29  Tests 175 passed (175)
+po-z4p ZIELONE 30/30
+[bieg-na-stacji] rc=0, synchronizacja 10 s, bieg 1000 s, log: /home/mixture/.local/state/bieg-na-stacji/logi/bieg-stacja-m2455-z4-pin-po-20261130-135840.log
