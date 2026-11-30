@@ -236,6 +236,16 @@ describe('workers/wynik-mm — bramka adresu: https i limit przekierowań (MIX-2
     return { f, wolane };
   };
 
+  it('(−) każde żądanie bramki ma redirect: manual (fetch sam nie podąża)', async () => {
+    const { f } = lancuch(2);
+    await bramkaCelu.pobierz(CEL_POMIARU, { redirect: 'follow' }, f);
+    expect(f.mock.calls.map((c) => (c as unknown[])[1] as RequestInit)).toEqual([
+      expect.objectContaining({ redirect: 'manual' }),
+      expect.objectContaining({ redirect: 'manual' }),
+      expect.objectContaining({ redirect: 'manual' }),
+    ]);
+  });
+
   it('limit skoków jak w run_audit (MAX_REDIRECTS = 3)', () => {
     expect(MAX_REDIRECTS).toBe(3);
   });
@@ -314,5 +324,16 @@ describe('workers/wynik-mm — log błędu PSI bez klucza i bez query string (MI
     expect(logi).not.toMatch(/key=|\?|pagespeedonline|https?:/);
     expect(kv.store.get(KLUCZ_WYNIKU_MM)).toBe(STARY);
     expect(kv.ops.put).toBe(0);
+  });
+});
+
+// MIX-2462 r2 (mutant weryfikatora: String(reason) w ścieżce scrape): powód błędu scrape ma
+// tylko nazwę błędu, bez komunikatu (komunikat może nieść adres).
+describe('workers/wynik-mm — powód błędu scrape bez komunikatu (MIX-2462)', () => {
+  it('scrape odrzucony przez bramkę (obcy host): powód tylko z nazwą błędu', async () => {
+    scrape = 'obcy-host';
+    const { env } = nowyEnv();
+    const w = await zmierzIZapisz(env, TERAZ);
+    expect(w).toEqual({ zapisano: false, powod: 'scrape: wyjątek Error' });
   });
 });
