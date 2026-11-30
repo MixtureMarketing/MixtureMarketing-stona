@@ -8,6 +8,8 @@ set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
 H="$(uname -n)"; case "${H,,}" in mixture-sesje*) echo "ODMOWA: serwer"; exit 65;; esac
 N_A="${N_A:-10}"
+# MIX-2439: obciążenie najwyżej 4 procesami (limit L-SYS), wszystkie pod nice -n 19. Dozwolone DIAG_LOAD_PROCS: 1..4 (domyślnie 4), reszta = odmowa rc 2.
+case "${DIAG_LOAD_PROCS:-4}" in [1-4]) NLOAD="${DIAG_LOAD_PROCS:-4}";; *) echo "ODMOWA: DIAG_LOAD_PROCS='${DIAG_LOAD_PROCS}' poza 1..4 (limit L-SYS)" >&2; exit 2;; esac
 OUT=.bieg/m2435/out; mkdir -p "$OUT"
 F=components/features/calculator/ResultContact.combos.test.tsx
 P=components/features/calculator/CalculatorResult.tsx
@@ -22,7 +24,7 @@ clean() { sed 's/\x1b\[[0-9;]*m//g' "$1"; }
 summ() { clean "$1" | grep -aE '^ +Tests ' | head -1 | tr -s ' '; }
 fails() { clean "$1" | grep -aE '^ +(×) |AssertionError|Error: |❯ .*(combos|diag2435)\.test\.tsx:[0-9]+' | grep -v 'Sanity' | head -12 | cut -c1-200; }
 PIDY=()
-load_on() { for _ in $(seq $(( $(nproc) * 2 ))); do yes > /dev/null & PIDY+=($!); done; sleep 2; echo "  load on: $(cut -d' ' -f1-3 /proc/loadavg)"; }
+load_on() { for _ in $(seq "$NLOAD"); do nice -n 19 yes > /dev/null & PIDY+=($!); done; sleep 2; echo "  load on: $(cut -d' ' -f1-3 /proc/loadavg)"; }
 load_off() { kill "${PIDY[@]}" 2>/dev/null; wait "${PIDY[@]}" 2>/dev/null; PIDY=(); }
 trap load_off EXIT
 
