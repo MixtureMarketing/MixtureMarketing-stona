@@ -121,6 +121,8 @@ describe('HSTS (próg 31536000 jak audyt-strony)', () => {
     ['max-age=-31536000', 'ujemne'],
     ['max-age=31536000.5', 'ułamek'],
     ['max-age=31536000; max-age=0', 'podwójne max-age'],
+    ['max-age=0; max-age=31536000', 'podwójne max-age, dobre drugie'],
+    ['max-age=31536000; preload; preload', 'powtórzone preload'],
     ['max-age=31536000, max-age=0', 'dwa nagłówki'],
     ['max-age=31536000; evil=1', 'nieznana dyrektywa'],
     ['max-age=31536000; preload=1', 'preload z wartością'],
