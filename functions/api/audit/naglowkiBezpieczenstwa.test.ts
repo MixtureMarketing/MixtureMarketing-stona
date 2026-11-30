@@ -22,6 +22,20 @@ import {
 } from './_naglowkiBezpieczenstwa';
 import { onRequestPost } from './run_audit';
 import { ownHostsFor } from '../_shared/publicUrl';
+
+// MIX-2451 (scalenie Z6 z A10): sygnały, z którymi run_audit woła czytnik A10 (readCappedBody);
+// zachowanie czytnika bez zmian, tylko zapis argumentu.
+const sygnalyCzytnika = vi.hoisted(() => [] as Array<AbortSignal | undefined>);
+vi.mock('../_shared/odpowiedzStrony', async (oryginal) => {
+  const m = await oryginal<typeof import('../_shared/odpowiedzStrony')>();
+  return {
+    ...m,
+    readCappedBody: (res: Response, max: number, signal?: AbortSignal) => {
+      sygnalyCzytnika.push(signal);
+      return m.readCappedBody(res, max, signal);
+    },
+  };
+});
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
 
 type Handler = (ctx: never) => Promise<Response>;
@@ -474,6 +488,7 @@ let strona: Record<string, { status: number; headers: Record<string, string> }>;
 let scrapeNaglowki: Record<string, string>;
 
 beforeEach(() => {
+  sygnalyCzytnika.length = 0;
   strona = {};
   scrapeNaglowki = { ...WZOR };
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -533,6 +548,20 @@ const celowe = () =>
     .filter((u) => !/cloudflare-dns|challenges\.cloudflare|googleapis/.test(u));
 
 describe('run_audit: client.security_headers (szczegóły, P1)', () => {
+  it('MIX-2451: fetch strony i czytnik A10 dzielą jeden sygnał (wspólny limit, czytnik anulowany)', async () => {
+    const { res, json } = await run('https://firma.pl');
+    expect(res.status).toBe(200);
+    expect(json.data.client.security_headers.hsts).toBe('ok');
+    const doCelu = fetchMock.mock.calls.filter(
+      ([u]) => !/cloudflare-dns|challenges\.cloudflare|googleapis/.test(String(u)),
+    );
+    expect(doCelu).toHaveLength(1);
+    const sygnalFetch = (doCelu[0][1] as RequestInit | undefined)?.signal;
+    expect(sygnalFetch).toBeInstanceOf(AbortSignal);
+    // osobny timeout Z6 w fetch (AbortSignal.timeout) = inny obiekt niż sygnał czytnika A10
+    expect(sygnalyCzytnika).toContain(sygnalFetch);
+  });
+
   it('wzorzec po https, bez flagi: 6 × ok, przekierowanie nie_zmierzono, 0 dodatkowych żądań', async () => {
     const { res, json } = await run('https://firma.pl');
     expect(res.status).toBe(200);
