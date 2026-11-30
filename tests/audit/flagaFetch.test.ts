@@ -29,7 +29,9 @@ describe('wrangler.toml: global_fetch_strictly_public (MIX-2437 K3)', () => {
 
   it('negatyw parsera: flaga w komentarzu albo w sekcji bindingu nie liczy się', () => {
     expect(flagi('# compatibility_flags = ["global_fetch_strictly_public"]\n')).toEqual([]);
-    expect(flagi('[[kv_namespaces]]\ncompatibility_flags = ["global_fetch_strictly_public"]\n')).toEqual([]);
+    expect(
+      flagi('[[kv_namespaces]]\ncompatibility_flags = ["global_fetch_strictly_public"]\n'),
+    ).toEqual([]);
     expect(flagi('compatibility_flags = ["nodejs_compat"]\n')).toEqual(['nodejs_compat']);
   });
 });

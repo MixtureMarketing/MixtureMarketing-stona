@@ -36,7 +36,7 @@ export async function readCappedBody(
   res: Response,
   max: number,
   signal?: AbortSignal,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const body = res.body;
   if (!body) return new Uint8Array(0);
   const reader = body.getReader();

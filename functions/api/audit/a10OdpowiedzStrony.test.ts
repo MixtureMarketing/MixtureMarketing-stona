@@ -39,7 +39,12 @@ type Probe = { sent: number; cancelled: boolean };
  * Strumień: `total` bajtów (Infinity = bez końca) w kawałkach po `chunk`, z opcjonalną
  * przerwą `delayMs` przed każdym kawałkiem (kapanie).
  */
-function stream(total: number, chunk: number, probe: Probe, delayMs = 0): ReadableStream<Uint8Array> {
+function stream(
+  total: number,
+  chunk: number,
+  probe: Probe,
+  delayMs = 0,
+): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>(
     {
       async pull(ctrl) {
@@ -62,7 +67,8 @@ let page: () => Response;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
-  page = () => new Response('<html><title>Firma</title></html>', { headers: { 'content-type': 'text/html' } });
+  page = () =>
+    new Response('<html><title>Firma</title></html>', { headers: { 'content-type': 'text/html' } });
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     if (u.includes('challenges.cloudflare.com')) {
@@ -143,14 +149,16 @@ describe('A10: rozmiar treści strony (limit 2 MB, strumień)', () => {
 
   it('atak: 2 MB + 1 B → odmowa', async () => {
     const probe: Probe = { sent: 0, cancelled: false };
-    page = () => new Response(stream(MB2 + 1, 64 * 1024, probe), { headers: { 'content-type': 'text/html' } });
+    page = () =>
+      new Response(stream(MB2 + 1, 64 * 1024, probe), { headers: { 'content-type': 'text/html' } });
     await expectRefused();
     expect(probe.cancelled).toBe(true);
   });
 
   it('bliźniak: dokładnie 2 MB → przyjęte (pełny wynik)', async () => {
     const probe: Probe = { sent: 0, cancelled: false };
-    page = () => new Response(stream(MB2, 64 * 1024, probe), { headers: { 'content-type': 'text/html' } });
+    page = () =>
+      new Response(stream(MB2, 64 * 1024, probe), { headers: { 'content-type': 'text/html' } });
     await expectAccepted();
     expect(probe.sent).toBe(MB2);
   });
@@ -159,7 +167,11 @@ describe('A10: rozmiar treści strony (limit 2 MB, strumień)', () => {
     const probe: Probe = { sent: 0, cancelled: false };
     page = () =>
       new Response(stream(3 * 1024 * 1024, 64 * 1024, probe), {
-        headers: { 'content-type': 'text/html', 'content-encoding': 'gzip', 'content-length': '100' },
+        headers: {
+          'content-type': 'text/html',
+          'content-encoding': 'gzip',
+          'content-length': '100',
+        },
       });
     await expectRefused();
     expect(probe.cancelled).toBe(true);
@@ -167,38 +179,39 @@ describe('A10: rozmiar treści strony (limit 2 MB, strumień)', () => {
 
   it('atak: chunked bez długości (3 MB w kawałkach po 1000 B) → odmowa', async () => {
     const probe: Probe = { sent: 0, cancelled: false };
-    page = () => new Response(stream(3 * 1024 * 1024, 1000, probe), { headers: { 'content-type': 'text/html' } });
+    page = () =>
+      new Response(stream(3 * 1024 * 1024, 1000, probe), {
+        headers: { 'content-type': 'text/html' },
+      });
     await expectRefused();
     expect(probe.cancelled).toBe(true);
   });
 
   it('bliźniak: chunked bez długości, 1 MB → przyjęte', async () => {
     const probe: Probe = { sent: 0, cancelled: false };
-    page = () => new Response(stream(1024 * 1024, 1000, probe), { headers: { 'content-type': 'text/html' } });
+    page = () =>
+      new Response(stream(1024 * 1024, 1000, probe), { headers: { 'content-type': 'text/html' } });
     await expectAccepted();
   });
 });
 
 describe('A10: wolna odpowiedź (kapanie po 1 bajcie)', () => {
-  it(
-    'atak: kapanie po 1 B bez końca → koniec w limicie kroku, funkcja wraca ≤ 10 s, czytnik anulowany',
-    async () => {
-      // Limit kroku scrape (8 s) skrócony do 300 ms; ten sam sygnał musi uciąć czytanie treści.
-      // Bez przerwania czytania sygnałem strumień kapie wiecznie i test pada na limicie 10 s.
-      const realTimeout = AbortSignal.timeout.bind(AbortSignal);
-      vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) =>
-        realTimeout(ms === TIMEOUTS_MS.scrape ? 300 : ms),
-      );
-      const probe: Probe = { sent: 0, cancelled: false };
-      page = () => new Response(stream(Infinity, 1, probe, 20), { headers: { 'content-type': 'text/html' } });
-      const t0 = Date.now();
-      await expectRefused();
-      expect(Date.now() - t0).toBeLessThan(10_000);
-      expect(probe.cancelled).toBe(true);
-      expect(probe.sent).toBeGreaterThan(0);
-    },
-    10_000,
-  );
+  it('atak: kapanie po 1 B bez końca → koniec w limicie kroku, funkcja wraca ≤ 10 s, czytnik anulowany', async () => {
+    // Limit kroku scrape (8 s) skrócony do 300 ms; ten sam sygnał musi uciąć czytanie treści.
+    // Bez przerwania czytania sygnałem strumień kapie wiecznie i test pada na limicie 10 s.
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) =>
+      realTimeout(ms === TIMEOUTS_MS.scrape ? 300 : ms),
+    );
+    const probe: Probe = { sent: 0, cancelled: false };
+    page = () =>
+      new Response(stream(Infinity, 1, probe, 20), { headers: { 'content-type': 'text/html' } });
+    const t0 = Date.now();
+    await expectRefused();
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect(probe.cancelled).toBe(true);
+    expect(probe.sent).toBeGreaterThan(0);
+  }, 10_000);
 
   it('limit kroku scrape zostaje 8 s (spec A10)', () => {
     expect(TIMEOUTS_MS.scrape).toBe(8_000);
@@ -233,17 +246,24 @@ describe('A10: typ treści (allowlista text/html, fail-closed)', () => {
     await expectRefused();
   });
 
-  it.each(['text/plain', 'application/octet-stream', 'image/png', 'application/xhtml+xml', 'html', ''])(
-    'atak: typ %j → odmowa',
-    async (ct) => {
-      page = withType(ct);
-      await expectRefused();
-    },
-  );
+  it.each([
+    'text/plain',
+    'application/octet-stream',
+    'image/png',
+    'application/xhtml+xml',
+    'html',
+    '',
+  ])('atak: typ %j → odmowa', async (ct) => {
+    page = withType(ct);
+    await expectRefused();
+  });
 
   it('zły typ nie czyta treści (czytnik anulowany od razu)', async () => {
     const probe: Probe = { sent: 0, cancelled: false };
-    page = () => new Response(stream(2 * 1024 ** 3, 64 * 1024, probe), { headers: { 'content-type': 'image/png' } });
+    page = () =>
+      new Response(stream(2 * 1024 ** 3, 64 * 1024, probe), {
+        headers: { 'content-type': 'image/png' },
+      });
     await expectRefused();
     expect(probe.cancelled).toBe(true);
     expect(probe.sent).toBe(0);
