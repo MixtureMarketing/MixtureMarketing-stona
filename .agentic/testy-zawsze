@@ -10,19 +10,23 @@
 # tests/seo/realizacjaAiqp.test.tsx calls scripts/lib/lastmod.js (git log) (1 of 6939 red in run 261129111740-mixt-b7e366).
 # Test floor (MIX-2404): scripts/vitest-prog.mjs reads the vitest JSON report and makes the vitest line red when
 # vitest reports fewer PASSED tests than PROG (numPassedTests), or when the real-Chrome test PASSED although no Chrome
-# exists (silent skip back), or when that test is missing. PROG = measured passed count minus a small margin
-# (7064 passed in run 261129184632-mixt-04bab8, PROG 7044).
+# exists (silent skip back), or when that test is missing. MIX-2418: when Chrome IS found, the real-Chrome test must be
+# PASSED (it.skip / skipIf / todo = red) and skipped+todo of the whole suite must be 0 (without Chrome: at most 1). PROG = measured passed count minus a small margin
+# (7064 passed in run 261129184632-mixt-04bab8, PROG 7044; MIX-2418: 7277 passed in run 261130044459-mixt-e51430, PROG 7257).
 # Raise it in a separate list card when the suite grows: take "passed=N" from the "prog testow:" line of the last
 # green full check log and replace the number after vitest.json (the floor, PROG) with N minus about 20.
 # Build line = `npm run build` (vite build, apply-cennik-build.mjs, apply-artykuly-sprzedaz-build.mjs, sitemap,
 # prerender, audit:gate, size-limit) with both apply switches ON (VITE_MM_CENNIK=1, VITE_MM_ARTYKULY_SPRZEDAZ=1, as
 # the Preview build), so the apply steps really edit dist; grep checks after them make a skipped apply step red.
 # audit:gate (scripts/seo-gate.js) runs on this dist without prerender: it checks the SPA shell index.html and the
-# static sitemap.xml copied from public/.
+# static sitemap.xml copied from public/. MIX-2418: seo-gate writes its summary to $TMPDIR/seo-gate.out (emptied
+# before the build) and the grep "seo-gate: N stron" after it makes a removed seo-gate step red. The list itself is
+# guarded by tests/scripts/testyZawsze.test.ts in the vitest line (seo-gate + its grep in the build line, vitest-prog
+# with a number in the vitest line, no PUPPETEER_EXECUTABLE_PATH, no "|| true").
 # Left out: sitemap (scripts/generate-sitemap.js) and prerender (prerender.js). Both fetch the dynamic routes from
 # Sanity fail-loud, which needs network and the CI secret VITE_SANITY_PROJECT_ID (env -i has none), and prerender
 # needs a Chrome download (PUPPETEER_SKIP_DOWNLOAD=1).
 W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npm run lint
 W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npx tsc --noEmit -p tsconfig.json && npx tsc --noEmit -p functions/tsconfig.json
-W="$TMPDIR/w"; cp -a . "$W" && git -C "$W" init -q && git -C "$W" add -A && git -C "$W" -c user.name=pk -c user.email=pk@noreply.invalid commit -qm pk && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npx vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile.json="$TMPDIR/vitest.json" && node scripts/vitest-prog.mjs "$TMPDIR/vitest.json" 7044
-W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && export VITE_MM_CENNIK=1 VITE_MM_ARTYKULY_SPRZEDAZ=1 && npm run images && npx vite build && node scripts/apply-cennik-build.mjs && node scripts/apply-artykuly-sprzedaz-build.mjs && grep -qF '/cennik/): ' dist/llms.txt && ! grep -qE '^/cennik/?[[:space:]]' dist/_redirects && grep -qF '/ile-kosztuje-pozycjonowanie-strony/)' dist/llms.txt && node scripts/seo-gate.js dist && npx size-limit
+W="$TMPDIR/w"; cp -a . "$W" && git -C "$W" init -q && git -C "$W" add -A && git -C "$W" -c user.name=pk -c user.email=pk@noreply.invalid commit -qm pk && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && npx vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile.json="$TMPDIR/vitest.json" && node scripts/vitest-prog.mjs "$TMPDIR/vitest.json" 7257
+W="$TMPDIR/w"; cp -a . "$W" && cd "$W" && PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund --loglevel=error --cache "$TMPDIR/npm" && export VITE_MM_CENNIK=1 VITE_MM_ARTYKULY_SPRZEDAZ=1 && : > "$TMPDIR/seo-gate.out" && npm run images && npx vite build && node scripts/apply-cennik-build.mjs && node scripts/apply-artykuly-sprzedaz-build.mjs && grep -qF '/cennik/): ' dist/llms.txt && ! grep -qE '^/cennik/?[[:space:]]' dist/_redirects && grep -qF '/ile-kosztuje-pozycjonowanie-strony/)' dist/llms.txt && node scripts/seo-gate.js dist > "$TMPDIR/seo-gate.out" && cat "$TMPDIR/seo-gate.out" && grep -qE "seo-gate: [1-9][0-9]* stron" "$TMPDIR/seo-gate.out" && npx size-limit

@@ -75,3 +75,31 @@ describe('vitestProg: test prawdziwego Chrome', () => {
     expect(chromeTestStatus({})).toBeNull();
   });
 });
+
+describe('vitestProg: Chrome jest = test Chrome zaliczony i zero pominietych (MIX-2418)', () => {
+  it('Chrome jest i test Chrome skipped (it.skip): czerwono z CHROME JEST', () => {
+    const w = ocenRaport(raport(10, 'skipped', 1), { prog: 0, chromeJest: true });
+    expect(w.ok).toBe(false);
+    expect(w.linie.join('\n')).toMatch(/CHROME JEST: test prawdziwego Chrome ma status skipped/);
+  });
+  it('Chrome jest i test Chrome pending/todo: czerwono', () => {
+    for (const s of ['pending', 'todo']) {
+      expect(ocenRaport(raport(10, s, 1), { prog: 0, chromeJest: true }).ok).toBe(false);
+    }
+  });
+  it('Chrome jest, test Chrome passed, ale inny test pominiety: czerwono z POMINIETE TESTY', () => {
+    const w = ocenRaport(raport(10, 'passed', 1), { prog: 0, chromeJest: true });
+    expect(w.ok).toBe(false);
+    expect(w.linie.join('\n')).toMatch(/POMINIETE TESTY: skipped\+todo=1 > 0 \(chrome=jest\)/);
+  });
+  it('Chrome jest i todo w innym tescie: czerwono', () => {
+    const r = { ...raport(10, 'passed'), numTodoTests: 1 };
+    expect(ocenRaport(r, { prog: 0, chromeJest: true }).ok).toBe(false);
+  });
+  it('bez Chrome: 1 pominiety (test Chrome) zielono, 2 pominiete czerwono', () => {
+    expect(ocenRaport(raport(10, 'skipped', 1), { prog: 0, chromeJest: false }).ok).toBe(true);
+    const w = ocenRaport(raport(10, 'skipped', 2), { prog: 0, chromeJest: false });
+    expect(w.ok).toBe(false);
+    expect(w.linie.join('\n')).toMatch(/POMINIETE TESTY: skipped\+todo=2 > 1 \(chrome=brak\)/);
+  });
+});

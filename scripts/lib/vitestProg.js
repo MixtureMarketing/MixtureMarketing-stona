@@ -1,8 +1,11 @@
 // MIX-2404: ocena raportu JSON vitest w linii vitest pelnej kontroli (.agentic/testy-zawsze).
-// Dwie reguly, obie fail-closed:
+// Reguly, wszystkie fail-closed:
 //   1. prog: liczba ZALICZONYCH testow (numPassedTests) >= prog z listy; cichy ubytek testow = czerwono.
 //   2. test prawdziwego Chrome (tests/scripts/prodSafe.test.ts): bez Chrome ma byc POMINIETY, nie zaliczony.
 //      Zaliczony bez Chrome = cichy skip wrocil (console.warn + return) = czerwono. Brak testu w raporcie = czerwono.
+//   3. (MIX-2418) Chrome JEST: test Chrome ma byc ZALICZONY (it.skip / skipIf / todo przy obecnym Chrome = czerwono).
+//   4. (MIX-2418) pominiete testy (skipped + todo) w calym zestawie: 0, gdy Chrome jest; najwyzej 1 (test Chrome),
+//      gdy Chrome nie ma.
 // Czyste funkcje; CLI: scripts/vitest-prog.mjs. Testy: tests/scripts/vitestProg.test.ts.
 
 /** Tytul testu prawdziwego Chrome (pelna nazwa = opis describe + tytul it). */
@@ -51,8 +54,18 @@ export function ocenRaport(report, { prog, chromeJest }) {
   } else if (!chromeJest && status === 'passed') {
     linie.push('CICHY SKIP: test prawdziwego Chrome zaliczony, choc Chrome nie ma (ma byc skipped)');
     ok = false;
+  } else if (chromeJest && status !== 'passed') {
+    linie.push(`CHROME JEST: test prawdziwego Chrome ma status ${status} (ma byc passed)`);
+    ok = false;
   } else {
     linie.push(`test Chrome: ${status}`);
+  }
+  const pominiete = (Number(skipped) || 0) + (Number(report?.numTodoTests) || 0);
+  const dozwolone = chromeJest ? 0 : 1;
+  if (pominiete > dozwolone) {
+    const ch = chromeJest ? 'jest' : 'brak';
+    linie.push(`POMINIETE TESTY: skipped+todo=${pominiete} > ${dozwolone} (chrome=${ch})`);
+    ok = false;
   }
   return { ok, linie };
 }
