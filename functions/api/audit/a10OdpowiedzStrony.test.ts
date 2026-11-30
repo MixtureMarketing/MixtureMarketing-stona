@@ -21,9 +21,12 @@ class HTMLRewriterStub {
     return this;
   }
   transform(res: Response) {
+    rewriterInput = res;
     return res;
   }
 }
+/** Odpowiedź, którą dostał HTMLRewriter (sprawdzenie, że charset strony dochodzi). */
+let rewriterInput: Response | null = null;
 
 const PSI_OK = {
   lighthouseResult: {
@@ -63,7 +66,20 @@ function stream(
   );
 }
 
-let page: () => Response;
+/** Strumień, który nic nie wysyła (cisza po nagłówkach); anulowanie zapisuje probe. */
+function stall(probe: Probe): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>(
+    {
+      pull: () => new Promise<void>(() => {}),
+      cancel() {
+        probe.cancelled = true;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+let page: () => Response | Promise<Response>;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
@@ -91,6 +107,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  rewriterInput = null;
 });
 
 async function run() {
@@ -300,4 +317,65 @@ describe('odpowiedzStrony: funkcje pomocnicze', () => {
   it('readCappedBody: brak ciała → pusta treść', async () => {
     expect((await readCappedBody(new Response(null), 10)).byteLength).toBe(0);
   });
+
+  // Runda r2 weryfikatora (WERDYKT-MIX-2437 r1: mutanty V2, V5).
+  it('readCappedBody: sygnał przerwany przed czytaniem → odrzucenie od razu, czytnik anulowany', async () => {
+    const probe: Probe = { sent: 0, cancelled: false };
+    const ctrl = new AbortController();
+    ctrl.abort(new DOMException('timeout', 'TimeoutError'));
+    const res = new Response(stream(Infinity, 1, probe, 10));
+    await expect(readCappedBody(res, MB2, ctrl.signal)).rejects.toMatchObject({
+      name: 'TimeoutError',
+    });
+    expect(probe.cancelled).toBe(true);
+  }, 3_000);
+
+  it('readCappedBody: nasłuch abort zdjęty po sukcesie i po odmowie (bez wycieku)', async () => {
+    const ctrl = new AbortController();
+    const add = vi.spyOn(ctrl.signal, 'addEventListener');
+    const rem = vi.spyOn(ctrl.signal, 'removeEventListener');
+    await readCappedBody(new Response(new Uint8Array(5)), 10, ctrl.signal);
+    await expect(
+      readCappedBody(new Response(new Uint8Array(11)), 10, ctrl.signal),
+    ).rejects.toBeInstanceOf(PageRefusedError);
+    expect(add).toHaveBeenCalledTimes(2);
+    expect(rem).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('A10 r2: wspólny limit kroku i charset (mutanty V1, V3)', () => {
+  it('charset strony dochodzi do HTMLRewritera (windows-1250)', async () => {
+    page = () =>
+      new Response('<html></html>', {
+        headers: { 'content-type': 'text/html; charset=windows-1250' },
+      });
+    await expectAccepted();
+    expect(rewriterInput?.headers.get('content-type')).toBe('text/html; charset=windows-1250');
+  });
+
+  it('wolne nagłówki + cisza w treści: łącznie jeden limit kroku (ten sam sygnał), nie dwa', async () => {
+    // Limit kroku 8 s skrócony do 1000 ms. Nagłówki po 700 ms, potem treść milczy.
+    // Wspólny sygnał: koniec po ~1000 ms. Osobny limit na treść: ~1700 ms (na produkcji 16 s).
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) =>
+      realTimeout(ms === TIMEOUTS_MS.scrape ? 1_000 : ms),
+    );
+    const probe: Probe = { sent: 0, cancelled: false };
+    page = () =>
+      new Promise<Response>((ok) =>
+        setTimeout(
+          () =>
+            ok(
+              new Response(stall(probe), {
+                headers: { 'content-type': 'text/html' },
+              }),
+            ),
+          700,
+        ),
+      );
+    const t0 = Date.now();
+    await expectRefused();
+    expect(Date.now() - t0).toBeLessThan(1_500);
+    expect(probe.cancelled).toBe(true);
+  }, 10_000);
 });
