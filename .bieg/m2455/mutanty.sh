@@ -26,13 +26,13 @@ P=functions/api/audit/_przedPsi.ts
 R=functions/api/audit/run_audit.ts
 C=components/features/calculator/CalculatorResult.tsx
 mut Z1-a17-bez-akcji "$S" "$Z4" "  if (typeof d.action !== 'string' || d.action !== expect.action)" "  if (false)"
-mut Z2-limit-o-1ms-pozniej "$P" "    }, ms);" "    }, ms + 1);"
-mut Z3-spozniony-wynik-przechodzi "$P" "then((r) => (ctrl.signal.aborted ? onTimeout() : r))" "then((r) => r)"
-mut Z4-bez-sprzatania-zegara "$P" "    clearTimeout(timer);" "    void timer;"
-mut Z5-dns-po-przerwaniu "$R" "        if (signal.aborted) return null;
+mut Z2-limit-o-1ms-pozniej "$P" "$Z4" "    }, ms);" "    }, ms + 1);"
+mut Z3-spozniony-wynik-przechodzi "$P" "$Z4" "then((r) => (ctrl.signal.aborted ? onTimeout() : r))" "then((r) => r)"
+mut Z4-bez-sprzatania-zegara "$P" "$Z4" "    clearTimeout(timer);" "    void timer;"
+mut Z5-dns-po-przerwaniu "$R" "$Z4" "        if (signal.aborted) return null;
         try {" "        try {"
-mut C1-brak-fokusu "$C" "    if (newUi) headRef.current?.focus();" "    void headRef;"
-mut C2-fokus-w-starym-wygladzie-zamiast-nowego "$C" "    if (newUi) headRef.current?.focus();" "    if (!newUi) headRef.current?.focus();"
-mut C3-alfa-60 "$C" "newUi ? 'text-white/75' : 'text-gray-400'" "newUi ? 'text-white/60' : 'text-gray-400'"
+mut C1-brak-fokusu "$C" "$CB" "    if (newUi) headRef.current?.focus();" "    void headRef;"
+mut C2-fokus-w-starym-wygladzie-zamiast-nowego "$C" "$CB" "    if (newUi) headRef.current?.focus();" "    if (!newUi) headRef.current?.focus();"
+mut C3-alfa-60 "$C" "$CB" "newUi ? 'text-white/75' : 'text-gray-400'" "newUi ? 'text-white/60' : 'text-gray-400'"
 echo "dirty po: $(git status --porcelain -- functions components | grep -v '^??' | wc -l)"
 echo KONIEC
