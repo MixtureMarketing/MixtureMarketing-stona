@@ -63,9 +63,8 @@ export function ocenRaport(report, { prog, chromeJest }) {
   const pominiete = (Number(skipped) || 0) + (Number(report?.numTodoTests) || 0);
   const dozwolone = chromeJest ? 0 : 1;
   if (pominiete > dozwolone) {
-    linie.push(
-      `POMINIETE TESTY: skipped+todo=${pominiete} > ${dozwolone} (chrome=${chromeJest ? 'jest' : 'brak'})`,
-    );
+    const ch = chromeJest ? 'jest' : 'brak';
+    linie.push(`POMINIETE TESTY: skipped+todo=${pominiete} > ${dozwolone} (chrome=${ch})`);
     ok = false;
   }
   return { ok, linie };

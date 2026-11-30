@@ -27,7 +27,9 @@ describe('lista pelnej kontroli (.agentic/testy-zawsze)', () => {
     const poz = (s: string) => b.indexOf(s);
     expect(poz(': > "$TMPDIR/seo-gate.out"')).toBeGreaterThan(-1);
     expect(poz(': > "$TMPDIR/seo-gate.out"')).toBeLessThan(poz('npx vite build'));
-    expect(poz('node scripts/apply-artykuly-sprzedaz-build.mjs')).toBeGreaterThan(poz('npx vite build'));
+    expect(poz('node scripts/apply-artykuly-sprzedaz-build.mjs')).toBeGreaterThan(
+      poz('npx vite build'),
+    );
     expect(poz(SEO_GATE)).toBeGreaterThan(poz('node scripts/apply-artykuly-sprzedaz-build.mjs'));
     expect(poz(SEO_GREP)).toBeGreaterThan(poz(SEO_GATE));
     expect(poz('npx size-limit')).toBeGreaterThan(poz(SEO_GREP));
