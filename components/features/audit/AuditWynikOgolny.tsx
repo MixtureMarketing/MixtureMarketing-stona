@@ -2,7 +2,8 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
 import Button from '../../common/Button';
-import type { AuditOgolny } from '../../../services/auditService';
+import type { AuditOgolny, GdzieWGoogleWynik } from '../../../services/auditService';
+import { WynikGdzieWGoogle } from './AuditGdzieWGoogle';
 import { BRAK_LICZBY, E3A, E4, NAZWY_ZRODEL, czesciowy, etykietaWyniku } from './audytTeksty';
 import { KLASY_KOLORU, kolorWyniku } from './audytNaZywo';
 
@@ -28,6 +29,8 @@ interface Props {
   onSubmit: (e: React.FormEvent) => void;
   wysylanie: boolean;
   blad: string | null;
+  /** MIX-2532 (Z13): wynik „Gdzie jesteś w Google”; brak = brak bloku. */
+  gdzie?: GdzieWGoogleWynik | null;
 }
 
 const POLE =
@@ -44,6 +47,7 @@ const AuditWynikOgolny: React.FC<Props> = ({
   onSubmit,
   wysylanie,
   blad,
+  gdzie,
 }) => {
   const wynik = ogolny.client.total_score;
   const kolor = kolorWyniku(wynik);
@@ -72,6 +76,7 @@ const AuditWynikOgolny: React.FC<Props> = ({
           >
             {typeof wynik === 'number' ? wynik : BRAK_LICZBY}
           </div>
+          {gdzie && <WynikGdzieWGoogle wynik={gdzie} />}
           {braki.length > 0 && (
             <p data-testid="e3a-t10" role="status" className="mt-4 text-sm text-slate-700">
               {czesciowy(braki)}

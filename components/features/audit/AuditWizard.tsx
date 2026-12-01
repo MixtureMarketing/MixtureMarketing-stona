@@ -18,7 +18,9 @@ import Container from '../../common/Container';
 import TurnstileWidget from '../contact/TurnstileWidget';
 import type { TurnstileWidgetHandle } from '../../../utils/turnstile';
 import { SITE_CONFIG } from '../../../config/site';
-import { isAudytNaZywoEnabled } from '../../../config/flags';
+import { isAudytNaZywoEnabled, isAudytPlacesEnabled } from '../../../config/flags';
+import { pustePolaGdzie, zapytanieGdzie, type PolaGdzie } from './AuditGdzieWGoogle';
+import type { GdzieWGoogleWynik } from '../../../services/auditService';
 import { reportError } from '../../../utils/errorReporter';
 import { trackEvent } from '../../../utils/analytics';
 import { trackAuditEvent } from '../../../utils/auditEvents';
@@ -75,6 +77,10 @@ interface AuditWizardInnerProps {
 
 const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consumeNavState }) => {
   const naZywo = isAudytNaZywoEnabled();
+  // MIX-2532 (Z13): „Gdzie jesteś w Google” tylko razem z audytem na żywo (E3a i audit_id).
+  const places = naZywo && isAudytPlacesEnabled();
+  const [polaGdzie, setPolaGdzie] = useState<PolaGdzie>(pustePolaGdzie);
+  const [gdzie, setGdzie] = useState<GdzieWGoogleWynik | null>(null);
   // Deep-link `?url=` czytany RAZ (bez podwójnego dekodowania — `%` w adresie wywracał stronę).
   // MIX-2502: zapytanie odłożone przez skrypt w <head>; pasek czyszczony przy odczycie.
   // MIX-2507: kolejność źródeł: świeży pasek > stan nawigacji (zajawka) > schowek. Inicjalizator
@@ -141,6 +147,14 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
           : await auditService.runAudit(targetUrl, companyName, captchaToken);
         setResult(data);
         if (naZywo) setStep('OGOLNY');
+        // Z13: po audycie (dowód audit_id), tylko gdy podano firmę, miasto i choć jedno hasło.
+        const zapytanie = places ? zapytanieGdzie(companyName, polaGdzie) : null;
+        if (zapytanie && data.audit_id) {
+          setGdzie(null);
+          void auditService
+            .gdzieWGoogle({ auditId: data.audit_id, ...zapytanie })
+            .then((w) => setGdzie(w));
+        }
       } catch (err) {
         console.error(err);
         // Status i komunikat serwera (AuditError): 429 z bramki MIX-1324 niesie własny
@@ -150,7 +164,7 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
         setStep('INPUT');
       }
     },
-    [companyName, tokenPrefetch, naZywo],
+    [companyName, tokenPrefetch, naZywo, places, polaGdzie],
   );
 
   useEffect(() => {
@@ -317,6 +331,7 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
     setStep('INPUT');
     setResult(null);
     setKroki([]);
+    setGdzie(null);
     setSzczegoly(null);
     setBladE4(null);
     setZgoda(false);
@@ -378,6 +393,7 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
               setCompanyName={setCompanyName}
               onSubmit={handleUrlSubmit}
               error={error}
+              gdzie={places ? { pola: polaGdzie, setPola: setPolaGdzie } : undefined}
             />
           )}
 
@@ -411,6 +427,7 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
               onSubmit={handleE4Submit}
               wysylanie={wysylanieE4}
               blad={bladE4}
+              gdzie={places ? gdzie : null}
             />
           )}
 

@@ -123,3 +123,12 @@ export const isArtykulySprzedazEnabled = (): boolean =>
  * z `VITE_MM_AUDYT_NA_ZYWO=1` (ci.yml); produkcja i PR puste do `TAK <SHA>`.
  */
 export const isAudytNaZywoEnabled = (): boolean => import.meta.env.VITE_MM_AUDYT_NA_ZYWO === '1';
+
+/**
+ * Audyt na żywo Z13 (MIX-2532, spec MIX-1315 sekcja 7, P7 = B, P8 = A): „Gdzie jesteś w Google”
+ * na Google Places. Włączony: na /audyt-360/ pola miasto i hasła (firma = pole „Nazwa firmy”),
+ * a w E3a blok z miejscem firmy i 3 konkurentami (dane z /api/audit/gdzie_w_google). Działa tylko
+ * razem z `VITE_MM_AUDYT_NA_ZYWO`. Wyłączony WSZĘDZIE (także Preview) do czasu klucza Places;
+ * serwer ma osobny przełącznik `AUDIT_PLACES` (bez niego endpoint = 404).
+ */
+export const isAudytPlacesEnabled = (): boolean => import.meta.env.VITE_MM_AUDYT_PLACES === '1';
