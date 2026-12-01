@@ -16,7 +16,13 @@
       (function () {
         try {
           var l = window.location;
-          if (!/^\/audyt-360(\/|$)/i.test(l.pathname)) return;
+          var p = l.pathname;
+          try {
+            p = decodeURIComponent(p);
+          } catch (e) {
+            /* zostaje surowa */
+          }
+          if (!/^\/audyt-360(\/|$)/i.test(p)) return;
           var utm = /^utm_(source|medium|campaign|term|content)$/;
           var addr = /[:/\\;=@%]|[a-z0-9-]\.[a-z0-9]/i;
           var kept = new URLSearchParams();
@@ -34,7 +40,11 @@
           }
           if (/url=|:\/\/|[a-z0-9-]\.[a-z]{2,}|%25/i.test(h + ' ' + d)) h = '';
           if (q === l.search && h === l.hash) return;
-          if (q !== l.search) window.__mmAuditDeepLink = l.search;
+          if (q !== l.search) {
+            window.__mmAuditDeepLink = l.search;
+            var s = window.history.state;
+            window.__mmAuditDeepLinkKey = s && typeof s.key === 'string' ? s.key : '';
+          }
           window.history.replaceState(window.history.state, '', l.pathname + q + h);
         } catch (e) {
           /* kreator czyści pasek sam (deepLinkScrub.ts) */

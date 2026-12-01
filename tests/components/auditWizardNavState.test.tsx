@@ -15,10 +15,11 @@ import {
   type MockInstance,
 } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { auditService, type AuditOgolny } from '@/services/auditService';
 import { CONSENT_STORAGE_KEY } from '@/utils/consentValue';
 import {
+  releaseAuditDeepLink,
   takeAuditDeepLinkSearch,
   takeAuditDeepLinkSource,
 } from '@/components/features/audit/deepLinkScrub';
@@ -83,6 +84,7 @@ beforeEach(() => {
     JSON.stringify({ analytics: true, marketing: false }),
   );
   delete window.__mmAuditDeepLink;
+  delete window.__mmAuditDeepLinkKey;
   runAudit = vi.spyOn(auditService, 'runAudit').mockResolvedValue(OGOLNY);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.stubEnv('VITE_MM_AUDYT_NA_ZYWO', '1');
@@ -98,6 +100,7 @@ beforeEach(() => {
 afterEach(() => {
   delete window.zaraz;
   delete window.__mmAuditDeepLink;
+  delete window.__mmAuditDeepLinkKey;
   window.localStorage.removeItem(CONSENT_STORAGE_KEY);
   vi.restoreAllMocks();
   window.history.replaceState(null, '', origUrl);
@@ -261,8 +264,9 @@ describe('K3 (U4): kolejność źródeł świeży pasek > stan nawigacji > schow
     const fresh = window.location.search;
     expect(takeAuditDeepLinkSource()).toEqual({ search: fresh, fresh: true });
     expect(window.__mmAuditDeepLink).toBe(fresh);
-    // Drugi odczyt (StrictMode/Suspense): pasek już czysty → schowek, czyli nowy adres.
-    expect(takeAuditDeepLinkSource()).toEqual({ search: fresh, fresh: false });
+    // Drugi odczyt (StrictMode/Suspense): pasek już czysty → schowek, czyli nowy adres; schowek
+    // powstał w tym samym wpisie historii, więc nadal jest świeży (wygrywa ze stanem nawigacji).
+    expect(takeAuditDeepLinkSource()).toEqual({ search: fresh, fresh: true });
     expect(takeAuditDeepLinkSearch()).toBe(fresh);
   });
 
@@ -307,5 +311,135 @@ describe('K3 (U4): kolejność źródeł świeży pasek > stan nawigacji > schow
     withState(Wizard, { auditUrl: SITE });
     await waitFor(() => expect(runAudit).toHaveBeenCalled());
     expect(window.__mmAuditDeepLink).toBeUndefined();
+  });
+});
+
+// --- runda 2 -------------------------------------------------------------------------------------
+function Go({ to, state }: { to: string; state?: unknown }) {
+  const nav = useNavigate();
+  return (
+    <button type="button" onClick={() => nav(to, { state })}>
+      idz
+    </button>
+  );
+}
+
+describe('MIX-2507 r2: SPA ze świeżym paskiem i stanem (consumeNavState czyta pasek, nie router)', () => {
+  it('navigate("/audyt-360/?url=<adres>", { state: inny adres }) → pasek czysty, audyt na adres z paska', async () => {
+    window.history.pushState({}, '', '/');
+    const { Wizard } = await load();
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route
+            path="/"
+            element={<Go to={`/audyt-360/?url=${ENC}`} state={{ auditUrl: 'https://inny.pl' }} />}
+          />
+          <Route path="/audyt-360" element={<Wizard />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+    fireEvent.click(screen.getByText('idz'));
+    await screen.findByTestId('wynik-ogolny');
+    expect(audited().every((u) => u === SITE)).toBe(true);
+    expect(audited().some((u) => String(u).includes('inny.pl'))).toBe(false);
+    expect(leaks(window.location.href)).toEqual([]);
+    expect(window.location.search).toBe('');
+    expect(window.history.state?.usr ?? null).toBeNull();
+    for (const h of hits) expect(leaks(JSON.stringify(h) + h.href), h.event).toEqual([]);
+  });
+});
+
+describe('MIX-2507 r2 (U3): odrzucony pierwszy render, klucz wpisu historii przy schowku', () => {
+  const stashOf = (u: string) => `?url=${encodeURIComponent(u)}`;
+
+  it('dwa odczyty (pasek + stan): oba świeże i z tym samym adresem; release zwalnia klucz', () => {
+    window.history.pushState(
+      { usr: { auditUrl: SITE }, key: 'k1', idx: 1 },
+      '',
+      `/audyt-360/?url=${encodeURIComponent(BAR)}`,
+    );
+    const first = takeAuditDeepLinkSource();
+    const second = takeAuditDeepLinkSource();
+    expect(first.fresh).toBe(true);
+    expect(second.fresh).toBe(true);
+    expect(second.search).toBe(first.search);
+    expect(window.__mmAuditDeepLinkKey).toBe('k1');
+    releaseAuditDeepLink();
+    expect(window.__mmAuditDeepLink).toBeUndefined();
+    expect(window.__mmAuditDeepLinkKey).toBeUndefined();
+  });
+
+  it('(−) schowek z innego wpisu historii jest stary: nie świeży', () => {
+    window.__mmAuditDeepLink = stashOf(OLD);
+    window.__mmAuditDeepLinkKey = 'k0';
+    window.history.pushState({ usr: { auditUrl: SITE }, key: 'k1', idx: 1 }, '', '/audyt-360/');
+    expect(takeAuditDeepLinkSource()).toEqual({ search: stashOf(OLD), fresh: false });
+    // Ten sam klucz: schowek jest świeży.
+    window.__mmAuditDeepLinkKey = 'k1';
+    expect(takeAuditDeepLinkSource().fresh).toBe(true);
+  });
+
+  it('Suspense odrzuca pierwszy render: świeży pasek wygrywa ze stanem (adres z paska)', async () => {
+    window.history.pushState({}, '', '/');
+    const { Wizard } = await load();
+    let ready = false;
+    const gate = new Promise<void>((resolve) =>
+      setTimeout(() => {
+        ready = true;
+        resolve();
+      }, 20),
+    );
+    const Gate = () => {
+      if (!ready) throw gate;
+      return null;
+    };
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <Go to={`/audyt-360/?url=${encodeURIComponent(BAR)}`} state={{ auditUrl: SITE }} />
+            }
+          />
+          <Route
+            path="/audyt-360"
+            element={
+              <React.Suspense fallback={null}>
+                <Wizard />
+                <Gate />
+              </React.Suspense>
+            }
+          />
+        </Routes>
+      </BrowserRouter>,
+    );
+    fireEvent.click(screen.getByText('idz'));
+    await screen.findByTestId('wynik-ogolny');
+    expect(ready).toBe(true);
+    expect(audited().length).toBeGreaterThan(0);
+    expect(audited().every((u) => u === BAR)).toBe(true);
+    expect(audited().some((u) => String(u).includes(HOST))).toBe(false);
+    expect(window.location.search).toBe('');
+  });
+
+  it('(−) stary schowek z innego klucza + stan (SPA): audyt na adres ze stanu', async () => {
+    window.history.pushState({}, '', '/');
+    window.__mmAuditDeepLink = stashOf(OLD);
+    window.__mmAuditDeepLinkKey = 'dawny-wpis';
+    const { Wizard } = await load();
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/" element={<Go to="/audyt-360/" state={{ auditUrl: SITE }} />} />
+          <Route path="/audyt-360" element={<Wizard />} />
+        </Routes>
+      </BrowserRouter>,
+    );
+    fireEvent.click(screen.getByText('idz'));
+    await screen.findByTestId('wynik-ogolny');
+    expect(audited().every((u) => u === SITE)).toBe(true);
+    expect(audited().some((u) => String(u).includes('stary-adres'))).toBe(false);
   });
 });

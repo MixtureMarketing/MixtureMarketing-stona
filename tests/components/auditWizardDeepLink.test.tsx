@@ -25,8 +25,11 @@ import { CONSENT_STORAGE_KEY } from '@/utils/consentValue';
 import { REFUSED, sanitizeGa4Event } from '@/utils/ga4Events';
 import { trackAuditEvent } from '@/utils/auditEvents';
 import {
+  historyEntryKey,
+  isAuditPath,
   releaseAuditDeepLink,
   scrubbedHash,
+  SUSPICIOUS_HASH,
   scrubbedSearch,
   takeAuditDeepLinkSearch,
 } from '@/components/features/audit/deepLinkScrub';
@@ -94,12 +97,14 @@ beforeEach(() => {
   window.zaraz = { track, consent: { set: vi.fn() } };
   window.localStorage.removeItem(CONSENT_STORAGE_KEY);
   delete window.__mmAuditDeepLink;
+  delete window.__mmAuditDeepLinkKey;
   runAudit = vi.spyOn(auditService, 'runAudit').mockResolvedValue(OGOLNY);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(() => {
   delete window.zaraz;
   delete window.__mmAuditDeepLink;
+  delete window.__mmAuditDeepLinkKey;
   window.localStorage.removeItem(CONSENT_STORAGE_KEY);
   window.history.pushState({}, '', origUrl);
   vi.unstubAllEnvs();
@@ -183,6 +188,7 @@ describe('K1: skrypt w <head> czyści pasek przed analityką', () => {
       runHeadScript();
       expect(window.location.search, q).toBe(scrubbedSearch(q));
       delete window.__mmAuditDeepLink;
+      delete window.__mmAuditDeepLinkKey;
     }
   });
 });
@@ -386,6 +392,7 @@ describe('MIX-2507 K2 (U3): adres w wartości utm_*', () => {
       expect(window.location.search, v).toBe(scrubbedSearch(q));
       expect(leaks(window.location.href)).toEqual([]);
       delete window.__mmAuditDeepLink;
+      delete window.__mmAuditDeepLinkKey;
       window.history.pushState({}, '', `/audyt-360/${q}`);
       takeAuditDeepLinkSearch();
       expect(window.location.search, v).toBe('?utm_medium=cpc');
@@ -422,6 +429,10 @@ describe('MIX-2507 K2 (U3): fragment z adresem', () => {
     `#${SITE}`,
     `#${HOST}.pl`,
     '#%2575rl%3Dx',
+    // Raw NIE pasuje do SUSPICIOUS_HASH, dopiero zdekodowany (gałąź decodeURIComponent).
+    '#u%72l%3Dx',
+    '#%68ttps%3A%2F%2Fsklep%2Epl',
+    '#sklep%2Epl',
   ];
   const CLEAN_HASH = ['#wynik', '#faq-2', '#cz%C4%99%C5%9B%C4%87', '#krok_3', '#'];
 
@@ -491,5 +502,148 @@ describe('MIX-2507 K2 (U3): fragment z adresem', () => {
     expect(leaks(window.location.href)).toEqual([]);
     expect(runAudit).not.toHaveBeenCalled();
     expect(named('audit_start')).toHaveLength(0);
+  });
+});
+
+describe('MIX-2507 r2: fragment widoczny dopiero po zdekodowaniu', () => {
+  for (const h of ['#u%72l%3Dx', '#%68ttps%3A%2F%2Fsklep%2Epl', '#sklep%2Epl']) {
+    it(`${h}: surowy nie pasuje do reguły, zdekodowany tak; czyszczą skrypt i moduł`, () => {
+      expect(SUSPICIOUS_HASH.test(h)).toBe(false);
+      expect(SUSPICIOUS_HASH.test(decodeURIComponent(h))).toBe(true);
+      expect(scrubbedHash(h)).toBe('');
+      window.history.pushState({}, '', `/audyt-360/${h}`);
+      runHeadScript();
+      expect(window.location.hash).toBe('');
+      window.history.pushState({}, '', `/audyt-360/${h}`);
+      takeAuditDeepLinkSearch();
+      expect(window.location.hash).toBe('');
+    });
+  }
+});
+
+describe('MIX-2507 r2: ścieżka z kodowaniem procentowym (router dekoduje i renderuje kreator)', () => {
+  const ENC_PATHS = ['/%61udyt-360/', '/audyt%2D360/', '/%41UDYT-360/', '/%61udyt%2D360'];
+
+  it('isAuditPath: zdekodowana ścieżka z /i; błędne kodowanie → surowa', () => {
+    for (const p of [...ENC_PATHS, '/audyt-360/', '/AUDYT-360/x', '/audyt-360/%E0%A4%A']) {
+      expect(isAuditPath(p), p).toBe(true);
+    }
+    for (const p of ['/%61udyt-3600/', '/x/%61udyt-360/', '/%E0%A4%A', '/', '/kontakt/']) {
+      expect(isAuditPath(p), p).toBe(false);
+    }
+  });
+
+  for (const p of ENC_PATHS) {
+    it(`skrypt w <head>: ${p}?url= czyszczony, ścieżka zachowana`, () => {
+      window.history.pushState({}, '', `${p}?url=${encodeURIComponent(SITE)}&utm_source=a`);
+      runHeadScript();
+      expect(leaks(window.location.href), p).toEqual([]);
+      expect(window.location.pathname).toBe(p);
+      expect(window.location.search).toBe('?utm_source=a');
+      expect(window.__mmAuditDeepLink).toContain(encodeURIComponent(SITE));
+    });
+    it(`moduł: ${p}?url= czyszczony, oryginał oddany`, () => {
+      window.history.pushState({}, '', `${p}?url=${encodeURIComponent(SITE)}&utm_source=a`);
+      const before = window.location.search;
+      expect(takeAuditDeepLinkSearch()).toBe(before);
+      expect(leaks(window.location.href), p).toEqual([]);
+      expect(window.location.pathname).toBe(p);
+    });
+    it(`kreator na ${p}?url= (head, potem render): pasek czysty, zero adresu w href zdarzeń`, async () => {
+      setConsent(true);
+      window.history.pushState({}, '', `${p}?url=${encodeURIComponent(SITE)}`);
+      runHeadScript();
+      await renderWizard();
+      await screen.findByTestId('wynik-ogolny');
+      expect(runAudit.mock.calls.every((c) => c[0] === SITE)).toBe(true);
+      expect(leaks(window.location.href)).toEqual([]);
+      expect(hits.length).toBeGreaterThanOrEqual(2);
+      for (const h of hits) expect(leaks(JSON.stringify(h) + h.href), h.event).toEqual([]);
+    });
+    it(`kreator na ${p}?url= bez skryptu w <head> (SPA): pasek czysty po pierwszym renderze`, async () => {
+      setConsent(true);
+      window.history.pushState({}, '', `${p}?url=${encodeURIComponent(SITE)}`);
+      await renderWizard();
+      expect(leaks(window.location.href)).toEqual([]);
+      await screen.findByTestId('wynik-ogolny');
+      for (const h of hits) expect(leaks(JSON.stringify(h) + h.href), h.event).toEqual([]);
+    });
+  }
+
+  it('(−) ścieżki sąsiednie po zdekodowaniu nietknięte przez skrypt i moduł', () => {
+    for (const p of ['/%61udyt-3600/', '/x/%61udyt-360/']) {
+      const url = `${p}?url=${encodeURIComponent(SITE)}`;
+      window.history.pushState({}, '', url);
+      runHeadScript();
+      expect(window.location.pathname + window.location.search, p).toBe(url);
+      takeAuditDeepLinkSearch();
+      expect(window.location.pathname + window.location.search, p).toBe(url);
+    }
+  });
+
+  it('błędne kodowanie w ścieżce (/audyt-360/%E0%A4%A): skrypt i moduł nie rzucają i czyszczą', () => {
+    const url = `/audyt-360/%E0%A4%A?url=${encodeURIComponent(SITE)}`;
+    window.history.pushState({}, '', url);
+    expect(() => runHeadScript()).not.toThrow();
+    expect(leaks(window.location.href)).toEqual([]);
+    window.history.pushState({}, '', url);
+    expect(() => takeAuditDeepLinkSearch()).not.toThrow();
+    expect(leaks(window.location.href)).toEqual([]);
+  });
+});
+
+describe('MIX-2507 r2: zgodność skrypt <head> = moduł na nowych wejściach (ścieżka, utm, fragment, klucz)', () => {
+  const A = encodeURIComponent(SITE);
+  const PATHS = [
+    '/audyt-360/',
+    '/AUDYT-360/',
+    '/%61udyt-360/',
+    '/audyt%2D360/',
+    '/%41UDYT-360/',
+    '/audyt-360',
+    '/kontakt/',
+    '/audyt-3600/',
+    '/%61udyt-3600/',
+    '/audyt-360/%E0%A4%A',
+  ];
+  const TAILS = [
+    '',
+    `?url=${A}`,
+    `?url=${A}&utm_source=sklep.pl&utm_medium=cpc`,
+    '?utm_source=a',
+    '?utm_source=https%3A%2F%2Fsklep.pl',
+    '?utm_term=a;url=x&utm_content=ok',
+    `#url=${A}`,
+    `?url=${A}#wynik`,
+    '?utm_term=x#u%72l%3Dx',
+    '#%68ttps%3A%2F%2Fsklep%2Epl',
+    '#%E0%A4%A',
+    '?gclid=abc#faq',
+  ];
+  it('ten sam pasek, schowek i klucz po skrypcie i po module', () => {
+    for (const p of PATHS) {
+      for (const t of TAILS) {
+        const url = `${p}${t}`;
+        const entry = { key: 'k-parytet', idx: 3 };
+        window.history.pushState(entry, '', url);
+        runHeadScript();
+        const head = {
+          href: window.location.href,
+          stash: window.__mmAuditDeepLink,
+          key: window.__mmAuditDeepLinkKey,
+        };
+        releaseAuditDeepLink();
+        window.history.pushState(entry, '', url);
+        takeAuditDeepLinkSearch();
+        const mod = {
+          href: window.location.href,
+          stash: window.__mmAuditDeepLink,
+          key: window.__mmAuditDeepLinkKey,
+        };
+        releaseAuditDeepLink();
+        expect(mod, url).toEqual(head);
+      }
+    }
+    expect(historyEntryKey()).toBe('k-parytet');
   });
 });

@@ -10,6 +10,26 @@
 /** Ścieżka kreatora. Router dopasowuje trasy bez względu na wielkość liter, więc i my (`/AUDYT-360/`). */
 export const AUDIT_PATH = /^\/audyt-360(\/|$)/i;
 
+/**
+ * Ścieżka kreatora po zdekodowaniu: router dekoduje ścieżkę przed dopasowaniem trasy, więc
+ * `/%61udyt-360/` i `/audyt%2D360/` też renderują kreator (przy złym kodowaniu zostaje surowa).
+ */
+export function isAuditPath(pathname: string): boolean {
+  let decoded = pathname;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    /* zostaje surowa */
+  }
+  return AUDIT_PATH.test(decoded);
+}
+
+/** Klucz wpisu historii (react-router zapisuje go w `history.state.key`); pusty bez routera. */
+export function historyEntryKey(win: Window = window): string {
+  const state = win.history.state as { key?: unknown } | null;
+  return state && typeof state.key === 'string' ? state.key : '';
+}
+
 /** Parametry, które zostają w pasku po odczycie deep-linka. Wszystko inne odpada. */
 export const KEPT_AUDIT_PARAMS = /^utm_(source|medium|campaign|term|content)$/;
 
@@ -27,6 +47,8 @@ declare global {
   interface Window {
     /** Oryginalne `location.search` odłożone przez skrypt w <head> przed czyszczeniem paska. */
     __mmAuditDeepLink?: string;
+    /** Klucz wpisu historii, w którym schowek powstał (patrz `takeAuditDeepLinkSource`). */
+    __mmAuditDeepLinkKey?: string;
   }
 }
 
@@ -60,7 +82,10 @@ export function scrubbedHash(hash: string): string {
 /** Wynik odczytu paska: zapytanie (oryginał z linku albo ze schowka) i czy pasek miał świeży link. */
 export interface AuditDeepLinkSource {
   search: string;
-  /** true: w pasku było zapytanie do wyczyszczenia (świeży link wygrywa ze stanem i schowkiem). */
+  /**
+   * true: link jest świeży dla BIEŻĄCEGO wpisu historii (w pasku było zapytanie do wyczyszczenia
+   * albo schowek powstał w tym wpisie): wygrywa ze stanem nawigacji i ze starym schowkiem.
+   */
   fresh: boolean;
 }
 
@@ -69,17 +94,24 @@ export interface AuditDeepLinkSource {
  * świeży pasek > stan nawigacji (wybierany w kreatorze) > schowek ze skryptu <head>.
  * Pasek jest najświeższy (użytkownik właśnie wszedł pod ten adres), schowek może być
  * pozostałością po wcześniejszym wejściu bez montażu kreatora (W13 z MIX-2502).
+ * Odrzucony pierwszy render (Suspense, StrictMode): drugi odczyt widzi już czysty pasek, więc
+ * „świeży” rozpoznajemy po kluczu wpisu historii zapisanym obok schowka (replaceState zachowuje
+ * `history.state`, więc klucz się nie zmienia); schowek z innego wpisu jest stary i przegrywa ze
+ * stanem nawigacji.
  */
 export function takeAuditDeepLinkSource(win: Window = window): AuditDeepLinkSource {
   const { pathname, search, hash } = win.location;
-  if (!AUDIT_PATH.test(pathname)) return { search, fresh: false };
+  if (!isAuditPath(pathname)) return { search, fresh: false };
   const cleanSearch = scrubbedSearch(search);
   const cleanHash = scrubbedHash(hash);
-  const fresh = cleanSearch !== search;
+  const freshBar = cleanSearch !== search;
   // Świeży pasek ZAWSZE nadpisuje schowek. Idempotencja: po pierwszym odczycie pasek jest
   // czysty, więc drugi odczyt (StrictMode, Suspense) bierze schowek, czyli ten sam adres.
-  if (fresh) win.__mmAuditDeepLink = search;
-  if (fresh || cleanHash !== hash) {
+  if (freshBar) {
+    win.__mmAuditDeepLink = search;
+    win.__mmAuditDeepLinkKey = historyEntryKey(win);
+  }
+  if (freshBar || cleanHash !== hash) {
     try {
       win.history.replaceState(win.history.state, '', pathname + cleanSearch + cleanHash);
     } catch {
@@ -87,6 +119,8 @@ export function takeAuditDeepLinkSource(win: Window = window): AuditDeepLinkSour
     }
   }
   const stashed = win.__mmAuditDeepLink;
+  const fresh =
+    freshBar || (typeof stashed === 'string' && win.__mmAuditDeepLinkKey === historyEntryKey(win));
   return { search: typeof stashed === 'string' ? stashed : search, fresh };
 }
 
@@ -105,4 +139,5 @@ export function auditUrlFromNavState(state: unknown): string {
 /** Po zatwierdzonym montażu kreatora: oryginalne zapytanie nie zostaje w pamięci strony. */
 export function releaseAuditDeepLink(win: Window = window): void {
   delete win.__mmAuditDeepLink;
+  delete win.__mmAuditDeepLinkKey;
 }
