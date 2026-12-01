@@ -121,7 +121,8 @@ const AuditWizard: React.FC = () => {
 
   // MIX-2499 (Z12): audit_result raz na pokazany wynik ogólny (E3a), tylko przedział wyniku.
   useEffect(() => {
-    if (step === 'OGOLNY' && result) trackAuditEvent('audit_result', { score: result.client.total_score });
+    if (step === 'OGOLNY' && result)
+      trackAuditEvent('audit_result', { score: result.client.total_score });
   }, [step, result]);
 
   const handleUrlSubmit = (e: React.FormEvent) => {

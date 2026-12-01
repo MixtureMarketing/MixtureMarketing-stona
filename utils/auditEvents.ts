@@ -2,7 +2,7 @@
 // (trackEvent -> sendGa4 -> allowlista GA4_EVENTS -> zaraz.track); bez drugiego ładowania gtag.
 import { isAudytNaZywoEnabled } from '../config/flags';
 import { CONSENT_STORAGE_KEY, checkStoredConsent, trackEvent } from './analytics';
-import { AUDIT_SCORE_BUCKETS, type AuditScoreBucket } from './ga4Allowlist';
+import { AUDIT_SCORE_BUCKETS, type AuditScoreBucket } from './ga4AuditEvents';
 
 export type AuditEventName = 'audit_start' | 'audit_result' | 'audit_report_request';
 
