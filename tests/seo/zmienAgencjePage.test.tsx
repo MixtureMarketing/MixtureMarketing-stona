@@ -14,6 +14,7 @@ import { appRoutes } from '../../config/routes';
 import { routes, prerenderOnlyRoutes } from '../../routes.js';
 import { checkPrerenderedPage } from '../../scripts/prerender-gate.js';
 import { auditService, AuditError, type AuditOgolny } from '../../services/auditService';
+import AuditInputStep from '../../components/features/audit/AuditInputStep';
 import { CONSENT_STORAGE_KEY } from '../../utils/consentValue';
 import {
   ZMIEN_AGENCJE_CONTENT as CONTENT,
@@ -273,10 +274,7 @@ describe('/zmien-agencje/: audyt z MIX-1315 bez drugiej implementacji (K2, K4, K
     );
   });
 
-  it('krok E1 bez propsa poziomu nagłówka zostaje H1 (domyślny jak przed MIX-1335)', async () => {
-    const { default: AuditInputStep } = await import(
-      '../../components/features/audit/AuditInputStep'
-    );
+  it('krok E1 bez propsa poziomu nagłówka zostaje H1 (domyślny jak przed MIX-1335)', () => {
     const props = {
       url: '',
       setUrl: () => {},
