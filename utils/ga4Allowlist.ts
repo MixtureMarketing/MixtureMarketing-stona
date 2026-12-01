@@ -1,5 +1,6 @@
 // MIX-1457: rejestr (allowlista) wszystkich zdarzen GA4 strony: nazwa -> (parametr -> rodzaj).
 // Jedyny uzytkownik: sanitizeGa4Event w utils/ga4Events.ts (zasady fail-closed opisane tam).
+import { AUDIT_EVENTS } from './ga4AuditEvents';
 
 export type ParamSpec =
   | { kind: 'int'; min: number; max: number }
@@ -106,6 +107,8 @@ export const GA4_EVENTS: Readonly<Record<string, Readonly<Record<string, ParamSp
     ...CALCULATOR_EVENTS,
     calculator_submit: { source: PATH },
     audit_request: { source: PATH, score: int(0, 100) },
+    // MIX-2499 (Z12): audit_start, audit_result, audit_report_request (utils/ga4AuditEvents.ts).
+    ...AUDIT_EVENTS,
     // P4: tylko link_location; `department` pomijamy, bo strona nie ma dzialow.
     click_phone: { link_location: oneOf(LINK_LOCATIONS) },
     click_email: { link_location: oneOf(LINK_LOCATIONS) },
