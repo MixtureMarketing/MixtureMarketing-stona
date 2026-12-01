@@ -2,7 +2,8 @@
 // każdy błąd pomiaru (PSI HTTP 500, wyjątek, brak kategorii, nieudany scrape) zostawia stary
 // wpis i nie zapisuje zer. KV jako atrapa w pamięci, fetch i HTMLRewriter jako atrapy.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import worker, { CEL_POMIARU, zmierzIZapisz, type Env } from './index';
+import worker, { bramkaCelu, CEL_POMIARU, zmierzIZapisz, type Env } from './index';
+import { MAX_REDIRECTS } from '../../functions/api/_shared/publicUrl';
 import { KLUCZ_WYNIKU_MM, TTL_WYNIKU_MM_S } from '../../functions/api/audit/_wynikMm';
 import { createFakeKV } from '../../tests/helpers/fakeD1';
 
@@ -212,5 +213,127 @@ describe('workers/wynik-mm — błąd pomiaru: brak zapisu, stary wpis zostaje, 
       ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
     ]);
     expect(logi).not.toContain(SEKRET);
+  });
+});
+
+// MIX-2462 K2 (uwaga U1 weryfikatora MIX-2448): bramka Workera ma te same granice co bramka
+// run_audit (safePublicFetch): tylko https i najwyżej MAX_REDIRECTS skoków.
+describe('workers/wynik-mm — bramka adresu: https i limit przekierowań (MIX-2462 K2)', () => {
+  /** Atrapa: `skoki` przekierowań na kolejne ścieżki naszego hosta, potem 200. */
+  const lancuch = (skoki: number) => {
+    const wolane: string[] = [];
+    const f = vi.fn(async (u: string) => {
+      wolane.push(String(u));
+      const n = wolane.length;
+      if (n <= skoki) {
+        return new Response('', {
+          status: 302,
+          headers: { location: `https://mixturemarketing.pl/skok-${n}` },
+        });
+      }
+      return new Response('ok', { status: 200 });
+    });
+    return { f, wolane };
+  };
+
+  it('(−) każde żądanie bramki ma redirect: manual (fetch sam nie podąża)', async () => {
+    const { f } = lancuch(2);
+    await bramkaCelu.pobierz(CEL_POMIARU, { redirect: 'follow' }, f);
+    expect(f.mock.calls.map((c) => (c as unknown[])[1] as RequestInit)).toEqual([
+      expect.objectContaining({ redirect: 'manual' }),
+      expect.objectContaining({ redirect: 'manual' }),
+      expect.objectContaining({ redirect: 'manual' }),
+    ]);
+  });
+
+  it('limit skoków jak w run_audit (MAX_REDIRECTS = 3)', () => {
+    expect(MAX_REDIRECTS).toBe(3);
+  });
+
+  it(`dokładnie MAX_REDIRECTS przekierowań: przechodzi (granica)`, async () => {
+    const { f, wolane } = lancuch(MAX_REDIRECTS);
+    const res = await bramkaCelu.pobierz(CEL_POMIARU, {}, f);
+    expect(res.status).toBe(200);
+    expect(wolane).toHaveLength(MAX_REDIRECTS + 1);
+  });
+
+  it('(−) MAX_REDIRECTS + 1 przekierowań: odmowa, bez kolejnego żądania', async () => {
+    const { f, wolane } = lancuch(MAX_REDIRECTS + 1);
+    await expect(bramkaCelu.pobierz(CEL_POMIARU, {}, f)).rejects.toThrow(/za dużo przekierowań/);
+    expect(wolane).toHaveLength(MAX_REDIRECTS + 1);
+  });
+
+  it('(−) pętla przekierowań na siebie: odmowa', async () => {
+    const f = vi.fn(
+      async () => new Response('', { status: 301, headers: { location: CEL_POMIARU } }),
+    );
+    await expect(bramkaCelu.pobierz(CEL_POMIARU, {}, f)).rejects.toThrow(/za dużo przekierowań/);
+    expect(f).toHaveBeenCalledTimes(MAX_REDIRECTS + 1);
+  });
+
+  it('(−) przekierowanie na http:// naszego hosta: odmowa, adres http nie jest pobierany', async () => {
+    const f = vi.fn(async (u: string) =>
+      String(u) === CEL_POMIARU
+        ? new Response('', { status: 301, headers: { location: 'http://mixturemarketing.pl/x' } })
+        : new Response('ok', { status: 200 }),
+    );
+    await expect(bramkaCelu.pobierz(CEL_POMIARU, {}, f)).rejects.toThrow(/poza mierzonym hostem/);
+    expect(f.mock.calls.map(([u]) => String(u))).toEqual([CEL_POMIARU]);
+  });
+
+  it('(−) adres startowy http://: odmowa przed żądaniem', async () => {
+    const f = vi.fn(async () => new Response('ok', { status: 200 }));
+    await expect(bramkaCelu.pobierz('http://mixturemarketing.pl/', {}, f)).rejects.toThrow(
+      /poza mierzonym hostem/,
+    );
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it('przekierowanie bez www → www (dozwolony host, https): przechodzi', async () => {
+    const f = vi.fn(async (u: string) =>
+      String(u) === CEL_POMIARU
+        ? new Response('', {
+            status: 301,
+            headers: { location: 'https://www.mixturemarketing.pl/' },
+          })
+        : new Response('ok', { status: 200 }),
+    );
+    expect((await bramkaCelu.pobierz(CEL_POMIARU, {}, f)).status).toBe(200);
+  });
+});
+
+// MIX-2462 K3 (uwaga U2 weryfikatora MIX-2448, jego test atakwer2 rozszerzony): wyjątek PSI,
+// którego komunikat zawiera pełny adres zapytania z kluczem, nie trafia do logu handlera
+// `scheduled` (log ma tylko nazwę błędu), stary wpis zostaje.
+describe('workers/wynik-mm — log błędu PSI bez klucza i bez query string (MIX-2462 K3)', () => {
+  it('scheduled: wyjątek PSI z adresem i kluczem w komunikacie, log tylko z nazwą błędu', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      const u = String(url);
+      if (u.includes('pagespeedonline')) throw new TypeError(`fetch failed: ${u}`);
+      return new Response('<html></html>', { headers: NAGLOWKI_OK });
+    });
+    const { kv, env } = nowyEnv();
+    kv.store.set(KLUCZ_WYNIKU_MM, STARY);
+    await worker.scheduled({} as never, env);
+    const blad = console.error as unknown as ReturnType<typeof vi.fn>;
+    const info = console.log as unknown as ReturnType<typeof vi.fn>;
+    expect(blad.mock.calls).toEqual([['[wynik-mm] bez zapisu: psi: wyjątek TypeError']]);
+    expect(info.mock.calls).toEqual([]);
+    const logi = JSON.stringify([...blad.mock.calls, ...info.mock.calls]);
+    expect(logi).not.toContain(SEKRET);
+    expect(logi).not.toMatch(/key=|\?|pagespeedonline|https?:/);
+    expect(kv.store.get(KLUCZ_WYNIKU_MM)).toBe(STARY);
+    expect(kv.ops.put).toBe(0);
+  });
+});
+
+// MIX-2462 r2 (mutant weryfikatora: String(reason) w ścieżce scrape): powód błędu scrape ma
+// tylko nazwę błędu, bez komunikatu (komunikat może nieść adres).
+describe('workers/wynik-mm — powód błędu scrape bez komunikatu (MIX-2462)', () => {
+  it('scrape odrzucony przez bramkę (obcy host): powód tylko z nazwą błędu', async () => {
+    scrape = 'obcy-host';
+    const { env } = nowyEnv();
+    const w = await zmierzIZapisz(env, TERAZ);
+    expect(w).toEqual({ zapisano: false, powod: 'scrape: wyjątek Error' });
   });
 });

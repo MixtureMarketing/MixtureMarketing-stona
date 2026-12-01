@@ -4,6 +4,8 @@
 # (stary wpis zostaje). Wgranie robi L-SYS (osobno od Pages), tu tylko nazwy, bez wartości:
 #   wrangler deploy -c workers/wynik-mm/wrangler.toml
 #   wrangler secret put GOOGLE_BACKEND_KEY -c workers/wynik-mm/wrangler.toml
+# Preview (MIX-2462): osobny Worker `mixture-wynik-mm-preview` pisze do KV, które czyta Pages
+# Preview (sekcja [env.preview] na końcu); wgranie i sekret z dopiskiem `--env preview`.
 # Sekret: GOOGLE_BACKEND_KEY (ta sama nazwa i ten sam klucz PageSpeed Insights co w Pages).
 # Binding: CACHE (ta sama przestrzeń KV co Pages; id jak w wrangler.toml w korzeniu repo).
 # Cron (UTC): 03:17 codziennie, czyli 04:17 / 05:17 w Polsce, daleko od pełnej godziny.
@@ -19,3 +21,17 @@ crons = ["17 3 * * *"]
 [[kv_namespaces]]
 binding = "CACHE"
 id = "538d11bc6e2c4f31b43a8e16db8577d9"
+
+# MIX-2462: wersja Preview. Pages Preview czyta CACHE z innej przestrzeni KV (8b88…, zmierzone
+# z API Pages 30.11), więc bez tego Workera Preview nigdy nie pokazuje porównania. Wrangler nie
+# dziedziczy kv_namespaces do środowisk, dlatego pola są podane jawnie.
+[env.preview]
+name = "mixture-wynik-mm-preview"
+workers_dev = false
+
+[env.preview.triggers]
+crons = ["17 3 * * *"]
+
+[[env.preview.kv_namespaces]]
+binding = "CACHE"
+id = "8b8828976145454da481b77fdf035c2c"
