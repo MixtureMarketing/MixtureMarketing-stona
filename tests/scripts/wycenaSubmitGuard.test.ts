@@ -17,6 +17,9 @@ import {
 } from '../../scripts/lib/wycenaSubmitGuard.mjs';
 
 const DEV = 'https://dev.mixturemarketing-stona.pages.dev';
+const PROD = 'https://mixturemarketing.pl';
+const HASH = 'https://abc.mixturemarketing-stona.pages.dev';
+const Q = '/api/estimation/public-quote';
 const ENV = { CF_ACCESS_CLIENT_ID: 'id-x', CF_ACCESS_CLIENT_SECRET: 'sek-y' };
 const root = path.resolve(__dirname, '../..');
 
@@ -66,11 +69,11 @@ describe('isAllowedSubmitPost: allowlista ścieżek na aliasie dev', () => {
     ['A10c ścieżka z ukośnikiem na końcu', `${DEV}/api/estimation/public-quote/`, DEV, false],
     ['A10d zapytanie w adresie', `${DEV}/api/estimation/public-quote?x=1`, DEV, false],
     ['A10e prefiks ścieżki', `${DEV}/api/estimation/public-quote-x`, DEV, false],
-    ['A11 ta sama ścieżka na produkcji', 'https://mixturemarketing.pl/api/estimation/public-quote', DEV, false],
-    ['A11b baza produkcyjna', 'https://mixturemarketing.pl/api/estimation/public-quote', 'https://mixturemarketing.pl', false],
-    ['A11c baza hashowa, żądanie na hash', 'https://abc.mixturemarketing-stona.pages.dev/api/estimation/public-quote', 'https://abc.mixturemarketing-stona.pages.dev', false],
-    ['A11d baza prod, żądanie na dev', `${DEV}/api/estimation/public-quote`, 'https://mixturemarketing.pl', false],
-    ['A11e http na alias', 'http://dev.mixturemarketing-stona.pages.dev/api/estimation/public-quote', DEV, false],
+    ['A11 ta sama ścieżka na produkcji', `${PROD}${Q}`, DEV, false],
+    ['A11b baza produkcyjna', `${PROD}${Q}`, PROD, false],
+    ['A11c baza hashowa, żądanie na hash', `${HASH}${Q}`, HASH, false],
+    ['A11d baza prod, żądanie na dev', `${DEV}${Q}`, PROD, false],
+    ['A11e http na alias', `http://dev.mixturemarketing-stona.pages.dev${Q}`, DEV, false],
     ['A9 śmieciowy adres', 'xx', DEV, false],
   ])('%s', (_n, url, base, want) => {
     expect(isAllowedSubmitPost(url, base)).toBe(want);
@@ -105,8 +108,8 @@ describe('nagłówki Access: tylko alias dev, tylko żądania na alias dev', () 
     ['A13b baza hashowa', 'https://abc.mixturemarketing-stona.pages.dev', ENV],
     ['A13c brak sekretu', DEV, { CF_ACCESS_CLIENT_ID: 'id-x' }],
     ['A13d brak id', DEV, { CF_ACCESS_CLIENT_SECRET: 'sek-y' }],
-    ['A13e id z samych spacji', DEV, { CF_ACCESS_CLIENT_ID: ' ', CF_ACCESS_CLIENT_SECRET: 'sek-y' }],
-    ['A13e2 sekret z samych spacji', DEV, { CF_ACCESS_CLIENT_ID: 'id-x', CF_ACCESS_CLIENT_SECRET: '  ' }],
+    ['A13e id z samych spacji', DEV, { ...ENV, CF_ACCESS_CLIENT_ID: ' ' }],
+    ['A13e2 sekret z samych spacji', DEV, { ...ENV, CF_ACCESS_CLIENT_SECRET: '  ' }],
     ['A13f brak env', DEV, undefined],
   ])('%s → null', (_n, base, env) => {
     expect(accessHeadersFromEnv(base, env as Record<string, string> | undefined)).toBeNull();
@@ -145,7 +148,13 @@ describe('e2e-cta-prod.mjs --wyslij-testowo poza aliasem dev', () => {
       const dead = 'http://127.0.0.1:9';
       const r = spawnSync(
         process.execPath,
-        ['scripts/e2e-cta-prod.mjs', base, '--wyslij-testowo', '--only=funnels', '--funnels=^wycena$'],
+        [
+          'scripts/e2e-cta-prod.mjs',
+          base,
+          '--wyslij-testowo',
+          '--only=funnels',
+          '--funnels=^wycena$',
+        ],
         {
           cwd: root,
           encoding: 'utf8',
