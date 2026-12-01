@@ -73,9 +73,20 @@ interface AuditWizardInnerProps {
   navAuditUrl: string;
   /** Zdejmuje adres ze stanu wpisu historii (odświeżenie/powrót nie startuje audytu ponownie). */
   consumeNavState: () => void;
+  /**
+   * MIX-1335: kreator osadzony w innej stronie (/zmien-agencje/). Ten sam przepływ i endpointy,
+   * ale nagłówek kroku E1 to H2 (strona ma własny H1), bez `min-h-screen` i bez startu z linku
+   * `?url=` ani ze stanu nawigacji (czyszczenie adresu gościa przed GA4 działa tylko na
+   * /audyt-360/, MIX-2502).
+   */
+  osadzony?: boolean;
 }
 
-const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consumeNavState }) => {
+const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({
+  navAuditUrl,
+  consumeNavState,
+  osadzony = false,
+}) => {
   const naZywo = isAudytNaZywoEnabled();
   // MIX-2532 (Z13): „Gdzie jesteś w Google” tylko razem z audytem na żywo (E3a i audit_id).
   const places = naZywo && isAudytPlacesEnabled();
@@ -85,7 +96,9 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
   // MIX-2502: zapytanie odłożone przez skrypt w <head>; pasek czyszczony przy odczycie.
   // MIX-2507: kolejność źródeł: świeży pasek > stan nawigacji (zajawka) > schowek. Inicjalizator
   // może biec dwa razy (StrictMode/Suspense); odczyt jest idempotentny (czysty pasek → schowek).
+  // MIX-1335: osadzony kreator nie czyta żadnego źródła (pasek zostaje dla /audyt-360/).
   const [deepLinkUrl] = useState(() => {
+    if (osadzony) return '';
     const bar = takeAuditDeepLinkSource();
     const fromBar = readDeepLinkUrl(bar.search);
     return (bar.fresh && fromBar) || navAuditUrl || fromBar;
@@ -349,7 +362,7 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
 
   return (
     <div
-      className="min-h-screen bg-gray-50 flex flex-col relative overflow-hidden"
+      className={`${osadzony ? '' : 'min-h-screen '}bg-gray-50 flex flex-col relative overflow-hidden`}
       onFocusCapture={prepareCaptcha}
       onPointerDownCapture={prepareCaptcha}
     >
@@ -383,6 +396,7 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
               onSubmit={handleUrlSubmit}
               error={error}
               gdzie={places ? { pola: polaGdzie, setPola: setPolaGdzie } : undefined}
+              poziomNaglowka={osadzony ? 'h2' : 'h1'}
             />
           )}
 
@@ -394,6 +408,7 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
               setCompanyName={setCompanyName}
               onSubmit={handleUrlSubmit}
               error={error}
+              poziomNaglowka={osadzony ? 'h2' : 'h1'}
             />
           )}
 
@@ -453,7 +468,7 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
 };
 
 /** Wejście z routerem: adres z zajawki jest w stanie nawigacji (nie w adresie strony). */
-const AuditWizardWithRouter: React.FC = () => {
+const AuditWizardWithRouter: React.FC<{ osadzony: boolean }> = ({ osadzony }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const consumeNavState = React.useCallback(() => {
@@ -465,6 +480,7 @@ const AuditWizardWithRouter: React.FC = () => {
     <AuditWizardInner
       navAuditUrl={auditUrlFromNavState(location.state)}
       consumeNavState={consumeNavState}
+      osadzony={osadzony}
     />
   );
 };
@@ -472,11 +488,16 @@ const AuditWizardWithRouter: React.FC = () => {
 const noop = () => undefined;
 
 /** Kreator działa też bez routera (testy, osadzenie): wtedy brak stanu nawigacji. */
-const AuditWizard: React.FC = () =>
+interface AuditWizardProps {
+  /** MIX-1335: kreator osadzony w innej stronie (/zmien-agencje/), opis w AuditWizardInnerProps. */
+  osadzony?: boolean;
+}
+
+const AuditWizard: React.FC<AuditWizardProps> = ({ osadzony = false }) =>
   useInRouterContext() ? (
-    <AuditWizardWithRouter />
+    <AuditWizardWithRouter osadzony={osadzony} />
   ) : (
-    <AuditWizardInner navAuditUrl="" consumeNavState={noop} />
+    <AuditWizardInner navAuditUrl="" consumeNavState={noop} osadzony={osadzony} />
   );
 
 export default AuditWizard;

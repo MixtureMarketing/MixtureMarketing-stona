@@ -23,6 +23,8 @@ interface Props {
   error: string | null;
   /** MIX-2532 (Z13): pola miasta i haseł; brak = brak pól (przełącznik Places wyłączony). */
   gdzie?: { pola: PolaGdzie; setPola: (p: PolaGdzie) => void };
+  /** MIX-1335: kreator osadzony w innej stronie (np. /zmien-agencje/) nie może dać drugiego H1. */
+  poziomNaglowka?: 'h1' | 'h2';
 }
 
 const POLE =
@@ -38,7 +40,9 @@ const AuditStartNaZywo: React.FC<Props> = ({
   onSubmit,
   error,
   gdzie,
+  poziomNaglowka = 'h1',
 }) => {
+  const Naglowek = poziomNaglowka;
   const [otwarta, setOtwarta] = useState(false);
   const czesciowo = gdzie ? wymaganiaGdzie(gdzie.pola).czesciowo : false;
   return (
@@ -51,9 +55,9 @@ const AuditStartNaZywo: React.FC<Props> = ({
       transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
       className="w-full max-w-3xl mx-auto bg-white rounded-2xl border border-gray-200 p-6 md:p-12"
     >
-      <h1 className="text-3xl md:text-4xl font-extrabold text-dark tracking-tight text-balance">
+      <Naglowek className="text-3xl md:text-4xl font-extrabold text-dark tracking-tight text-balance">
         {E1.naglowek}
-      </h1>
+      </Naglowek>
       <p className="mt-3 text-lg text-slate-700">{E1.podtytul}</p>
 
       <form onSubmit={onSubmit} className="mt-8 space-y-4">

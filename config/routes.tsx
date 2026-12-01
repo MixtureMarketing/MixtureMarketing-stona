@@ -11,6 +11,7 @@ const PortalVerify = lazy(() => import('@/components/portal/PortalVerify'));
 const PortalDashboard = lazy(() => import('@/components/portal/PortalDashboard'));
 const AdminDashboard = lazy(() => import('@/components/portal/AdminDashboard'));
 const AuditPage = lazy(() => import('@/components/pages/AuditPage'));
+const ZmienAgencje = lazy(() => import('@/components/pages/ZmienAgencje'));
 const WebDevelopment = lazy(() => import('@/components/pages/WebDevelopment'));
 const Offers = lazy(() => import('@/components/sections/Offers'));
 const Cennik = lazy(() => import('@/components/pages/Cennik'));
@@ -269,6 +270,8 @@ export const appRoutes: RouteObject[] = [
 
   // Audit 360
   { path: '/audyt-360', element: <AuditPage /> },
+  // MIX-1335: strona ukryta (noindex, prerenderOnlyRoutes, bez menu) do testu Jakuba.
+  { path: '/zmien-agencje', element: <ZmienAgencje /> },
 
   // Dynamic CMS Article Route
   { path: '/baza-wiedzy/:slug', element: <ArticleTemplate /> },

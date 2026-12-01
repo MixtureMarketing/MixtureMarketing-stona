@@ -31,6 +31,7 @@ export const BREADCRUMBS_PATH_MAP: Record<string, string> = {
   '/terms': 'Regulamin',
   '/portfolio': 'Realizacje',
   '/audyt-360': 'Darmowy audyt SEO + UX',
+  '/zmien-agencje': 'Zmiana agencji',
   '/o-nas': 'O nas',
   '/baza-wiedzy': 'Baza Wiedzy',
   '/baza-wiedzy/redis-optymalizacja': 'Redis - Optymalizacja',

@@ -10,6 +10,8 @@ interface AuditInputStepProps {
   setCompanyName: (name: string) => void;
   onSubmit: (e: React.FormEvent) => void;
   error: string | null;
+  /** MIX-1335: kreator osadzony w innej stronie (np. /zmien-agencje/) nie może dać drugiego H1. */
+  poziomNaglowka?: 'h1' | 'h2';
 }
 
 const FEATURES = [
@@ -25,7 +27,9 @@ const AuditInputStep: React.FC<AuditInputStepProps> = ({
   setCompanyName,
   onSubmit,
   error,
+  poziomNaglowka = 'h1',
 }) => {
+  const Naglowek = poziomNaglowka;
   return (
     <motion.div
       key="input"
@@ -42,9 +46,9 @@ const AuditInputStep: React.FC<AuditInputStepProps> = ({
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/10 text-blue-100 font-semibold text-[11px] uppercase tracking-[0.08em] mb-8">
               <Zap size={13} className="text-success" /> Mixture Digital Audit 360
             </div>
-            <h1 className="text-[34px] md:text-[42px] font-extrabold mb-8 leading-[1.08] tracking-tight text-balance">
+            <Naglowek className="text-[34px] md:text-[42px] font-extrabold mb-8 leading-[1.08] tracking-tight text-balance">
               Poznaj prawdę o swojej <span className="text-success">stronie WWW</span>
-            </h1>
+            </Naglowek>
             <div className="space-y-5">
               {FEATURES.map((item, i) => (
                 <div key={i} className="flex gap-3.5">

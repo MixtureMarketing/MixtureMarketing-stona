@@ -126,4 +126,6 @@ export const prerenderOnlyRoutes = [
   // MIX-1272 (plan SEO A18): strona uslugi "systemy AI i aplikacje" ukryta do akceptacji Jakuba
   // (noindex, bez sitemapy i menu). Publikacja: przeniesc do `routes`, zdjac noindex w komponencie.
   '/web-development/systemy-ai-aplikacje/',
+  // MIX-1335: podstrona "Zmień agencję" z audytem, ukryta do testu i akceptacji treści przez Jakuba.
+  '/zmien-agencje/',
 ];
