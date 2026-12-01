@@ -14,6 +14,7 @@ import { reportError } from '../../../utils/errorReporter';
 import { trackEvent } from '../../../utils/analytics';
 import { trackAuditEvent } from '../../../utils/auditEvents';
 import AuditPdfNotice from './AuditPdfNotice';
+import { releaseAuditDeepLink, takeAuditDeepLinkSearch } from './deepLinkScrub';
 import { createTokenPrefetch, type TokenPrefetch } from './auditTokenPrefetch';
 import { AUDIT_TURNSTILE_ACTION } from '../../../lib/audit/turnstileAction';
 import {
@@ -52,7 +53,9 @@ const Ladowanie: React.FC = () => (
 const AuditWizard: React.FC = () => {
   const naZywo = isAudytNaZywoEnabled();
   // Deep-link `?url=` czytany RAZ (bez podwójnego dekodowania — `%` w adresie wywracał stronę).
-  const [deepLinkUrl] = useState(() => readDeepLinkUrl(window.location.search));
+  // MIX-2502: zapytanie odłożone przez skrypt w <head>; pasek czyszczony przy odczycie.
+  const [deepLinkUrl] = useState(() => readDeepLinkUrl(takeAuditDeepLinkSearch()));
+  const deepLinkStartRef = useRef(false);
   const [step, setStep] = useState<Step>(deepLinkUrl ? 'SCANNING' : 'INPUT');
   const [companyName, setCompanyName] = useState('');
   const [url, setUrl] = useState(deepLinkUrl);
@@ -111,7 +114,13 @@ const AuditWizard: React.FC = () => {
   );
 
   useEffect(() => {
+    releaseAuditDeepLink();
     if (deepLinkUrl) {
+      // MIX-2502 (U1): start z linku liczony raz (ref chroni przed podwójnym efektem StrictMode).
+      if (!deepLinkStartRef.current) {
+        deepLinkStartRef.current = true;
+        trackAuditEvent('audit_start', { entry: 'deep_link' });
+      }
       setTimeout(() => startScanning(deepLinkUrl), 0);
     }
     // Uruchamiamy tylko raz na wejsciu z deep-linka (?url=); startScanning zalezy od companyName
