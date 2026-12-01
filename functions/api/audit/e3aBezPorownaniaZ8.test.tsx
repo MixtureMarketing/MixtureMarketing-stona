@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import type { AuditOgolny } from '@/services/auditService';
 import AuditWynikOgolny from '@/components/features/audit/AuditWynikOgolny';
-import { onRequestPost } from '../../functions/api/audit/run_audit';
-import { KLUCZ_WYNIKU_MM, ZASADA_POROWNANIA } from '../../functions/api/audit/_wynikMm';
-import { safeHttpUrl } from '../../functions/api/_shared/security';
-import { auditCacheKey } from '../../functions/api/_shared/auditCache';
-import { createFakeKV, fnContext } from '../helpers/fakeD1';
+import { onRequestPost } from './run_audit';
+import { KLUCZ_WYNIKU_MM, ZASADA_POROWNANIA } from './_wynikMm';
+import { safeHttpUrl } from '../_shared/security';
+import { auditCacheKey } from '../_shared/auditCache';
+import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
 
 /**
  * MIX-2514 (decyzja właściciela MIX-2509 11C, P6 = C): E3a bez porównania z naszą stroną.
