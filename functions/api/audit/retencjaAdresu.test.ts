@@ -270,6 +270,31 @@ describe('retencja adresu: stary przepływ bez terminu (MIX-2501, U1): zapis + 9
     expect(adres(db, dwiescie)).toEqual([null, null]);
   });
 
+  it('(−) wyścig: wiersz bez terminu, który między SELECT a UPDATE przestał być po terminie, zachowuje adres', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const a = lead(db, { zapis: dniTemu(120), retain: null });
+    const b = lead(db, { zapis: dniTemu(120), retain: null });
+    let zmieniony = false;
+    const baza = {
+      prepare: (sql: string) => {
+        if (!zmieniony && sql.startsWith('UPDATE leads SET website')) {
+          zmieniony = true;
+          // Czas zapisu 10 dni temu: UPDATE musi sprawdzić próg starego przepływu (teraz − 90 dni), nie „teraz”.
+          db.prepare('UPDATE leads SET created_at = ? WHERE id = ?').run(czasD1(dniTemu(10)), a);
+        }
+        return DB.prepare(sql);
+      },
+      batch: DB.batch,
+    };
+    const w = await wykonajRetencje({ DB: baza } as never, { proba: false, teraz: TERAZ });
+    expect(zmieniony).toBe(true);
+    expect(w.adresy).toMatchObject({ do_usuniecia: 2, usuniete: 1 });
+    expect([adres(db, a), adres(db, b)]).toEqual([
+      [ADRES, ADRES],
+      [null, null],
+    ]);
+  });
+
   it('(+) proba: stary przepływ liczony, nic nie zmienione', async () => {
     const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
     const id = lead(db, { zapis: dniTemu(91), retain: null });
