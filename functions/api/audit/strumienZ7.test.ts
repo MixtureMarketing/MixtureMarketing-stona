@@ -160,7 +160,15 @@ const KLUCZE_KROKU = ['elapsed_ms', 'status', 'step', 'type'];
 const KLUCZE_WYNIKU = ['audit_id', 'data', 'elapsed_ms', 'status', 'type'];
 const KLUCZE_WYNIKU_CACHE = ['audit_id', 'data', 'elapsed_ms', 'source', 'status', 'type'];
 const KLUCZE_BLEDU_PSI = ['code', 'elapsed_ms', 'message', 'status', 'type'];
-const KLUCZE_BLEDU_WYJATKU = ['code', 'elapsed_ms', 'error', 'message', 'request_id', 'status', 'type'];
+const KLUCZE_BLEDU_WYJATKU = [
+  'code',
+  'elapsed_ms',
+  'error',
+  'message',
+  'request_id',
+  'status',
+  'type',
+];
 const POLA_KLIENTA = ['url', 'generated_at', 'total_score', 'partial', 'unavailable'];
 
 /** Wynik ogólny linii końcowej: tylko `client` (i opcjonalnie `mm`), klient z allowlisty. */
@@ -310,7 +318,12 @@ describe('Z7: linia końcowa = wynik ogólny Z2, bez szczegółów', () => {
     fetchMock.mockClear();
     const linie = await wszystkieLinie(await start(kv).p);
     expect(krokiZ(linie)).toEqual(['pre_psi:ok']);
-    const k = linie[linie.length - 1] as { type: string; source: string; audit_id: string; data: object };
+    const k = linie[linie.length - 1] as {
+      type: string;
+      source: string;
+      audit_id: string;
+      data: object;
+    };
     expect(k).toMatchObject({ type: 'result', status: 'success', source: 'cache' });
     // MIX-2550 (K1): ten sam kształt co świeża linia (+ source), nie pełny wynik z cache.
     expect(Object.keys(k).sort()).toEqual(KLUCZE_WYNIKU_CACHE);
