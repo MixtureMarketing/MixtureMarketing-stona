@@ -46,6 +46,8 @@ zbieramy, po co, jak długo je trzymamy i komu je przekazujemy.
 - **Po co:** żeby pokazać ocenę i liczbę opinii firmy w Mapach Google [K9] [S3].
 - **Komu przekazujemy:** nazwę firmy wysyłamy do usługi Google Places (Google) [K9] [S3] [S8].
 - **Jak długo:** wynik wyszukania jest częścią wyniku audytu i znika razem z nim po 24 godzinach [K1] [K2].
+  Jeśli zostawisz e-mail po pełny raport, nazwę firmy zapisujemy razem ze zgłoszeniem i trzymamy tak
+  długo jak zgłoszenie (punkt 4) [K15] [K11].
 - **Podstawa prawna:** wykonanie usługi, o którą prosisz (art. 6 ust. 1 lit. b RODO). Są to dane firmy,
   zwykle nie dane osobowe [S3].
 
@@ -55,7 +57,7 @@ wizytówki [K9]. Zdanie o mieście i hasłach dopisujemy, gdy ta część zostan
 
 ### 4. E-mail i telefon (prośba o pełny raport)
 
-- **Co:** adres e-mail (wymagany) i numer telefonu (nieobowiązkowy), gdy prosisz o szczegóły wyniku
+- **Co:** adres e-mail (wymagany), numer telefonu (nieobowiązkowy) i nazwa firmy (gdy ją podasz), gdy prosisz o szczegóły wyniku
   i pełny raport [K10] [S4] [S5].
 - **Po co:** żeby pokazać szczegóły wyniku, przygotować i wysłać pełny raport oraz napisać do Ciebie
   w sprawie tego raportu [S4] [S5].
@@ -83,7 +85,9 @@ wizytówki [K9]. Zdanie o mieście i hasłach dopisujemy, gdy ta część zostan
 ### 6. Statystyki odwiedzin
 
 Zdarzenia audytu liczymy w statystykach Google tylko po Twojej zgodzie na pliki analityczne. Do statystyk
-nie trafia ani adres sprawdzanej strony, ani e-mail [S4].
+nie trafia ani adres sprawdzanej strony, ani e-mail [S4]. Podstawa prawna: Twoja zgoda na pliki
+analityczne (art. 6 ust. 1 lit. a RODO), którą możesz w każdej chwili zmienić w ustawieniach plików
+cookie [S4].
 
 ---
 
@@ -91,22 +95,22 @@ nie trafia ani adres sprawdzanej strony, ani e-mail [S4].
 
 Kod (ścieżki względem katalogu głównego repozytorium):
 
-- [K1] `functions/api/audit/run_audit.ts:327` — wynik w pamięci podręcznej z czasem życia 86 400 s (24 h).
+- [K1] `functions/api/audit/run_audit.ts:338` — wynik w pamięci podręcznej z czasem życia 86 400 s (24 h).
 - [K2] `functions/api/audit/_szczegolyAudytu.ts:17` — szczegóły audytu pod identyfikatorem: 86 400 s;
   pilnuje test `functions/api/audit/kvAdres24h.test.ts`.
 - [K3] `functions/api/audit/capture-lead.ts:59` — `RETENCJA_ADRESU_DNI = 90` (adres strony przy zgłoszeniu).
 - [K4] `functions/api/audit/_psi.ts:186` — zapytanie do PageSpeed Insights z adresem strony.
-- [K5] `functions/api/audit/run_audit.ts:227` i `functions/api/audit/capture-lead.ts:202` — okno licznika
+- [K5] `functions/api/audit/run_audit.ts:237` i `functions/api/audit/capture-lead.ts:202` — okno licznika
   IP 3600 s.
-- [K6] `functions/api/_shared/publicGate.ts:140` i `functions/api/_shared/publicGate.ts:168` — klucz
+- [K6] `functions/api/_shared/publicGate.ts:145` i `functions/api/_shared/publicGate.ts:173` — klucz
   licznika = HMAC-SHA-256(sól `AUDIT_IP_SALT`, IP po normalizacji); test
   `functions/api/audit/skrotIp.test.ts`.
-- [K7] `functions/api/_shared/publicGate.ts:138`, `functions/api/audit/run_audit.ts` i
+- [K7] `functions/api/_shared/publicGate.ts:143`, `functions/api/audit/run_audit.ts` i
   `functions/api/audit/capture-lead.ts` (kontrola soli na początku obsługi) — brak soli = odmowa 503,
   zero zapisów; test `functions/api/audit/skrotIp.test.ts`.
 - [K8] `functions/api/_shared/security.ts:59` i `functions/api/_shared/security.ts:128` — IP w zapytaniu
   weryfikacji ochrony przed automatami.
-- [K9] `functions/api/audit/run_audit.ts:426` — wyszukanie w Google Places: tylko nazwa firmy albo
+- [K9] `functions/api/audit/run_audit.ts:437` — wyszukanie w Google Places: tylko nazwa firmy albo
   identyfikator wizytówki.
 - [K10] `functions/api/audit/capture-lead.ts:293` — zapis zgłoszenia: e-mail, telefon, zgoda, termin adresu.
 - [K11] `functions/api/audit/_retencja.ts:4` i `functions/api/audit/_retencja.ts:31` — usunięcie zgłoszenia
@@ -115,6 +119,8 @@ Kod (ścieżki względem katalogu głównego repozytorium):
 - [K13] `functions/api/audit/capture-lead.ts:29` — wiadomości e-mail z raportem i powiadomienie zespołu.
 - [K14] `lib/audit/zgodaMarketingowa.ts:6` i `functions/api/audit/capture-lead.ts:277` — treść zgody,
   zapis czasu i skrótu treści.
+- [K15] `functions/api/audit/capture-lead.ts:299` i `functions/api/audit/capture-lead.ts:300` — nazwa firmy
+  z formularza zapisana w zgłoszeniu (pola `name` i `company`).
 
 Specyfikacja `~/kod/karta-bieg-p7/SPEC-MIX-1315-audyt-na-zywo.md`:
 

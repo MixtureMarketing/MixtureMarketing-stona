@@ -31,11 +31,17 @@
  * przy awarii PSI. Cache wyniku pod kluczem z adresu (_shared/auditCache v9) działa jak dotąd.
  */
 
-import { safeHttpUrl } from '../_shared/security';
+import { clientIp, safeHttpUrl } from '../_shared/security';
 import { auditCacheKey, auditTargetHost, canonicalAuditUrl } from '../_shared/auditCache';
 import { serverError } from '../_shared/errors';
 import { kvGetJson, kvPut } from '../_shared/kv';
-import { denialResponse, envInt, gateCaptchaStrict, gateLimits } from '../_shared/publicGate';
+import {
+  denialResponse,
+  envInt,
+  gateCaptchaStrict,
+  gateLimits,
+  ipSkrot,
+} from '../_shared/publicGate';
 import { hmacSecret } from '../_shared/gateCounter';
 import { PRE_PSI_LIMIT_MS, auditTurnstileExpect, fetchWithSignal, withDeadline } from './_przedPsi';
 import {
@@ -146,13 +152,17 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const ownHosts = own.hosts;
     // MIX-2500 (Z10): bez soli skrótu IP nie ma licznika bez IP wprost = odmowa przed
     // czymkolwiek (także przed trafieniem w cache). Linia logu bez IP.
-    if (hmacSecret(env.AUDIT_IP_SALT) === null) {
+    const solIp = hmacSecret(env.AUDIT_IP_SALT);
+    if (solIp === null) {
       console.error('[gate:audit-run] odmowa 503: brak soli skrótu IP');
       return json(
         { status: 'error', message: 'Audyt jest chwilowo niedostępny. Spróbuj później.' },
         503,
       );
     }
+    // Skrót IP liczony PRZED łącznym limitem 3 s (Z4): HMAC w WebCrypto nie zjada budżetu
+    // kroków przed PSI (werdykt MIX-2500 r1, test przedPsiZ4 pod obciążeniem).
+    const ipHash = await ipSkrot(solIp, clientIp(request));
 
     const input = (await request.json()) as {
       url: string;
@@ -226,6 +236,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
           ipLimit: LIVE_AUDITS_PER_HOUR,
           ipWindowSec: 3600,
           ipSalt: env.AUDIT_IP_SALT,
+          ipHash,
           dailyBudget: envInt(env.AUDIT_DAILY_BUDGET, LIVE_AUDITS_PER_DAY),
           // A12 (MIX-2411): limit na host celu; krok przed PSI, więc w budżecie 3 s (MIX-2441).
           targetHost: {

@@ -28,6 +28,11 @@ export interface GateLimits {
    * Brak, pusta albo krótsza niż 32 znaki = odmowa 503 przed jakimkolwiek zapisem.
    */
   ipSalt: string | undefined;
+  /**
+   * Opcjonalny skrót IP policzony wcześniej przez wołającego (`ipSkrot` z tą samą solą), żeby
+   * HMAC nie zjadał limitu czasu kroków przed PSI. Sól i tak musi być poprawna (wyżej).
+   */
+  ipHash?: string;
   /** Ile przepuszczonych żądań na dobę (UTC) łącznie, ze wszystkich IP. */
   dailyBudget: number;
   /**
@@ -137,7 +142,7 @@ export async function gateLimits(
   if (!kv) return deny(name, 503, 'licznik: brak magazynu KV', busy);
   const sol = hmacSecret(limits.ipSalt);
   if (sol === null) return deny(name, 503, 'brak soli skrótu IP', busy);
-  const ipKey = `gate:${name}:ip:${await ipSkrot(sol, clientIp(request))}`;
+  const ipKey = `gate:${name}:ip:${limits.ipHash ?? (await ipSkrot(sol, clientIp(request)))}`;
   const dayKey = `gate:${name}:day:${now.toISOString().slice(0, 10)}`;
   try {
     if (!(await strictBump(kv, ipKey, limits.ipLimit, limits.ipWindowSec))) {
