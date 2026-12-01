@@ -42,6 +42,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { createProdSafe } from './lib/prod-safe.mjs';
+import {
+  QUOTE_PATH,
+  TEST_SUBMIT_ORIGIN,
+  accessHeadersFromEnv,
+  headersFor,
+  isAllowedSubmitPost,
+  isTestBase,
+  isTurnstileAllowed,
+} from './lib/wycenaSubmitGuard.mjs';
 
 // ---------------------------------------------------------------- konfiguracja
 const argv = process.argv.slice(2);
@@ -69,22 +78,14 @@ const VIEWPORT_NAMES = (flags.viewports || 'desktop,mobile').split(',');
 const GLOBAL_MODE = flags.global || 'sample';
 
 // MIX-2554: tryb końcowej wysyłki z testowym Turnstile — wyłącznie alias Preview gałęzi dev.
-const TEST_SUBMIT_HOST = 'dev.mixturemarketing-stona.pages.dev';
-const ON_TEST_HOST = new URL(BASE).hostname === TEST_SUBMIT_HOST;
+// Logika strażnika w scripts/lib/wycenaSubmitGuard.mjs (testy: tests/scripts/wycenaSubmitGuard.test.ts).
+const ON_TEST_HOST = isTestBase(BASE);
 const SUBMIT_TEST = flags['wyslij-testowo'] === 'true';
 if (SUBMIT_TEST && !ON_TEST_HOST) {
-  console.error(`--wyslij-testowo: odmowa, host ${new URL(BASE).hostname} ≠ ${TEST_SUBMIT_HOST}`);
+  console.error(`--wyslij-testowo: odmowa, adres ${BASE_ORIGIN} ≠ ${TEST_SUBMIT_ORIGIN}`);
   process.exit(2);
 }
-// Ścieżki POST przepuszczane w trybie wysyłki (wyłącznie na BASE_ORIGIN aliasu dev).
-const SUBMIT_POST_PATHS = new Set(['/api/estimation/public-quote', '/api/estimation/public-preview']);
-const ACCESS_HEADERS =
-  ON_TEST_HOST && process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET
-    ? {
-        'cf-access-client-id': process.env.CF_ACCESS_CLIENT_ID,
-        'cf-access-client-secret': process.env.CF_ACCESS_CLIENT_SECRET,
-      }
-    : null;
+const ACCESS_HEADERS = accessHeadersFromEnv(BASE, process.env);
 
 const VIEWPORTS = {
   desktop: {
@@ -129,20 +130,13 @@ function verdict(req, mockContact, realSubmit = false) {
   }
   if (url.protocol === 'data:' || url.protocol === 'blob:') return 'allow';
   // MIX-2554: prawdziwy Turnstile tylko w sesji wysyłki na aliasie dev (sekret testowy).
-  if (realSubmit && ON_TEST_HOST && /(^|\.)challenges\.cloudflare\.com$/i.test(url.hostname))
-    return 'allow';
+  if (isTurnstileAllowed(url.href, BASE, realSubmit)) return 'allow';
   if (BLOCKED_HOSTS.some((r) => r.test(url.hostname))) return 'block-3p';
   if (req.resourceType() === 'ping') return 'block-3p'; // sendBeacon / <a ping>
   if (!ALLOWED_METHODS.has(req.method())) {
     if (mockContact && url.origin === BASE_ORIGIN && url.pathname === '/api/contact-submit')
       return 'mock';
-    if (
-      realSubmit &&
-      ON_TEST_HOST &&
-      url.origin === BASE_ORIGIN &&
-      SUBMIT_POST_PATHS.has(url.pathname)
-    )
-      return 'allow-post';
+    if (realSubmit === true && isAllowedSubmitPost(url.href, BASE)) return 'allow-post';
     return 'abort';
   }
   return 'allow';
@@ -150,13 +144,8 @@ function verdict(req, mockContact, realSubmit = false) {
 
 /** Nagłówki Access tylko dla żądań na alias dev (BASE_ORIGIN); reszta bez zmian. */
 function continueOverrides(req) {
-  if (!ACCESS_HEADERS) return undefined;
-  try {
-    if (new URL(req.url()).origin !== BASE_ORIGIN) return undefined;
-  } catch {
-    return undefined;
-  }
-  return { headers: { ...req.headers(), ...ACCESS_HEADERS } };
+  const headers = headersFor(req.url(), req.headers(), ACCESS_HEADERS);
+  return headers ? { headers } : undefined;
 }
 
 // Zablokowane przez moduł wspólny (analityka): liczymy jak dawne 'block-3p'.
@@ -173,7 +162,7 @@ async function installSafety(page, session, userAgent) {
       const v = verdict(req, session.mockContact, session.realSubmit);
       if (v === 'allow-post') {
         const p = new URL(req.url()).pathname;
-        if (p === '/api/estimation/public-quote') session.quotePosts.push(p);
+        if (p === QUOTE_PATH) session.quotePosts.push(p);
         return req.continue(continueOverrides(req)).catch(() => {});
       }
       if (v === 'allow') return req.continue(continueOverrides(req)).catch(() => {});
@@ -1784,7 +1773,7 @@ async function wycenaSubmitSteps(s, step) {
       const respP = s.page.waitForResponse(
         (r) =>
           r.request().method() === 'POST' &&
-          new URL(r.url()).pathname === '/api/estimation/public-quote',
+          new URL(r.url()).pathname === QUOTE_PATH,
         { timeout: 45000 },
       );
       await realClick(s, b);
