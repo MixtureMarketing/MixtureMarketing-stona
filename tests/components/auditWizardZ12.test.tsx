@@ -13,6 +13,22 @@ import { scoreBucket, trackAuditEvent } from '@/utils/auditEvents';
  * fladze żadne z tych zdarzeń nie wychodzi.
  */
 
+// Szpieg na trackEvent (prawdziwa implementacja pod spodem): co nadawca podaje PRZED bramą
+// allowlisty. Nadawca nie dokłada niczego poza przedziałem wyniku (obrona w głąb).
+const sender = vi.hoisted(() => ({
+  spy: null as unknown as Mock<(event: string, data?: Record<string, unknown>) => void>,
+  real: null as unknown as (event: string, data?: Record<string, unknown>) => void,
+}));
+vi.mock('@/utils/analytics', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/analytics')>();
+  sender.real = actual.trackEvent;
+  sender.spy = vi.fn<(event: string, data?: Record<string, unknown>) => void>();
+  return {
+    ...actual,
+    trackEvent: (...a: Parameters<typeof actual.trackEvent>) => sender.spy(...a),
+  };
+});
+
 vi.mock('@/components/features/audit/steps/AuditProgress', async () => {
   const R = await import('react');
   const Stub = ({ onComplete, isDataReady }: { onComplete: () => void; isDataReady: boolean }) => {
@@ -66,6 +82,8 @@ const origUrl = window.location.href;
 beforeEach(() => {
   track = vi.fn<(event: string, data?: Record<string, unknown>) => void>();
   window.zaraz = { track, consent: { set: vi.fn() } };
+  sender.spy.mockReset();
+  sender.spy.mockImplementation((event, data) => sender.real(event, data));
   window.localStorage.removeItem(CONSENT_STORAGE_KEY);
   window.history.pushState({}, '', '/audyt-360/');
   vi.spyOn(auditService, 'runAudit').mockResolvedValue(OGOLNY);
@@ -116,6 +134,13 @@ describe('MIX-2499 Z12: zdarzenia audytu na żywo (flaga włączona, zgoda na an
     expect(calls('audit_report_request')).toHaveLength(1);
     expect(own(calls('audit_report_request')[0][1])).toEqual({});
 
+    // Nadawca (przed allowlistą): start i raport bez parametrów, wynik tylko z przedziałem.
+    const fromSender = sender.spy.mock.calls.filter((c) => NEW_EVENTS.includes(c[0]));
+    expect(fromSender).toEqual([
+      ['audit_start'],
+      ['audit_result', { score_bucket: '50-89' }],
+      ['audit_report_request'],
+    ]);
     // Kolejność zdarzeń i brak powtórzeń po kolejnych renderach.
     expect(newEvents().map((c) => c[0])).toEqual(NEW_EVENTS);
     // Żaden parametr nowych zdarzeń (łącznie z kontekstem strony) nie niesie danych gościa.
