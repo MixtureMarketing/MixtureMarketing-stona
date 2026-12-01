@@ -8,6 +8,8 @@
  *  - wejscie: domknięcie statycznych importów index.html (JS ładowany na każdej stronie),
  *  - konfigurator: domknięcie (statyczne + dynamiczne importy) strony components/pages/WycenaCalculator.tsx
  *    bez plików już obecnych w wejściu,
+ *  - strona: statyczne domknięcie WycenaCalculator.tsx bez wejścia (ładowane przy wejściu na /wycena/);
+ *    page_load = wejscie + strona,
  *  - razem = wejscie + konfigurator (JS, który /wycena/ może pobrać).
  * Wypisuje jedną linię JSON. Tylko odczyt plików dist.
  */
@@ -49,12 +51,18 @@ const sum = (list, fn) => list.reduce((a, f) => a + fn(f), 0);
 const entryFiles = files(closure(entryKey, false));
 const entrySet = new Set(entryFiles);
 const calcFiles = files(closure(PAGE, true)).filter((f) => !entrySet.has(f));
+// Statyczne domknięcie strony (ładowane przy wejściu na /wycena/), bez plików wejścia.
+const pageFiles = files(closure(PAGE, false)).filter((f) => !entrySet.has(f));
 
 const out = {
   label,
   entry_js: entryFiles.length,
   entry_gzip: sum(entryFiles, gz),
   entry_raw: sum(entryFiles, raw),
+  page_js: pageFiles.length,
+  page_gzip: sum(pageFiles, gz),
+  page_raw: sum(pageFiles, raw),
+  page_load_gzip: sum(entryFiles, gz) + sum(pageFiles, gz),
   calc_js: calcFiles.length,
   calc_gzip: sum(calcFiles, gz),
   calc_raw: sum(calcFiles, raw),
