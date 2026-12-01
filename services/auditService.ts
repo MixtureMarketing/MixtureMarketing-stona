@@ -113,6 +113,21 @@ export interface AuditOgolny {
   /** Nieprzewidywalny identyfikator audytu (64 znaki hex); klucz do szczegółów w capture-lead. */
   audit_id?: string;
   notice?: string;
+  /**
+   * MIX-2448 (Z8): wynik mixturemarketing.pl z dobowego pomiaru (tylko przy fladze audytu na
+   * żywo i gdy zasada porównania go pokazuje). Brak pola = brak sekcji porównania w E3a.
+   */
+  mm?: WynikMmOdpowiedz;
+}
+
+/** `data.mm` z `run_audit` (kształt jak WynikMm w functions/api/audit/_wynikMm.ts). */
+export interface WynikMmOdpowiedz {
+  total_score: number;
+  kategorie?: { szybkosc: number; dostepnosc: number; seo: number; bezpieczenstwo: number };
+  /** Chwila pomiaru, ISO 8601. */
+  zmierzono: string;
+  /** true = pomiar starszy niż 26 h. */
+  nieaktualny: boolean;
 }
 
 export interface CaptureLeadResult {

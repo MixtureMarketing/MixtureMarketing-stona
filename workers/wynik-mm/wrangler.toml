@@ -1,0 +1,56 @@
+# Worker dobowego pomiaru mixturemarketing.pl (MIX-2448, SPEC-MIX-1315 Z8): cron raz na dobę
+# mierzy stronę główną TĄ SAMĄ ścieżką co publiczny audyt (functions/api/audit/_psi.ts i
+# _pomiar.ts) i zapisuje wynik w KV pod kluczem `audyt:wynik-mm:v1`. Błąd pomiaru = brak zapisu
+# (stary wpis zostaje). Wgranie robi L-SYS (osobno od Pages), tu tylko nazwy, bez wartości:
+#   wrangler deploy -c workers/wynik-mm/wrangler.toml
+#   wrangler secret put GOOGLE_BACKEND_KEY -c workers/wynik-mm/wrangler.toml
+# Preview (MIX-2462): osobny Worker `mixture-wynik-mm-preview` pisze do KV, które czyta Pages
+# Preview (sekcja [env.preview] na końcu); wgranie i sekret z dopiskiem `--env preview`.
+# Sekret: GOOGLE_BACKEND_KEY (ta sama nazwa i ten sam klucz PageSpeed Insights co w Pages).
+# Binding: CACHE (ta sama przestrzeń KV co Pages; id jak w wrangler.toml w korzeniu repo).
+# Cron (UTC): 03:17 codziennie, czyli 04:17 / 05:17 w Polsce, daleko od pełnej godziny.
+# MIX-2498 (spec Z14): ten sam cron po pomiarze uruchamia retencję danych audytu (index.ts,
+# `retencjaCyklu` → functions/api/audit/_retencja.ts). Do tego Worker główny ma D1 `DB`
+# i R2 `FILES` (te same co Pages w wrangler.toml w korzeniu). Preview NIE ma D1 ani R2 (Worker
+# Preview nie może kasować z produkcji), tam retencja loguje `pominięta: brak DB`.
+# Zmienna AUDIT_RETENCJA_KASUJ: `tak` = kasowanie, brak albo inna wartość = tryb próbny (tylko
+# liczy). Ustawia ją człowiek przy wgraniu, nigdy w tym pliku. Kroki wgrania (tylko nazwy):
+#   1. migracja 0011 na D1 mixture-db (wrangler d1 migrations apply, robi L-SYS),
+#   2. wrangler deploy -c workers/wynik-mm/wrangler.toml,
+#   3. pierwszy cron w trybie próbnym: log `[audyt:retencja] {...}` (tylko liczby i id),
+#   4. po odbiorze: AUDIT_RETENCJA_KASUJ=tak w ustawieniach Workera (panel albo wrangler secret put).
+
+name = "mixture-wynik-mm"
+main = "index.ts"
+compatibility_date = "2026-02-05"
+workers_dev = false
+
+[triggers]
+crons = ["17 3 * * *"]
+
+[[kv_namespaces]]
+binding = "CACHE"
+id = "538d11bc6e2c4f31b43a8e16db8577d9"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mixture-db"
+database_id = "8a11290b-b947-431a-996d-4bedd08ee988"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "mixture-files"
+
+# MIX-2462: wersja Preview. Pages Preview czyta CACHE z innej przestrzeni KV (8b88…, zmierzone
+# z API Pages 30.11), więc bez tego Workera Preview nigdy nie pokazuje porównania. Wrangler nie
+# dziedziczy kv_namespaces do środowisk, dlatego pola są podane jawnie.
+[env.preview]
+name = "mixture-wynik-mm-preview"
+workers_dev = false
+
+[env.preview.triggers]
+crons = ["17 3 * * *"]
+
+[[env.preview.kv_namespaces]]
+binding = "CACHE"
+id = "8b8828976145454da481b77fdf035c2c"

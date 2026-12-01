@@ -28,6 +28,22 @@ const KLASY_KOLORU: Record<ReturnType<typeof kolorWyniku>, string> = {
   brak: 'text-slate-700 border-slate-300 bg-slate-50',
 };
 
+/**
+ * Data pomiaru dla użytkownika (T8): „DD.MM, GG:MM” po polsku, w czasie Europe/Warsaw.
+ * Nieczytelna data = null (wtedy nie zgadujemy, sekcja pokazuje samą informację o braku daty).
+ */
+export function formatDatyPomiaru(iso: string): string | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleString('pl-PL', {
+    timeZone: 'Europe/Warsaw',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 const NAZWY_ZRODEL: Record<string, string> = {
   scrape: 'treść strony',
   reputation: 'opinie Google',
@@ -61,6 +77,9 @@ const AuditWynikOgolny: React.FC<Props> = ({
   const wynik = ogolny.client.total_score;
   const kolor = kolorWyniku(wynik);
   const braki = (ogolny.client.unavailable ?? []).map((u) => NAZWY_ZRODEL[u] ?? u);
+  // Z8 (MIX-2448): porównanie tylko, gdy serwer dał `mm` (flaga, zasada porównania, wpis w KV).
+  const mm = ogolny.mm && Number.isFinite(ogolny.mm.total_score) ? ogolny.mm : null;
+  const dataMm = mm ? formatDatyPomiaru(mm.zmierzono) : null;
 
   return (
     <motion.div
@@ -73,6 +92,11 @@ const AuditWynikOgolny: React.FC<Props> = ({
       <h2 className="text-2xl font-bold text-dark mb-4 tracking-tight text-center">
         Wynik ogólny Twojej strony
       </h2>
+      {mm && (
+        <p data-testid="wynik-t7" className="mb-4 text-center text-slate-700">
+          Twoja strona obok naszej. Ten sam pomiar, to samo narzędzie.
+        </p>
+      )}
       <div
         data-testid="wynik-ogolny"
         data-kolor={kolor}
@@ -83,6 +107,32 @@ const AuditWynikOgolny: React.FC<Props> = ({
       >
         {typeof wynik === 'number' ? wynik : '—'}
       </div>
+      {mm && (
+        <section data-testid="wynik-mm" aria-label="Wynik mixturemarketing.pl" className="mt-6">
+          <h3 className="text-lg font-bold text-dark text-center">mixturemarketing.pl</h3>
+          <div
+            data-testid="wynik-mm-liczba"
+            data-kolor={kolorWyniku(mm.total_score)}
+            data-nieaktualny={mm.nieaktualny ? 'tak' : 'nie'}
+            className={`mx-auto mt-2 w-28 h-28 rounded-full border-4 grid place-items-center text-4xl font-bold ${KLASY_KOLORU[kolorWyniku(mm.total_score)]}`}
+            aria-label={`Wynik mixturemarketing.pl ${mm.total_score} na 100`}
+          >
+            {mm.total_score}
+          </div>
+          <p data-testid="wynik-mm-data" className="mt-2 text-sm text-slate-700 text-center">
+            {dataMm ? `Nasza strona: pomiar z ${dataMm}.` : 'Nasza strona: data pomiaru nieznana.'}
+          </p>
+          {mm.nieaktualny && (
+            <p
+              data-testid="wynik-mm-nieaktualny"
+              role="status"
+              className="mt-1 text-sm font-semibold text-amber-800 text-center"
+            >
+              Nieaktualny pomiar: ostatni udany pomiar naszej strony jest starszy niż 26 godzin.
+            </p>
+          )}
+        </section>
+      )}
       {braki.length > 0 && (
         <p role="status" className="mt-4 text-sm text-slate-700 text-center">
           Część pomiaru się nie udała: {braki.join(', ')}. Reszta jest prawdziwa.

@@ -17,6 +17,7 @@ import { SITE_CONFIG } from '../../../config/site';
 import { isAudytNaZywoEnabled } from '../../../config/flags';
 import { reportError } from '../../../utils/errorReporter';
 import { trackEvent } from '../../../utils/analytics';
+import { trackAuditEvent } from '../../../utils/auditEvents';
 import AuditPdfNotice from './AuditPdfNotice';
 import { createTokenPrefetch, type TokenPrefetch } from './auditTokenPrefetch';
 import { AUDIT_TURNSTILE_ACTION } from '../../../lib/audit/turnstileAction';
@@ -135,9 +136,16 @@ const AuditWizard: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // MIX-2499 (Z12): audit_result raz na pokazany wynik ogólny (E3a), tylko przedział wyniku.
+  useEffect(() => {
+    if (step === 'OGOLNY' && result)
+      trackAuditEvent('audit_result', { score: result.client.total_score });
+  }, [step, result]);
+
   const handleUrlSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!url) return;
+    trackAuditEvent('audit_start');
     setStep('SCANNING');
     startScanning(url);
   };
@@ -250,6 +258,7 @@ const AuditWizard: React.FC = () => {
     });
     setWysylanieE4(false);
     if (res.ok && res.data) {
+      trackAuditEvent('audit_report_request');
       setSzczegoly(res.data);
       setStep('SZCZEGOLY');
       return;

@@ -12,6 +12,10 @@
  * Lead z audytu sprzed dokładnie 12 miesięcy zostaje. 12 miesięcy = ta sama data rok wcześniej (UTC); gdy takiego
  * dnia nie ma (29 lutego), próg to ostatni dzień tego miesiąca (28 lutego), nigdy wcześniej.
  *
+ * - adres strony leada z audytu zapisany z e-mailem (`website`, `source_url`) jest czyszczony, gdy minął jego termin
+ *   `website_retain_until` (capture-lead Z2: zapis + 90 dni, `RETENCJA_ADRESU_DNI`, migracja 0011; MIX-2498, spec
+ *   Z14), a gdy terminu brak (stary przepływ), po 90 dniach od zapisu leada (MIX-2501). Lead zostaje, znika tylko adres. Szczegóły przy `WARUNEK_ADRESU`.
+ *
  * Oba DELETE (kolejka Lineara i lead) idą w jednym `DB.batch` (jedna transakcja D1) z tym samym warunkiem co SELECT.
  *
  * Tryb próbny (`proba: true`) tylko liczy i wypisuje identyfikatory, niczego nie usuwa. Wynik i log zawierają
@@ -29,6 +33,13 @@ export const PREFIKS_PDF = 'audit/';
 /** Najwięcej plików i leadów na jedno wywołanie (timer woła codziennie, reszta przejdzie następnym razem). */
 export const MAKS_PDF = 1000;
 export const MAKS_LEADOW = 200;
+export const MAKS_ADRESOW = 500;
+/**
+ * Termin adresu strony dla wierszy bez `website_retain_until` (stary przepływ, MIX-2501): moment zapisu + tyle dni.
+ * Ta sama liczba co `RETENCJA_ADRESU_DNI` w capture-lead (decyzja P2: z e-mailem 90 dni); zgodność pilnuje test.
+ * Stała jest tu, nie importowana z capture-lead, żeby Worker wynik-mm nie dociągał kodu endpointu.
+ */
+export const DNI_ADRESU = 90;
 /** D1 przyjmuje najwyżej 100 parametrów w zapytaniu; paczka id do `IN (…)`. */
 const PACZKA_ID = 50;
 const MAKS_STRON_R2 = 10;
@@ -38,6 +49,11 @@ export const czasD1 = (ms: number) => new Date(ms).toISOString().replace('T', ' 
 
 export function progPdf(teraz: number): number {
   return teraz - DNI_PDF * 24 * 60 * 60 * 1000;
+}
+
+/** Próg zapisu dla starego przepływu: lead zapisany ściśle przed tym czasem ma adres po terminie. */
+export function progAdresuStaregoPrzeplywu(teraz: number): number {
+  return teraz - DNI_ADRESU * 24 * 60 * 60 * 1000;
 }
 
 export function progLeada(teraz: number): number {
@@ -58,6 +74,22 @@ const WARUNEK_LEADA = `l.source = 'audit'
   AND l.user_id IS NULL
   AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = lower(l.email))`;
 
+/**
+ * Warunek adresu strony do wyczyszczenia (MIX-2498, Z14); jeden tekst dla SELECT i UPDATE.
+ * - tylko leady z audytu (`source = 'audit'`): formularz i kalkulator nie mają terminu adresu;
+ * - wiersz z `website_retain_until` (zapis capture-lead po Z2): termin minął ściśle, `website_retain_until < teraz`;
+ *   wpis z terminem równym „teraz” zostaje do następnego przebiegu. Oba czasy w tym samym formacie `toISOString()`
+ *   (`YYYY-MM-DDTHH:MM:SS.sssZ`, UTC), więc porównanie tekstowe w SQLite jest porównaniem czasu;
+ * - wiersz bez terminu (NULL: lead sprzed Z2 albo z przepływu z wyłączoną flagą `AUDIT_NA_ZYWO`; MIX-2501, uwaga U1
+ *   do MIX-2498): termin = moment zapisu + `DNI_ADRESU`, czyli `coalesce(created_at, updated_at) < teraz − 90 dni`
+ *   (ta sama granica ścisła; oba czasy w formacie D1 `czasD1`). Lead sam dalej podlega tylko regule 12 miesięcy;
+ * - jest jeszcze co czyścić (adres albo adres źródłowy), więc wyczyszczony wiersz nie wraca w kolejnych przebiegach.
+ */
+const WARUNEK_ADRESU = `l.source = 'audit'
+  AND ((l.website_retain_until IS NOT NULL AND l.website_retain_until < ?)
+    OR (l.website_retain_until IS NULL AND coalesce(l.created_at, l.updated_at) < ?))
+  AND (l.website IS NOT NULL OR l.source_url IS NOT NULL)`;
+
 export interface WynikRetencji {
   tryb: 'proba' | 'kasowanie';
   czas: string;
@@ -75,6 +107,13 @@ export interface WynikRetencji {
     usuniete: number;
     id: string[];
     klienci_chronieni: number;
+  };
+  adresy: {
+    prog: string;
+    do_usuniecia: number;
+    usuniete: number;
+    id: string[];
+    pominiete?: string;
   };
 }
 
@@ -156,6 +195,52 @@ async function retencjaLeadow(env: RetencjaEnv, teraz: number, proba: boolean) {
   return wynik;
 }
 
+/** Baza bez migracji 0011 (kolumna `website_retain_until`): reguła adresu nie ma czego sprawdzać. */
+const brakKolumnyTerminu = (e: unknown) =>
+  e instanceof Error &&
+  /no such column/i.test(e.message) &&
+  e.message.includes('website_retain_until');
+
+async function retencjaAdresow(env: RetencjaEnv, teraz: number, proba: boolean) {
+  const prog = new Date(teraz).toISOString();
+  const progStary = czasD1(progAdresuStaregoPrzeplywu(teraz));
+  const wynik: WynikRetencji['adresy'] = { prog, do_usuniecia: 0, usuniete: 0, id: [] };
+  let kandydaci: D1Result<{ id: string }>;
+  try {
+    kandydaci = await env.DB.prepare(
+      `SELECT l.id AS id FROM leads l WHERE ${WARUNEK_ADRESU} ORDER BY l.id LIMIT ?`,
+    )
+      .bind(prog, progStary, MAKS_ADRESOW)
+      .all<{ id: string }>();
+  } catch (e) {
+    // Bez migracji 0011 nie ma terminów adresu (capture-lead działa wtedy w trybie sprzed Z2), więc reguła
+    // jest pomijana zamiast blokować resztę retencji. Każdy inny błąd D1 leci dalej.
+    if (!brakKolumnyTerminu(e)) throw e;
+    wynik.pominiete = 'brak kolumny website_retain_until';
+    return wynik;
+  }
+  wynik.id = (kandydaci.results ?? []).map((w) => String(w.id));
+  wynik.do_usuniecia = wynik.id.length;
+  if (proba) return wynik;
+  for (let i = 0; i < wynik.id.length; i += PACZKA_ID) {
+    const paczka = wynik.id.slice(i, i + PACZKA_ID);
+    const miejsca = paczka.map(() => '?').join(', ');
+    // Ten sam warunek co SELECT: wiersz, któremu w międzyczasie zmieniono termin albo źródło, zostaje.
+    // Kolumna `details` nie jest ruszana: capture-lead zapisuje tam tylko `score` (liczba 0–100), `pdf_key`
+    // (`audit/<ms>_<uuid>.pdf`) i skrót audytu `audyt` (_skrotAudytu.ts: liczby, wartości logiczne i kody
+    // z zamkniętej listy), bez adresu strony; pilnuje tego test retencji na wierszu zapisanym przez capture-lead.
+    // UPDATE uruchamia wyzwalacz `updated_at` z migracji 0009: to zamierzone, CRM widzi zmianę (lead bez adresu).
+    const r = await env.DB.prepare(
+      `UPDATE leads SET website = NULL, source_url = NULL
+         WHERE id IN (${miejsca}) AND id IN (SELECT l.id FROM leads l WHERE ${WARUNEK_ADRESU})`,
+    )
+      .bind(...paczka, prog, progStary)
+      .run();
+    wynik.usuniete += Number(r?.meta?.changes ?? 0);
+  }
+  return wynik;
+}
+
 /** Jedno przejście retencji. Błąd R2 albo D1 leci dalej (endpoint oddaje 500 bez szczegółów). */
 export async function wykonajRetencje(
   env: RetencjaEnv,
@@ -164,11 +249,14 @@ export async function wykonajRetencje(
   const teraz = opcje.teraz ?? Date.now();
   const pdf = await retencjaPdf(env, teraz, opcje.proba);
   const leady = await retencjaLeadow(env, teraz, opcje.proba);
+  // Po leadach: lead usunięty regułą 12 miesięcy nie wymaga już czyszczenia adresu.
+  const adresy = await retencjaAdresow(env, teraz, opcje.proba);
   const wynik: WynikRetencji = {
     tryb: opcje.proba ? 'proba' : 'kasowanie',
     czas: new Date(teraz).toISOString(),
     pdf,
     leady,
+    adresy,
   };
   console.log(`[audyt:retencja] ${JSON.stringify(wynik)}`);
   return wynik;

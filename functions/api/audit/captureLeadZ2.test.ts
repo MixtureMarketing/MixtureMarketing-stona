@@ -5,6 +5,9 @@ import { kluczSzczegolow, nowyIdAudytu } from './_szczegolyAudytu';
 import { TRESC_ZGODY_MARKETINGOWEJ } from '../../../lib/audit/zgodaMarketingowa';
 import { createFakeKV } from '../../../tests/helpers/fakeD1';
 import { d1Sqlite } from '../../../tests/helpers/d1Sqlite';
+import { wykonajRetencje } from './_retencja';
+import { kluczCacheAudytu } from './_skrotAudytu';
+import { safeHttpUrl } from '../_shared/security';
 import { MIGRACJE_WEJSC } from '../../../tests/helpers/wejsciaLinear';
 import {
   TURNSTILE_TEST_HEADER,
@@ -434,5 +437,59 @@ describe('capture-lead R2 — flaga AUDIT_NA_ZYWO wyłączona: zachowanie jak w 
     const wl = srodowisko();
     const b = await wyslij(wl.env, zgloszenie({ audit_id: nowyIdAudytu() }));
     expect(b.res.status).toBe(404);
+  });
+});
+
+// MIX-2498 (spec Z14): kolumna `details` leada z audytu nie niesie adresu strony (score, pdf_key,
+// skrót `audyt` z liczbami i kodami), więc reguła retencji czyści tylko `website` i `source_url`.
+// Pełny łańcuch: capture-lead (Z2, skrót audytu z KV) → wykonajRetencje po 89 i 91 dniach.
+describe('capture-lead → retencja adresu strony (MIX-2498, Z14)', () => {
+  const ADRES_Z14 = 'https://sklep-z14.pl/';
+
+  it('(+) details bez adresu; po 89 dniach adres zostaje, po 91 w całym wierszu nie ma adresu, lead zostaje', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { env, kv, db } = srodowisko();
+    const idAudytu = await audyt(kv, { client: { ...SZCZEGOLY.client, url: ADRES_Z14 } });
+    const norm = safeHttpUrl(ADRES_Z14) as string;
+    kv.store.set(
+      await kluczCacheAudytu(norm),
+      JSON.stringify({
+        client: {
+          url: norm,
+          metrics: { scores: { performance: 55, seo: 90 }, lcp_value: 2.1 },
+          tech: { ssl: true },
+          audit_results: { NO_PIXEL: true },
+        },
+      }),
+    );
+    const { res } = await wyslij(
+      env,
+      zgloszenie({ audit_id: idAudytu, email: 'ola@poczta-z14.pl', url: ADRES_Z14, score: '61' }),
+    );
+    expect(res.status).toBe(200);
+    const caly = () => db.prepare('SELECT * FROM leads').all() as Record<string, unknown>[];
+    const [przed] = caly();
+    expect(String(przed.website)).toContain('sklep-z14.pl');
+    const details = JSON.parse(String(przed.details)) as Record<string, unknown>;
+    expect(Object.keys(details).sort()).toEqual(['audyt', 'pdf_key', 'score']);
+    expect(details.audyt).toBeTruthy();
+    expect(String(przed.details)).not.toContain('sklep-z14');
+
+    const w89 = await wykonajRetencje(env as never, {
+      proba: false,
+      teraz: TERAZ + 89 * 86_400_000,
+    });
+    expect(w89.adresy.usuniete).toBe(0);
+    expect(String(caly()[0].website)).toContain('sklep-z14.pl');
+
+    const w91 = await wykonajRetencje(env as never, {
+      proba: false,
+      teraz: TERAZ + 91 * 86_400_000,
+    });
+    expect(w91.adresy.usuniete).toBe(1);
+    const [po] = caly();
+    expect(JSON.stringify(po)).not.toContain('sklep-z14');
+    expect(po.email).toBe('ola@poczta-z14.pl');
+    expect(po.details).toBe(przed.details);
   });
 });
