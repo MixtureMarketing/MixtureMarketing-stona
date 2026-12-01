@@ -224,12 +224,20 @@ describe('MIX-1732: the gate is wired as a blocking CI step after the build', ()
   // `.vt-lista img` also caught the 24 px client logo (dev run 46658069731: 11.6250 / 13.3333).
   it('cards are measured through CARD_PHOTO_SELECTOR, never every img of the list', () => {
     expect(CARD_PHOTO_SELECTOR).toBe('.vt-lista img[data-card-photo]');
-    const src = fs.readFileSync(path.join(root, 'scripts/audit-proportions.mjs'), 'utf8');
-    expect(src).toContain('waitForSelector(CARD_PHOTO_SELECTOR,');
+    // MIX-2533: the wait + measurement moved to scripts/lib/proportions-browser.mjs (behaviour tested in real
+    // Chrome in proportionsBrowser.test.ts); the gate calls it and has no card query of its own.
+    const gate = fs.readFileSync(path.join(root, 'scripts/audit-proportions.mjs'), 'utf8');
+    expect(gate).toContain("import { measureCards } from './lib/proportions-browser.mjs';");
+    expect(gate).toContain(
+      'const cards = await measureCards(page, { timeout: 20000, settleMs: 1000 });',
+    );
+    expect(gate).not.toMatch(/querySelectorAll\(/);
+    const src = fs.readFileSync(path.join(root, 'scripts/lib/proportions-browser.mjs'), 'utf8');
+    expect(src).toContain('await page.waitForSelector(CARD_PHOTO_SELECTOR, { timeout });');
     expect(src).toMatch(/\[\.\.\.document\.querySelectorAll\(sel\)\]/);
-    expect(src).toMatch(/\n\s+CARD_PHOTO_SELECTOR,\n\s+\);/);
+    expect(src).toContain('return page.evaluate(collectCards, CARD_PHOTO_SELECTOR);');
     expect(src.match(/querySelectorAll\(/g)).toHaveLength(1);
-    expect(src).not.toMatch(/['"`]\.vt-lista img['"`]/);
+    for (const s of [gate, src]) expect(s).not.toMatch(/['"`]\.vt-lista img['"`]/);
   });
 });
 
