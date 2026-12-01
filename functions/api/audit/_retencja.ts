@@ -14,7 +14,8 @@
  *
  * - adres strony leada z audytu zapisany z e-mailem (`website`, `source_url`) jest czyszczony, gdy minął jego termin
  *   `website_retain_until` (capture-lead Z2: zapis + 90 dni, `RETENCJA_ADRESU_DNI`, migracja 0011; MIX-2498, spec
- *   Z14), a gdy terminu brak (stary przepływ), po 90 dniach od zapisu leada (MIX-2501). Lead zostaje, znika tylko adres. Szczegóły przy `WARUNEK_ADRESU`.
+ *   Z14), a gdy terminu brak (stary przepływ), po 90 dniach od zapisu leada (MIX-2501). Lead zostaje, znika tylko adres.
+ *   Klient (jak wyżej) zachowuje adres (decyzja MIX-2509 10A, MIX-2513). Szczegóły przy `WARUNEK_ADRESU`.
  *
  * Oba DELETE (kolejka Lineara i lead) idą w jednym `DB.batch` (jedna transakcja D1) z tym samym warunkiem co SELECT.
  *
@@ -67,12 +68,18 @@ export function progLeada(teraz: number): number {
   return cel.getTime();
 }
 
+/**
+ * Lead NIE jest klientem: jeden tekst dla reguły 12 miesięcy (lead) i reguły 90 dni (adres strony, decyzja
+ * Jakuba MIX-2509 10A: klienci zachowują adres z audytu). Klient = `converted` ALBO `user_id` ALBO konto w `users`.
+ */
+const NIE_KLIENT = `coalesce(l.status, '') <> 'converted'
+  AND l.user_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = lower(l.email))`;
+
 // Warunek leada do usunięcia; jeden tekst dla SELECT i DELETE, więc lead skonwertowany w międzyczasie zostaje.
 const WARUNEK_LEADA = `l.source = 'audit'
   AND coalesce(l.created_at, l.updated_at) < ?
-  AND coalesce(l.status, '') <> 'converted'
-  AND l.user_id IS NULL
-  AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = lower(l.email))`;
+  AND ${NIE_KLIENT}`;
 
 /**
  * Warunek adresu strony do wyczyszczenia (MIX-2498, Z14); jeden tekst dla SELECT i UPDATE.
@@ -83,12 +90,15 @@ const WARUNEK_LEADA = `l.source = 'audit'
  * - wiersz bez terminu (NULL: lead sprzed Z2 albo z przepływu z wyłączoną flagą `AUDIT_NA_ZYWO`; MIX-2501, uwaga U1
  *   do MIX-2498): termin = moment zapisu + `DNI_ADRESU`, czyli `coalesce(created_at, updated_at) < teraz − 90 dni`
  *   (ta sama granica ścisła; oba czasy w formacie D1 `czasD1`). Lead sam dalej podlega tylko regule 12 miesięcy;
- * - jest jeszcze co czyścić (adres albo adres źródłowy), więc wyczyszczony wiersz nie wraca w kolejnych przebiegach.
+ * - jest jeszcze co czyścić (adres albo adres źródłowy), więc wyczyszczony wiersz nie wraca w kolejnych przebiegach;
+ * - lead nie jest klientem (`NIE_KLIENT`, ten sam warunek co reguła 12 miesięcy; decyzja MIX-2509 10A, MIX-2513):
+ *   klient zachowuje adres w obu przepływach; lead skonwertowany między SELECT a UPDATE też go zachowuje.
  */
 const WARUNEK_ADRESU = `l.source = 'audit'
   AND ((l.website_retain_until IS NOT NULL AND l.website_retain_until < ?)
     OR (l.website_retain_until IS NULL AND coalesce(l.created_at, l.updated_at) < ?))
-  AND (l.website IS NOT NULL OR l.source_url IS NOT NULL)`;
+  AND (l.website IS NOT NULL OR l.source_url IS NOT NULL)
+  AND ${NIE_KLIENT}`;
 
 export interface WynikRetencji {
   tryb: 'proba' | 'kasowanie';
@@ -162,8 +172,7 @@ async function retencjaLeadow(env: RetencjaEnv, teraz: number, proba: boolean) {
   const chronieni = await env.DB.prepare(
     `SELECT count(*) AS n FROM leads l
      WHERE l.source = 'audit' AND coalesce(l.created_at, l.updated_at) < ?
-       AND NOT (coalesce(l.status, '') <> 'converted' AND l.user_id IS NULL
-                AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = lower(l.email)))`,
+       AND NOT (${NIE_KLIENT})`,
   )
     .bind(prog)
     .first<{ n: number }>();

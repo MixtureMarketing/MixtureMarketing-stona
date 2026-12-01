@@ -456,3 +456,147 @@ describe('retencja adresu: tryb próbny, paczki, limit, log', () => {
     ).rejects.toThrow('database locked');
   });
 });
+
+// MIX-2513: decyzja Jakuba MIX-2509 10A (klienci zachowują adres z audytu) i uwaga U1 z MIX-2501 (90 dni od
+// zapisu leada, nie od ostatniej zmiany). Klient = ten sam warunek co reguła 12 miesięcy (`NIE_KLIENT`).
+describe('retencja adresu: klienci zachowują adres (MIX-2513, decyzja 10A) i 90 dni od audytu (U1)', () => {
+  /** Lead staje się klientem jednym z trzech sposobów reguły 12 miesięcy. */
+  function zrobKlientem(db: Db, id: string, sposob: 'converted' | 'user_id' | 'konto') {
+    if (sposob === 'converted') {
+      db.prepare(`UPDATE leads SET status = 'converted' WHERE id = ?`).run(id);
+    } else {
+      const konto = db
+        .prepare(`INSERT INTO users (email, name, role) VALUES (?, 'K', 'client')`)
+        .run(sposob === 'konto' ? EMAIL.toUpperCase() : `konto-${id.slice(-4)}@z14-klient.pl`);
+      if (sposob === 'user_id') {
+        db.prepare('UPDATE leads SET user_id = ? WHERE id = ?').run(konto.lastInsertRowid, id);
+      }
+    }
+  }
+
+  it('(+) U1: zapis 91 dni temu, kontakt 5 dni temu (updated_at): adres nie-klienta znika (liczy się zapis)', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const stary = lead(db, { zapis: dniTemu(91), retain: null });
+    const swiezy = lead(db, { zapis: dniTemu(89), retain: null });
+    // Kontakt po audycie (np. reply_lead): updated_at 5 dni temu, created_at bez zmian.
+    db.prepare('UPDATE leads SET updated_at = ? WHERE id = ?').run(czasD1(dniTemu(5)), stary);
+    db.prepare('UPDATE leads SET updated_at = ? WHERE id = ?').run(czasD1(dniTemu(5)), swiezy);
+    expect(wiersz(db, stary)!.updated_at).toBe(czasD1(dniTemu(5)));
+    expect(wiersz(db, stary)!.created_at).toBe(czasD1(dniTemu(91)));
+    const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(w.adresy.id).toEqual([stary]);
+    expect([adres(db, stary), adres(db, swiezy)]).toEqual([
+      [null, null],
+      [ADRES, ADRES],
+    ]);
+  });
+
+  it('(−) stary przepływ: klient `converted` po 91 i 200 dniach zachowuje adres; nie-klient 91 dni traci, 89 dni zachowuje', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const k91 = lead(db, { zapis: dniTemu(91), retain: null });
+    const k200 = lead(db, { zapis: dniTemu(200), retain: null });
+    const n91 = lead(db, { zapis: dniTemu(91), retain: null });
+    const n89 = lead(db, { zapis: dniTemu(89), retain: null });
+    zrobKlientem(db, k91, 'converted');
+    zrobKlientem(db, k200, 'converted');
+    const przedK = [wiersz(db, k91), wiersz(db, k200)];
+    const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(w.adresy).toMatchObject({ do_usuniecia: 1, usuniete: 1, id: [n91] });
+    expect([adres(db, k91), adres(db, k200), adres(db, n91), adres(db, n89)]).toEqual([
+      [ADRES, ADRES],
+      [ADRES, ADRES],
+      [null, null],
+      [ADRES, ADRES],
+    ]);
+    // Wiersze klientów całkiem nietknięte (także updated_at: UPDATE ich nie dotknął).
+    expect([wiersz(db, k91), wiersz(db, k200)]).toEqual(przedK);
+  });
+
+  it('(−) nowy przepływ (website_retain_until po terminie): klient `converted` 91 i 200 dni zachowuje adres, nie-klient traci', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const k91 = lead(db, { zapis: dniTemu(91) });
+    const k200 = lead(db, { zapis: dniTemu(200) });
+    const n91 = lead(db, { zapis: dniTemu(91) });
+    const n89 = lead(db, { zapis: dniTemu(89) });
+    zrobKlientem(db, k91, 'converted');
+    zrobKlientem(db, k200, 'converted');
+    const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(w.adresy.id).toEqual([n91]);
+    expect([adres(db, k91), adres(db, k200), adres(db, n91), adres(db, n89)]).toEqual([
+      [ADRES, ADRES],
+      [ADRES, ADRES],
+      [null, null],
+      [ADRES, ADRES],
+    ]);
+  });
+
+  it('(−) klient przez user_id albo konto w users (e-mail innej wielkości liter): adres zostaje w obu przepływach', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const uStary = lead(db, { zapis: dniTemu(200), retain: null });
+    const uNowy = lead(db, { zapis: dniTemu(200) });
+    zrobKlientem(db, uStary, 'user_id');
+    zrobKlientem(db, uNowy, 'user_id');
+    const w1 = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(w1.adresy.id).toEqual([]);
+    expect([adres(db, uStary), adres(db, uNowy)]).toEqual([
+      [ADRES, ADRES],
+      [ADRES, ADRES],
+    ]);
+    // Osobna baza: konto w users z tym samym e-mailem (EMAIL wielkimi literami) chroni każdy lead z tym adresem.
+    const b = d1Sqlite(MIGRACJE_PELNE);
+    const kStary = lead(b.db, { zapis: dniTemu(200), retain: null });
+    const kNowy = lead(b.db, { zapis: dniTemu(200) });
+    zrobKlientem(b.db, kStary, 'konto');
+    const w2 = await wykonajRetencje({ DB: b.DB } as never, { proba: false, teraz: TERAZ });
+    expect(w2.adresy.id).toEqual([]);
+    expect([adres(b.db, kStary), adres(b.db, kNowy)]).toEqual([
+      [ADRES, ADRES],
+      [ADRES, ADRES],
+    ]);
+  });
+
+  it('(−) inne źródła nietknięte także dla klienta i nie-klienta po 200 dniach', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const form = lead(db, { zapis: dniTemu(200), retain: null, source: 'form' });
+    const kalk = lead(db, { zapis: dniTemu(200), retain: null, source: 'calculator' });
+    zrobKlientem(db, kalk, 'converted');
+    const przed = [wiersz(db, form), wiersz(db, kalk)];
+    const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(w.adresy.id).toEqual([]);
+    expect([wiersz(db, form), wiersz(db, kalk)]).toEqual(przed);
+  });
+
+  it('(−) wyścig: lead skonwertowany między SELECT a UPDATE zachowuje adres (ten sam warunek w UPDATE)', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const a = lead(db, { zapis: dniTemu(120), retain: null });
+    const b = lead(db, { zapis: dniTemu(120) });
+    let zmieniony = false;
+    const baza = {
+      prepare: (sql: string) => {
+        if (!zmieniony && sql.startsWith('UPDATE leads SET website')) {
+          zmieniony = true;
+          zrobKlientem(db, a, 'converted');
+        }
+        return DB.prepare(sql);
+      },
+      batch: DB.batch,
+    };
+    const w = await wykonajRetencje({ DB: baza } as never, { proba: false, teraz: TERAZ });
+    expect(zmieniony).toBe(true);
+    expect(w.adresy).toMatchObject({ do_usuniecia: 2, usuniete: 1 });
+    expect([adres(db, a), adres(db, b)]).toEqual([
+      [ADRES, ADRES],
+      [null, null],
+    ]);
+  });
+
+  it('(+) reguła 12 miesięcy bez zmian: klient 400 dni zostaje z adresem, nie-klient 400 dni usunięty', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const klient = lead(db, { zapis: dniTemu(400), retain: null });
+    const nie = lead(db, { zapis: dniTemu(400), retain: null });
+    zrobKlientem(db, klient, 'converted');
+    const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(w.leady).toMatchObject({ usuniete: 1, id: [nie], klienci_chronieni: 1 });
+    expect([adres(db, klient), adres(db, nie)]).toEqual([[ADRES, ADRES], 'brak wiersza']);
+  });
+});
