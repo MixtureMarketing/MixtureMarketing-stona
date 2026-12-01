@@ -20,7 +20,7 @@ import type { TurnstileWidgetHandle } from '../../../utils/turnstile';
 import { SITE_CONFIG } from '../../../config/site';
 import { isAudytNaZywoEnabled, isAudytPlacesEnabled } from '../../../config/flags';
 import { pustePolaGdzie, zapytanieGdzie, type PolaGdzie } from './AuditGdzieWGoogle';
-import type { GdzieWGoogleWynik } from '../../../services/auditService';
+import { auditGdzieService, type GdzieWGoogleWynik } from '../../../services/auditGdzieService';
 import { reportError } from '../../../utils/errorReporter';
 import { trackEvent } from '../../../utils/analytics';
 import { trackAuditEvent } from '../../../utils/auditEvents';
@@ -151,7 +151,7 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
         const zapytanie = places ? zapytanieGdzie(companyName, polaGdzie) : null;
         if (zapytanie && data.audit_id) {
           setGdzie(null);
-          void auditService
+          void auditGdzieService
             .gdzieWGoogle({ auditId: data.audit_id, ...zapytanie })
             .then((w) => setGdzie(w));
         }

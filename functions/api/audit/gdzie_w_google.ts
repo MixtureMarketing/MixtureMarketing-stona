@@ -76,7 +76,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       return blad(503, 'magazyn', 'Usługa chwilowo niedostępna. Spróbuj później.');
     }
     if (szczegoly === null) return blad(403, 'audyt', 'Najpierw zrób audyt strony.');
-    if (uzyte !== null) return blad(409, 'uzyte', 'Ten audyt ma już wynik „Gdzie jesteś w Google”.');
+    if (uzyte !== null)
+      return blad(409, 'uzyte', 'Ten audyt ma już wynik „Gdzie jesteś w Google”.');
 
     const klucz = env.GOOGLE_PLACES_KEY;
     if (!klucz) {
@@ -96,7 +97,13 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       fetchImpl: (u, i) => fetch(u, i),
     });
     if (!wynik.ok) return blad(429, 'budzet', 'Dzienny limit wyczerpany. Spróbuj jutro.');
-    return json({ status: 'success', zrodlo: ZRODLO_PLACES, firma: wejscie.firma, miasto: wejscie.miasto, hasla: wynik.hasla });
+    return json({
+      status: 'success',
+      zrodlo: ZRODLO_PLACES,
+      firma: wejscie.firma,
+      miasto: wejscie.miasto,
+      hasla: wynik.hasla,
+    });
   } catch {
     console.error('[places] błąd wewnętrzny');
     return blad(500, 'blad', 'Nie udało się sprawdzić. Spróbuj ponownie za chwilę.');

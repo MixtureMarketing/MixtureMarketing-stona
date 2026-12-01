@@ -1,5 +1,5 @@
 import React from 'react';
-import type { GdzieWGoogleWynik } from '../../../services/auditService';
+import type { GdzieWGoogleWynik } from '../../../services/auditGdzieService';
 
 /**
  * Audyt na żywo Z13 (MIX-2532, spec MIX-1315 sekcja 7): „Gdzie jesteś w Google” za przełącznikiem
@@ -109,7 +109,9 @@ export const WynikGdzieWGoogle: React.FC<{ wynik: GdzieWGoogleWynik }> = ({ wyni
                 {h.konkurenci.map((k, i) => (
                   <li key={i} data-testid="gdzie-konkurent">
                     {k.nazwa} (
-                    {liczba(k.ocena, (n) => n.toLocaleString('pl-PL', { maximumFractionDigits: 1 }))}
+                    {liczba(k.ocena, (n) =>
+                      n.toLocaleString('pl-PL', { maximumFractionDigits: 1 }),
+                    )}
                     , {liczba(k.opinie, (n) => String(n))} opinii)
                   </li>
                 ))}

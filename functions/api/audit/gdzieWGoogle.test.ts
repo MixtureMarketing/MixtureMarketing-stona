@@ -157,6 +157,7 @@ describe('K1: 3 hasła równolegle, pozycja firmy i 3 konkurentów, „dane: Goo
     czekajace.forEach((f) => f());
     const res = await p;
     expect(res.status).toBe(200);
+    await bezKlucza(res);
     const body = (await res.json()) as {
       zrodlo: string;
       hasla: Array<{ haslo: string; pozycja: number | null; konkurenci: unknown[] }>;
@@ -186,7 +187,6 @@ describe('K1: 3 hasła równolegle, pozycja firmy i 3 konkurentów, „dane: Goo
     });
     expect(zapytania.sort()).toEqual(CIALO.hasla.map((h) => `${h} Rzeszów`).sort());
     expect(JSON.stringify(body)).not.toMatch(/formattedAddress|Testowa|reviews|latitude/);
-    await bezKlucza(res);
   });
 
   it('firma poza top 20 → pozycja null, konkurenci = 3 pierwsze firmy', () => {
@@ -198,7 +198,9 @@ describe('K1: 3 hasła równolegle, pozycja firmy i 3 konkurentów, „dane: Goo
     }));
     expect(pozycjaFirmy(m, 'Mixture')).toBeNull();
     expect(pozycjaFirmy(m, 'b')).toBe(2);
-    expect(pozycjaFirmy([{ id: '', nazwa: 'Łódź-Śląsk Sp. z o.o.', ocena: 1, opinie: 1 }], 'lodz slask')).toBe(1);
+    expect(
+      pozycjaFirmy([{ id: '', nazwa: 'Łódź-Śląsk Sp. z o.o.', ocena: 1, opinie: 1 }], 'lodz slask'),
+    ).toBe(1);
   });
 
   it.each([
@@ -214,9 +216,9 @@ describe('K1: 3 hasła równolegle, pozycja firmy i 3 konkurentów, „dane: Goo
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const res = await wywolaj(ENV_ON(kvZAudytem()));
     expect(res.status).toBe(200);
+    await bezKlucza(res);
     const body = (await res.json()) as { hasla: Array<{ niedostepne?: true }> };
     expect(body.hasla.every((h) => h.niedostepne === true)).toBe(true);
-    await bezKlucza(res);
     expect(JSON.stringify(log.mock.calls)).not.toContain(KLUCZ);
   });
 
@@ -343,7 +345,9 @@ describe('K2: dzienny budżet Places (fail-closed)', () => {
     const kv = kvPamiec();
     kv.get.mockRejectedValue(new Error('kv down'));
     expect(await zarezerwujBudzet(kv, 1, LIMIT, T)).toBe(false);
-    expect(await zarezerwujBudzet(kvPamiec({ [kluczBudzetu(T)]: '5abc' }), 1, LIMIT, T)).toBe(false);
+    expect(await zarezerwujBudzet(kvPamiec({ [kluczBudzetu(T)]: '5abc' }), 1, LIMIT, T)).toBe(
+      false,
+    );
     expect(await zarezerwujBudzet(undefined, 1, LIMIT, T)).toBe(false);
   });
 
@@ -418,7 +422,8 @@ describe('K3: 0 żądań do innych dostawców (allowlista adresu)', () => {
   it('cały przebieg endpointu: każde żądanie wychodzące idzie wyłącznie na adres Text Search', async () => {
     await wywolaj(ENV_ON(kvZAudytem()));
     expect(fetchSpy.mock.calls.length).toBeGreaterThan(0);
-    for (const [u] of fetchSpy.mock.calls) expect(new URL(String(u)).href).toBe(PLACES_TEXT_SEARCH_URL);
+    for (const [u] of fetchSpy.mock.calls)
+      expect(new URL(String(u)).href).toBe(PLACES_TEXT_SEARCH_URL);
   });
 });
 
@@ -435,7 +440,8 @@ describe('K4: cache Places ≤ 24 h, tylko dozwolone pola', () => {
       expect(w.ttl).toBeLessThanOrEqual(86_400);
       const d = JSON.parse(w.v) as { zapisano: number; miejsca: Array<Record<string, unknown>> };
       expect(Object.keys(d).sort()).toEqual(['miejsca', 'zapisano']);
-      for (const m of d.miejsca) expect(Object.keys(m).sort()).toEqual(['id', 'nazwa', 'ocena', 'opinie']);
+      for (const m of d.miejsca)
+        expect(Object.keys(m).sort()).toEqual(['id', 'nazwa', 'ocena', 'opinie']);
       expect(w.v).not.toMatch(/Testowa|latitude|super/);
     }
     expect(PLACES_CACHE_TTL_S).toBeLessThanOrEqual(86_400);

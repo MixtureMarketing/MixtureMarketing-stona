@@ -1,11 +1,8 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import {
-  auditService,
-  type AuditOgolny,
-  type GdzieWGoogleWynik,
-} from '@/services/auditService';
+import { auditService, type AuditOgolny } from '@/services/auditService';
+import { auditGdzieService, type GdzieWGoogleWynik } from '@/services/auditGdzieService';
 import { zapytanieGdzie, pustePolaGdzie } from '@/components/features/audit/AuditGdzieWGoogle';
 
 /**
@@ -65,7 +62,7 @@ beforeEach(() => {
   window.zaraz = { track: vi.fn(), consent: { set: vi.fn() } };
   window.history.pushState({}, '', '/audyt-360/');
   runAudit = vi.spyOn(auditService, 'runAudit').mockResolvedValue(OGOLNY);
-  gdzie = vi.spyOn(auditService, 'gdzieWGoogle').mockResolvedValue(WYNIK);
+  gdzie = vi.spyOn(auditGdzieService, 'gdzieWGoogle').mockResolvedValue(WYNIK);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(() => {
@@ -98,16 +95,19 @@ function wypelnij(z: { miasto?: string; hasla?: string[] } = {}) {
 }
 
 describe('K5: VITE_MM_AUDYT_PLACES wyłączony', () => {
-  it.each(['', '0', 'true'])('wartość %j: brak pól na E1, brak zapytania, brak bloku w E3a', async (v) => {
-    await kreator(v);
-    expect(screen.queryByTestId('gdzie-pola')).toBeNull();
-    expect(screen.queryByLabelText('Miasto')).toBeNull();
-    wypelnij();
-    await screen.findByTestId('wynik-ogolny');
-    expect(runAudit).toHaveBeenCalledTimes(1);
-    expect(gdzie).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('gdzie-wynik')).toBeNull();
-  });
+  it.each(['', '0', 'true'])(
+    'wartość %j: brak pól na E1, brak zapytania, brak bloku w E3a',
+    async (v) => {
+      await kreator(v);
+      expect(screen.queryByTestId('gdzie-pola')).toBeNull();
+      expect(screen.queryByLabelText('Miasto')).toBeNull();
+      wypelnij();
+      await screen.findByTestId('wynik-ogolny');
+      expect(runAudit).toHaveBeenCalledTimes(1);
+      expect(gdzie).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('gdzie-wynik')).toBeNull();
+    },
+  );
 
   it('flaga Places bez audytu na żywo: brak pól i zapytania', async () => {
     vi.stubEnv('VITE_MM_AUDYT_NA_ZYWO', '');
@@ -139,7 +139,11 @@ describe('K5: VITE_MM_AUDYT_PLACES = 1 (atrapa serwera)', () => {
     expect(pozycje[0]).toContain('7. miejscu');
     expect(pozycje[1]).toContain('Nie ma Cię w pierwszych 20');
     const konk = screen.getAllByTestId('gdzie-konkurent').map((k) => k.textContent);
-    expect(konk).toEqual(['Firma X (4,8, 120 opinii)', 'Firma Y (4,6, 85 opinii)', 'Firma Z (—, — opinii)']);
+    expect(konk).toEqual([
+      'Firma X (4,8, 120 opinii)',
+      'Firma Y (4,6, 85 opinii)',
+      'Firma Z (—, — opinii)',
+    ]);
     expect(blok.textContent).toContain('Nie udało się sprawdzić tego hasła.');
   });
 
@@ -173,7 +177,7 @@ describe('zapytanieGdzie', () => {
   });
 });
 
-describe('auditService.gdzieWGoogle', () => {
+describe('auditGdzieService.gdzieWGoogle', () => {
   it('404 (wyłączony serwer) → null; sukces → wynik; adres = /api/audit/gdzie_w_google', async () => {
     gdzie.mockRestore();
     const f = vi
@@ -184,8 +188,8 @@ describe('auditService.gdzieWGoogle', () => {
       );
     vi.stubGlobal('fetch', f);
     const p = { auditId: ID, firma: 'F', miasto: 'Rzeszów', hasla: ['a'] };
-    expect(await auditService.gdzieWGoogle(p)).toBeNull();
-    expect(await auditService.gdzieWGoogle(p)).toEqual(WYNIK);
+    expect(await auditGdzieService.gdzieWGoogle(p)).toBeNull();
+    expect(await auditGdzieService.gdzieWGoogle(p)).toEqual(WYNIK);
     expect(f.mock.calls[0][0]).toBe('/api/audit/gdzie_w_google');
     expect(JSON.parse(f.mock.calls[0][1].body)).toEqual({
       audit_id: ID,

@@ -66,8 +66,7 @@ export interface WynikHasla {
 }
 
 /** Przełącznik serwera: wyłącznie `AUDIT_PLACES` równe „1”. Inna wartość albo brak = wyłączony. */
-export const placesWlaczone = (env: { AUDIT_PLACES?: string }): boolean =>
-  env.AUDIT_PLACES === '1';
+export const placesWlaczone = (env: { AUDIT_PLACES?: string }): boolean => env.AUDIT_PLACES === '1';
 
 const tekst = (v: unknown, maks: number): string | null => {
   if (typeof v !== 'string') return null;
@@ -251,7 +250,9 @@ export async function zarezerwujBudzet(
     }
     return true;
   } catch (e) {
-    console.error(`[places] budżet: licznik nieczytelny (${e instanceof Error ? e.message : 'błąd'})`);
+    console.error(
+      `[places] budżet: licznik nieczytelny (${e instanceof Error ? e.message : 'błąd'})`,
+    );
     return false;
   }
 }
@@ -327,18 +328,13 @@ export interface ZaleznosciGdzie {
   now?: Date;
 }
 
-export type WynikGdzie =
-  | { ok: true; hasla: WynikHasla[] }
-  | { ok: false; powod: 'budzet' };
+export type WynikGdzie = { ok: true; hasla: WynikHasla[] } | { ok: false; powod: 'budzet' };
 
 /**
  * Wynik dla wszystkich haseł: najpierw cache (≤ 24 h), potem budżet dla brakujących (całość albo
  * nic), potem równoległe zapytania. Odmowa budżetu = 0 zapytań i `powod: 'budzet'` (429).
  */
-export async function gdzieWGoogle(
-  wejscie: WejscieGdzie,
-  z: ZaleznosciGdzie,
-): Promise<WynikGdzie> {
+export async function gdzieWGoogle(wejscie: WejscieGdzie, z: ZaleznosciGdzie): Promise<WynikGdzie> {
   const now = z.now ?? new Date();
   const nowMs = now.getTime();
   const pozycje = await Promise.all(
