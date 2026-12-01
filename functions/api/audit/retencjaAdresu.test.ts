@@ -199,7 +199,16 @@ describe('retencja adresu: stary przepływ bez terminu (MIX-2501, U1): zapis + 9
     expect(w.adresy).toMatchObject({ do_usuniecia: 1, usuniete: 1, id: [id] });
     const po = wiersz(db, id)!;
     expect([po.website, po.source_url]).toEqual([null, null]);
-    for (const k of ['email', 'phone', 'name', 'company', 'details', 'source', 'status', 'created_at']) {
+    for (const k of [
+      'email',
+      'phone',
+      'name',
+      'company',
+      'details',
+      'source',
+      'status',
+      'created_at',
+    ]) {
       expect(po[k], k).toEqual(przed[k]);
     }
     expect(po.website_retain_until).toBeNull();
@@ -226,9 +235,14 @@ describe('retencja adresu: stary przepływ bez terminu (MIX-2501, U1): zapis + 9
 
   it('(+) created_at NULL: liczy się updated_at (jak w regule 12 miesięcy)', async () => {
     const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
-    const stary = lead(db, { zapis: dniTemu(91), retain: null });
-    const nowy = lead(db, { zapis: dniTemu(89), retain: null });
-    db.prepare('UPDATE leads SET created_at = NULL WHERE id IN (?, ?)').run(stary, nowy);
+    // Zapis 200 dni temu, potem created_at NULL i inny updated_at w jednym UPDATE (inna wartość niż stara,
+    // więc wyzwalacz 0009 nie nadpisuje updated_at czasem „teraz”).
+    const stary = lead(db, { zapis: dniTemu(200), retain: null });
+    const nowy = lead(db, { zapis: dniTemu(200), retain: null });
+    const zeruj = db.prepare('UPDATE leads SET created_at = NULL, updated_at = ? WHERE id = ?');
+    zeruj.run(czasD1(dniTemu(91)), stary);
+    zeruj.run(czasD1(dniTemu(89)), nowy);
+    expect(wiersz(db, nowy)!.updated_at).toBe(czasD1(dniTemu(89)));
     const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
     expect(w.adresy.id).toEqual([stary]);
     expect([adres(db, stary), adres(db, nowy)]).toEqual([
