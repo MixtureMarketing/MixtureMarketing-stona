@@ -2,8 +2,9 @@
  * POST /api/audit/retencja: codzienne kasowanie danych z audytu (MIX-1820, decyzja MIX-1371 A): PDF w R2 po 30 dniach,
  * lead z audytu po 12 miesiącach bez statusu klienta. Logika: `_retencja.ts`.
  *
- * Wywołuje go timer na serwerze firmy (ten sam mechanizm co `POST /api/leady/ponow`, poza repo), raz na dobę.
- * Cloudflare Pages Functions nie mają własnego crona, a osobny Worker to nowy element wdrożenia.
+ * Codzienny przebieg robi cron Workera `workers/wynik-mm` (MIX-2498: `retencjaCyklu`, ta sama funkcja
+ * `wykonajRetencje` i ta sama bramka `AUDIT_RETENCJA_KASUJ`). Ten endpoint zostaje do ręcznego wywołania
+ * (`scripts/audit-retencja.mjs`), np. próby przed włączeniem kasowania.
  *
  * Podpis jak w `crm/_podpis.ts`, OSOBNY sekret `AUDIT_RETENCJA_SECRET` (≥ 32 znaki) i prefiks kierunku:
  *   HMAC-SHA256(AUDIT_RETENCJA_SECRET, "audyt-retencja:v1:<czas>.<nonce>.POST /api/audit/retencja")
@@ -17,7 +18,7 @@
  * Body opcjonalne: `{"proba": true|false}`.
  *
  * Odpowiedź 200: `{tryb, czas, pdf:{prog, sprawdzone, do_usuniecia, usuniete, klucze[]}, leady:{prog, do_usuniecia,
- * usuniete, id[], klienci_chronieni}}`. Błędy: 405, 503 (brak sekretu), 401, 409, 400 (zły body), 500.
+ * usuniete, id[], klienci_chronieni}, adresy:{prog, do_usuniecia, usuniete, id[]}}`. Błędy: 405, 503 (brak sekretu), 401, 409, 400 (zły body), 500.
  * Odpowiedź i log: tylko liczby, id leadów i klucze plików.
  */
 import { bladPodpisu, blad, json } from '../crm/_podpis';

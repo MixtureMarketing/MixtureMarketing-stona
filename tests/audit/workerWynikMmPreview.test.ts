@@ -36,6 +36,40 @@ const idProdukcjiPages = pary(czytaj('wrangler.toml'))
   .find((p) => p.startsWith('kv_namespaces:id='))
   ?.slice('kv_namespaces:id='.length);
 
+const pages = pary(czytaj('wrangler.toml'));
+const polePages = (klucz: string) =>
+  pages.find((p) => p.startsWith(`${klucz}=`))?.slice(klucz.length + 1);
+
+describe('workers/wynik-mm/wrangler.toml: D1 i R2 dla retencji (MIX-2498 Z14)', () => {
+  it('Worker główny: DB = mixture-db (8a11…), FILES = mixture-files, te same co Pages', () => {
+    expect(pole('d1_databases:binding')).toBe('"DB"');
+    expect(pole('d1_databases:database_id')).toBe('"8a11290b-b947-431a-996d-4bedd08ee988"');
+    expect(pole('d1_databases:database_name')).toBe('"mixture-db"');
+    expect(pole('r2_buckets:binding')).toBe('"FILES"');
+    expect(pole('r2_buckets:bucket_name')).toBe('"mixture-files"');
+    for (const k of [
+      'd1_databases:binding',
+      'd1_databases:database_id',
+      'd1_databases:database_name',
+      'r2_buckets:binding',
+      'r2_buckets:bucket_name',
+    ]) {
+      expect(pole(k), k).toBe(polePages(k));
+    }
+  });
+
+  it('(−) Preview nie ma D1 ani R2 (Worker Preview nie może kasować z produkcji)', () => {
+    const preview = worker.filter((p) => p.startsWith('env.preview'));
+    expect(preview.filter((p) => /d1|r2|database|bucket/i.test(p))).toEqual([]);
+  });
+
+  it('(−) AUDIT_RETENCJA_KASUJ tylko w komentarzu (wartość ustawia człowiek), bez [vars]', () => {
+    const toml = czytaj('workers/wynik-mm/wrangler.toml');
+    expect(toml).toContain('AUDIT_RETENCJA_KASUJ');
+    expect(worker.join('\n')).not.toMatch(/AUDIT_RETENCJA_KASUJ|vars|"tak"/);
+  });
+});
+
 describe('workers/wynik-mm/wrangler.toml: produkcja i Preview (MIX-2462 K1)', () => {
   it('ma dokładnie te pola (produkcja bez zmian, Preview jawnie)', () => {
     expect([...worker].sort()).toEqual(
@@ -47,6 +81,12 @@ describe('workers/wynik-mm/wrangler.toml: produkcja i Preview (MIX-2462 K1)', ()
         'triggers:crons=["17 3 * * *"]',
         'kv_namespaces:binding="CACHE"',
         'kv_namespaces:id="538d11bc6e2c4f31b43a8e16db8577d9"',
+        // MIX-2498 (Z14): retencja w cronie Workera głównego, D1 i R2 jak w Pages.
+        'd1_databases:binding="DB"',
+        'd1_databases:database_name="mixture-db"',
+        'd1_databases:database_id="8a11290b-b947-431a-996d-4bedd08ee988"',
+        'r2_buckets:binding="FILES"',
+        'r2_buckets:bucket_name="mixture-files"',
         'env.preview:name="mixture-wynik-mm-preview"',
         'env.preview:workers_dev=false',
         'env.preview.triggers:crons=["17 3 * * *"]',
