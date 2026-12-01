@@ -7,13 +7,20 @@ vi.mock('../../services/cmsService', () => ({
   urlFor: (src: { asset: { _ref: string } }) => ({
     width: (w: number) => ({
       url: () => `https://cdn.test/${src.asset._ref}?w=${w}`,
-      height: (h: number) => ({ url: () => `https://cdn.test/${src.asset._ref}?w=${w}&h=${h}` }),
+      height: (h: number) => ({
+        url: () => `https://cdn.test/${src.asset._ref}?w=${w}&h=${h}`,
+        // MIX-2517: zdjęcie karty (cardPhotoUrl) dokłada fit('crop')
+        fit: (f: string) => ({
+          url: () => `https://cdn.test/${src.asset._ref}?w=${w}&h=${h}&fit=${f}`,
+        }),
+      }),
     }),
   }),
 }));
 
 import PortfolioGrid from '../../components/features/portfolio/PortfolioGrid';
 import type { SanityCaseStudy, SanityImage } from '../../types/sanity';
+import { CARD_PHOTO_SELECTOR } from '../../scripts/lib/proportions.mjs';
 
 const logo: SanityImage = {
   _type: 'image',
@@ -79,5 +86,50 @@ describe('PortfolioGrid — logo klienta', () => {
     renderGrid([project({ client: null, clientLogo: logo })]);
     expect(screen.queryByTestId('client-logo')).toBeNull();
     expect(screen.getByText('Klient poufny')).toBeInTheDocument();
+  });
+});
+
+// MIX-2517: bramka 16:9 (scripts/audit-proportions.mjs) mierzy ramkę zdjęcia karty wybranego przez
+// CARD_PHOTO_SELECTOR. Logo klienta (24 px, MIX-1322) leży w tej samej liście `.vt-lista`; zmierzone jako
+// karta dawało 11.625 (375 px) i 13.333 (1280 px), czerwony bieg CI na dev 46658069731.
+describe('PortfolioGrid — haczyk bramki proporcji (MIX-2517)', () => {
+  const photo: SanityImage = {
+    _type: 'image',
+    asset: { _ref: 'image-foto-2000x1125-jpg', _type: 'reference' },
+  };
+  const renderMix = () =>
+    renderGrid([
+      project({
+        _id: 'a',
+        slug: 'a' as never,
+        client: 'Firma A',
+        clientLogo: logo,
+        mainImage: photo,
+      }),
+      project({ _id: 'b', slug: 'b' as never, client: null, mainImage: photo }),
+      project({ _id: 'c', slug: 'c' as never, client: 'Firma C', clientLogo: logo }),
+    ]);
+
+  it('świadek: logo klienta jest w liście `.vt-lista` obok zdjęć kart', () => {
+    const { container } = renderMix();
+    expect(container.querySelectorAll('.vt-lista img')).toHaveLength(4);
+    expect(container.querySelectorAll('.vt-lista [data-testid="client-logo"]')).toHaveLength(2);
+  });
+
+  it('selektor bramki łapie tylko zdjęcia kart w ramce 16:9, nigdy logo klienta', () => {
+    const { container } = renderMix();
+    const hits = [...container.querySelectorAll<HTMLImageElement>(CARD_PHOTO_SELECTOR)];
+    expect(hits.map((i) => i.alt)).toEqual(['Projekt Alfa', 'Projekt Alfa']);
+    for (const i of hits) {
+      expect(i.getAttribute('data-testid')).toBeNull();
+      expect(i.getAttribute('src')).toContain('image-foto-2000x1125-jpg');
+      expect(i.parentElement?.classList.contains('aspect-[16/9]')).toBe(true);
+    }
+  });
+
+  it('karta bez zdjęcia nie daje trafienia (bramka nie mierzy zastępczego napisu)', () => {
+    const { container } = renderGrid([project({ client: 'Firma C', clientLogo: logo })]);
+    expect(container.querySelectorAll(CARD_PHOTO_SELECTOR)).toHaveLength(0);
+    expect(screen.getByText('Brak zdjęcia')).toBeInTheDocument();
   });
 });

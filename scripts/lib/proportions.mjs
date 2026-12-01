@@ -6,6 +6,14 @@
 export const TARGET = 16 / 9;
 export const TOL = 0.01;
 
+/**
+ * MIX-2517: the card PHOTO of the /portfolio/ list (its parent is the 16:9 frame), not every <img> in the
+ * list. MIX-1322 added a 24 px client logo to the card body and `.vt-lista img` measured its text row
+ * (279x24 = 11.625 at 375 px) as a card. The attribute is set in components/features/portfolio/PortfolioGrid.tsx;
+ * no match = 0 cards = refusal (fail-closed unchanged).
+ */
+export const CARD_PHOTO_SELECTOR = '.vt-lista img[data-card-photo]';
+
 const num = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const isSvg = (src) => typeof src !== 'string' || !src || /\.svg(\?|$)/i.test(src);
 
