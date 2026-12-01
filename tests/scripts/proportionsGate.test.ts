@@ -4,7 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, afterAll } from 'vitest';
 import { parse } from 'yaml';
-import { evaluate, cropBox, applyPageErrors, exitCode } from '../../scripts/lib/proportions.mjs';
+import {
+  evaluate,
+  cropBox,
+  applyPageErrors,
+  exitCode,
+  CARD_PHOTO_SELECTOR,
+} from '../../scripts/lib/proportions.mjs';
 
 // MIX-1732: the decision logic of the 16:9 gate (scripts/audit-proportions.mjs) is fail-closed: only an
 // empty reason list is a pass. Every refusal below has a legitimate twin that passes.
@@ -213,6 +219,17 @@ describe('MIX-1732: the gate is wired as a blocking CI step after the build', ()
     };
     expect(pkg.scripts['audit:proportions']).toBe('node scripts/audit-proportions.mjs dist');
     expect(fs.existsSync(path.join(root, 'scripts/audit-proportions.mjs'))).toBe(true);
+  });
+  // MIX-2517: the cards are found ONLY through CARD_PHOTO_SELECTOR (card photo in its 16:9 frame). A bare
+  // `.vt-lista img` also caught the 24 px client logo (dev run 46658069731: 11.6250 / 13.3333).
+  it('cards are measured through CARD_PHOTO_SELECTOR, never every img of the list', () => {
+    expect(CARD_PHOTO_SELECTOR).toBe('.vt-lista img[data-card-photo]');
+    const src = fs.readFileSync(path.join(root, 'scripts/audit-proportions.mjs'), 'utf8');
+    expect(src).toContain('waitForSelector(CARD_PHOTO_SELECTOR,');
+    expect(src).toMatch(/\[\.\.\.document\.querySelectorAll\(sel\)\]/);
+    expect(src).toMatch(/\n\s+CARD_PHOTO_SELECTOR,\n\s+\);/);
+    expect(src.match(/querySelectorAll\(/g)).toHaveLength(1);
+    expect(src).not.toMatch(/['"`]\.vt-lista img['"`]/);
   });
 });
 

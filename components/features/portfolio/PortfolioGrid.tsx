@@ -109,6 +109,8 @@ const PortfolioGrid: React.FC<PortfolioGridProps> = ({ projects, loading }) => {
                       alt={project.title}
                       width={CARD_PHOTO.width}
                       height={CARD_PHOTO.height}
+                      // MIX-2517: haczyk bramki 16:9 (CARD_PHOTO_SELECTOR, scripts/lib/proportions.mjs)
+                      data-card-photo=""
                       className={`w-full h-full object-cover${
                         gra ? '' : ' transition-transform duration-700 group-hover:scale-110'
                       }`}
