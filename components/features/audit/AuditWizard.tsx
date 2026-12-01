@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { AnimatePresence } from 'framer-motion';
+import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import { Zap } from 'lucide-react';
 import {
   auditService,
@@ -19,7 +20,11 @@ import { reportError } from '../../../utils/errorReporter';
 import { trackEvent } from '../../../utils/analytics';
 import { trackAuditEvent } from '../../../utils/auditEvents';
 import AuditPdfNotice from './AuditPdfNotice';
-import { releaseAuditDeepLink, takeAuditDeepLinkSearch } from './deepLinkScrub';
+import {
+  auditUrlFromNavState,
+  releaseAuditDeepLink,
+  takeAuditDeepLinkSource,
+} from './deepLinkScrub';
 import { createTokenPrefetch, type TokenPrefetch } from './auditTokenPrefetch';
 import { AUDIT_TURNSTILE_ACTION } from '../../../lib/audit/turnstileAction';
 import {
@@ -57,11 +62,24 @@ const Ladowanie: React.FC = () => (
   </div>
 );
 
-const AuditWizard: React.FC = () => {
+interface AuditWizardInnerProps {
+  /** Adres z zajawki (stan nawigacji react-routera); pusty, gdy wejście inne. */
+  navAuditUrl: string;
+  /** Zdejmuje adres ze stanu wpisu historii (odświeżenie/powrót nie startuje audytu ponownie). */
+  consumeNavState: () => void;
+}
+
+const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consumeNavState }) => {
   const naZywo = isAudytNaZywoEnabled();
   // Deep-link `?url=` czytany RAZ (bez podwójnego dekodowania — `%` w adresie wywracał stronę).
   // MIX-2502: zapytanie odłożone przez skrypt w <head>; pasek czyszczony przy odczycie.
-  const [deepLinkUrl] = useState(() => readDeepLinkUrl(takeAuditDeepLinkSearch()));
+  // MIX-2507: kolejność źródeł: świeży pasek > stan nawigacji (zajawka) > schowek. Inicjalizator
+  // może biec dwa razy (StrictMode/Suspense); odczyt jest idempotentny (czysty pasek → schowek).
+  const [deepLinkUrl] = useState(() => {
+    const bar = takeAuditDeepLinkSource();
+    const fromBar = readDeepLinkUrl(bar.search);
+    return (bar.fresh && fromBar) || navAuditUrl || fromBar;
+  });
   const deepLinkStartRef = useRef(false);
   const [step, setStep] = useState<Step>(deepLinkUrl ? 'SCANNING' : 'INPUT');
   const [companyName, setCompanyName] = useState('');
@@ -132,6 +150,8 @@ const AuditWizard: React.FC = () => {
 
   useEffect(() => {
     releaseAuditDeepLink();
+    // MIX-2507: adres ze stanu zdejmujemy z wpisu historii po odczycie.
+    if (navAuditUrl) consumeNavState();
     if (deepLinkUrl) {
       // MIX-2502 (U1): start z linku liczony raz (ref chroni przed podwójnym efektem StrictMode).
       if (!deepLinkStartRef.current) {
@@ -399,5 +419,32 @@ const AuditWizard: React.FC = () => {
     </div>
   );
 };
+
+/** Wejście z routerem: adres z zajawki jest w stanie nawigacji (nie w adresie strony). */
+const AuditWizardWithRouter: React.FC = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const consumeNavState = React.useCallback(() => {
+    // Bieżący (już wyczyszczony) adres z paska, nie location routera (mógłby jeszcze mieć ?url=).
+    const { pathname, search, hash } = window.location;
+    navigate(pathname + search + hash, { replace: true, state: null });
+  }, [navigate]);
+  return (
+    <AuditWizardInner
+      navAuditUrl={auditUrlFromNavState(location.state)}
+      consumeNavState={consumeNavState}
+    />
+  );
+};
+
+const noop = () => undefined;
+
+/** Kreator działa też bez routera (testy, osadzenie): wtedy brak stanu nawigacji. */
+const AuditWizard: React.FC = () =>
+  useInRouterContext() ? (
+    <AuditWizardWithRouter />
+  ) : (
+    <AuditWizardInner navAuditUrl="" consumeNavState={noop} />
+  );
 
 export default AuditWizard;

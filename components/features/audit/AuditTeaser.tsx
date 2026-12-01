@@ -47,7 +47,9 @@ const AuditTeaser: React.FC<AuditTeaserProps> = ({
     if (!cleanUrl.startsWith('http')) {
       cleanUrl = `https://${cleanUrl}`;
     }
-    navigate(`/audyt-360/?url=${encodeURIComponent(cleanUrl)}`);
+    // MIX-2507: adres gościa idzie w stanie nawigacji, nigdy w adresie strony (`?url=`): żaden
+    // pushState/page_view SPA go nie poniesie. Kreator zdejmuje go z wpisu historii po odczycie.
+    navigate('/audyt-360/', { state: { auditUrl: cleanUrl } });
   };
 
   return (
