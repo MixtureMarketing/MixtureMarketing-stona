@@ -47,6 +47,7 @@ import {
   assertPublicUrl,
   assertUrlShape,
   ownHostsFor,
+  type OwnHostList,
 } from '../_shared/publicUrl';
 // MIX-2448 (Z8): klient PSI i pomiar strony (scrape + wynik) leżą we wspólnych modułach, tych
 // samych, których używa dobowy pomiar naszej strony (workers/wynik-mm). Reeksporty niżej
@@ -399,7 +400,11 @@ async function zmierz(a: PomiarArgs, krok?: Krok): Promise<Pomiar> {
   const psiStart = Date.now();
   const mapySzukane = !!(placeId || (companyName && companyName.trim()));
   const [scrapeRes, psiRes, placesRes] = await Promise.allSettled([
-    sledzKrok(krok, 'html', scrapePage(normalizedUrl, bramkaPubliczna(ownHosts), env.AUDIT_SPRAWDZ_HTTP === '1')),
+    sledzKrok(
+      krok,
+      'html',
+      scrapePage(normalizedUrl, bramkaPubliczna(ownHosts), env.AUDIT_SPRAWDZ_HTTP === '1'),
+    ),
     sledzKrok(
       krok,
       'psi',
