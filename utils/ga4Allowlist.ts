@@ -69,6 +69,10 @@ const TIERS = ['starter', 'standard', 'premium', 'professional'] as const;
 export const LINK_LOCATIONS = ['header', 'footer', 'section'] as const;
 export type LinkLocation = (typeof LINK_LOCATIONS)[number];
 
+/** MIX-2499: przedzial wyniku audytu (jak kolory E3a: <50, 50-89, >=90); bez wyniku liczbowego. */
+export const AUDIT_SCORE_BUCKETS = ['0-49', '50-89', '90-100'] as const;
+export type AuditScoreBucket = (typeof AUDIT_SCORE_BUCKETS)[number];
+
 /** Zdarzenia kalkulatora /wycena/ (MIX-1384); czesc GA4_EVENTS. */
 export const CALCULATOR_EVENTS = {
   calculator_step: {
@@ -106,6 +110,10 @@ export const GA4_EVENTS: Readonly<Record<string, Readonly<Record<string, ParamSp
     ...CALCULATOR_EVENTS,
     calculator_submit: { source: PATH },
     audit_request: { source: PATH, score: int(0, 100) },
+    // MIX-2499 (Z12): audyt na zywo. Bez adresu strony, e-maila, telefonu, firmy i zapytania.
+    audit_start: {},
+    audit_result: { score_bucket: oneOf(AUDIT_SCORE_BUCKETS) },
+    audit_report_request: {},
     // P4: tylko link_location; `department` pomijamy, bo strona nie ma dzialow.
     click_phone: { link_location: oneOf(LINK_LOCATIONS) },
     click_email: { link_location: oneOf(LINK_LOCATIONS) },
