@@ -7,23 +7,35 @@
       zanim jakikolwiek skrypt analityki (Consent Mode, Zaraz wstrzykiwany przez edge, page_view)
       odczyta page_location. Oryginalne zapytanie zostaje tylko w pamięci strony
       (window.__mmAuditDeepLink) dla kreatora. Zostają wyłącznie utm_source/medium/campaign/term/
-      content (ta sama allowlista co components/features/audit/deepLinkScrub.ts; test zgodności).
+      content (ta sama allowlista co components/features/audit/deepLinkScrub.ts; test zgodności);
+      MIX-2507: ścieżka bez względu na wielkość liter, utm_* z adresem w wartości odpada, fragment
+      z adresem (#url=...) odpada. Skrypt jest inline: przyszła CSP musi dopuścić jego hash sha256.
       Ten skrypt musi być PIERWSZYM skryptem w <head>.
     -->
     <script>
       (function () {
         try {
           var l = window.location;
-          if (!/^\/audyt-360(\/|$)/.test(l.pathname) || !l.search) return;
+          if (!/^\/audyt-360(\/|$)/i.test(l.pathname)) return;
+          var utm = /^utm_(source|medium|campaign|term|content)$/;
+          var addr = /[:/\\;=@%]|[a-z0-9-]\.[a-z0-9]/i;
           var kept = new URLSearchParams();
           new URLSearchParams(l.search).forEach(function (v, k) {
-            if (/^utm_(source|medium|campaign|term|content)$/.test(k)) kept.append(k, v);
+            if (utm.test(k) && !addr.test(v)) kept.append(k, v);
           });
           var q = kept.toString();
           q = q ? '?' + q : '';
-          if (q === l.search) return;
-          window.__mmAuditDeepLink = l.search;
-          window.history.replaceState(window.history.state, '', l.pathname + q + l.hash);
+          var h = l.hash;
+          var d = h;
+          try {
+            d = decodeURIComponent(h);
+          } catch (e) {
+            /* zostaje surowy */
+          }
+          if (/url=|:\/\/|[a-z0-9-]\.[a-z]{2,}|%25/i.test(h + ' ' + d)) h = '';
+          if (q === l.search && h === l.hash) return;
+          if (q !== l.search) window.__mmAuditDeepLink = l.search;
+          window.history.replaceState(window.history.state, '', l.pathname + q + h);
         } catch (e) {
           /* kreator czyści pasek sam (deepLinkScrub.ts) */
         }

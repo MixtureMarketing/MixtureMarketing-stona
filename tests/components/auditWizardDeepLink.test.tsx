@@ -4,6 +4,8 @@
 // K2: start z linku wysyła audit_start dokładnie raz, z `entry: deep_link`.
 // K3: pełny przebieg z linku: w żadnym ładunku GA4/Zaraz ani w adresie strony w chwili wysyłki
 //     nie ma adresu gościa; audit_start raz, audit_result raz.
+// MIX-2507 (U3): ścieżka bez względu na wielkość liter, adres w wartości utm_*, fragment z adresem;
+//     skrypt z <head> i moduł dają identyczny wynik (te same wejścia).
 import React from 'react';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +26,7 @@ import { REFUSED, sanitizeGa4Event } from '@/utils/ga4Events';
 import { trackAuditEvent } from '@/utils/auditEvents';
 import {
   releaseAuditDeepLink,
+  scrubbedHash,
   scrubbedSearch,
   takeAuditDeepLinkSearch,
 } from '@/components/features/audit/deepLinkScrub';
@@ -167,6 +170,13 @@ describe('K1: skrypt w <head> czyści pasek przed analityką', () => {
       '?url',
       '?&&url=&utm_campaign=',
       '?__proto__=1&constructor=2&url=a',
+      '?utm_source=https%3A%2F%2Fsklep.pl&utm_medium=cpc&url=a',
+      '?utm_source=a;url=https://x.pl&utm_term=k',
+      '?utm_campaign=sklep.pl&utm_content=c',
+      '?utm_term=a%2Fb&utm_source=z12',
+      '?utm_source=jesie%C5%84&utm_medium=a%20b',
+      '?utm_source=1.2.3.4&utm_medium=%2541',
+      '?utm_content=a@b&utm_term=a=b&utm_medium=a:b&utm_source=a%5Cb',
     ];
     for (const q of cases) {
       window.history.pushState({}, '', `/audyt-360/${q}`);
@@ -303,5 +313,183 @@ describe('K2: allowlista parametru entry', () => {
       Object.fromEntries(Object.entries(h.data ?? {}).filter(([k]) => !k.startsWith('page_'))),
     );
     expect(own).toEqual([{ entry: 'deep_link' }, {}, {}]);
+  });
+});
+
+describe('MIX-2507 K2 (U3): ścieżka bez względu na wielkość liter', () => {
+  const PATHS = ['/AUDYT-360/', '/Audyt-360/', '/audyt-360', '/AUDYT-360', '/aUdYt-360/'];
+  for (const p of PATHS) {
+    it(`skrypt w <head>: ${p}?url= czyszczony`, () => {
+      window.history.pushState({}, '', `${p}?url=${encodeURIComponent(SITE)}&utm_source=a`);
+      runHeadScript();
+      expect(leaks(window.location.href), p).toEqual([]);
+      expect(window.location.pathname).toBe(p);
+      expect(window.location.search).toBe('?utm_source=a');
+      expect(window.__mmAuditDeepLink).toContain(encodeURIComponent(SITE));
+    });
+    it(`moduł kreatora: ${p}?url= czyszczony, oryginał oddany`, () => {
+      window.history.pushState({}, '', `${p}?url=${encodeURIComponent(SITE)}&utm_source=a`);
+      const before = window.location.search;
+      expect(takeAuditDeepLinkSearch()).toBe(before);
+      expect(leaks(window.location.href), p).toEqual([]);
+      expect(window.location.search).toBe('?utm_source=a');
+    });
+  }
+
+  it('(−) inne ścieżki niż audyt (sąsiednie nazwy, zagnieżdżone) nietknięte przez skrypt i moduł', () => {
+    for (const p of ['/audyt-3600/', '/x/audyt-360/', '/audyt-36/', '/audyt/', '/AUDYT-360x/']) {
+      const url = `${p}?url=${encodeURIComponent(SITE)}`;
+      window.history.pushState({}, '', url);
+      runHeadScript();
+      expect(window.location.pathname + window.location.search, p).toBe(url);
+      expect(window.__mmAuditDeepLink, p).toBeUndefined();
+      takeAuditDeepLinkSearch();
+      expect(window.location.pathname + window.location.search, p).toBe(url);
+    }
+  });
+
+  it('kreator zamontowany na /AUDYT-360/?url=: pasek czysty po pierwszym renderze, audyt na adres', async () => {
+    setConsent(true);
+    window.history.pushState({}, '', `/AUDYT-360/?url=${encodeURIComponent(SITE)}`);
+    runHeadScript();
+    expect(leaks(window.location.href)).toEqual([]);
+    await renderWizard();
+    await screen.findByTestId('wynik-ogolny');
+    expect(runAudit.mock.calls.every((c) => c[0] === SITE)).toBe(true);
+    for (const h of hits) expect(leaks(JSON.stringify(h) + h.href), h.event).toEqual([]);
+  });
+});
+
+describe('MIX-2507 K2 (U3): adres w wartości utm_*', () => {
+  const DIRTY_UTM = [
+    'https%3A%2F%2Fsklep.pl',
+    'https://sklep.pl',
+    'sklep.pl',
+    'www.sklep.pl%2Foferta',
+    'a;url=https://sklep.pl',
+    'a%3Burl%3Dhttps%3A%2F%2Fsklep.pl',
+    'a%2Fb',
+    '1.2.3.4',
+    'url=sklep',
+    'a%2520b',
+    'a@b',
+    'a%5Cb',
+  ];
+  const CLEAN_UTM = ['newsletter', 'z12', 'black_friday', 'spring-2026', 'jesie%C5%84'];
+
+  for (const v of DIRTY_UTM) {
+    it(`(−) utm_source=${v} odpada (skrypt i moduł), sąsiedni czysty utm zostaje`, () => {
+      const q = `?url=${encodeURIComponent(SITE)}&utm_source=${v}&utm_medium=cpc`;
+      window.history.pushState({}, '', `/audyt-360/${q}`);
+      runHeadScript();
+      expect(window.location.search, v).toBe('?utm_medium=cpc');
+      expect(window.location.search, v).toBe(scrubbedSearch(q));
+      expect(leaks(window.location.href)).toEqual([]);
+      delete window.__mmAuditDeepLink;
+      window.history.pushState({}, '', `/audyt-360/${q}`);
+      takeAuditDeepLinkSearch();
+      expect(window.location.search, v).toBe('?utm_medium=cpc');
+    });
+  }
+
+  it('utm_source z samym adresem (bez url=) też odpada i pasek jest czysty', () => {
+    window.history.pushState({}, '', `/audyt-360/?utm_source=${encodeURIComponent(SITE)}`);
+    runHeadScript();
+    expect(window.location.search).toBe('');
+    expect(leaks(window.location.href)).toEqual([]);
+  });
+
+  for (const v of CLEAN_UTM) {
+    it(`utm_source=${v} (bez adresu) zostaje, bez ruszania paska`, () => {
+      window.history.pushState({}, '', `/audyt-360/?utm_source=${v}`);
+      const before = window.location.search;
+      runHeadScript();
+      expect(window.location.search).toBe(before);
+      expect(window.__mmAuditDeepLink).toBeUndefined();
+      takeAuditDeepLinkSearch();
+      expect(window.location.search).toBe(before);
+    });
+  }
+});
+
+describe('MIX-2507 K2 (U3): fragment z adresem', () => {
+  const ENC = encodeURIComponent(SITE);
+  const DIRTY_HASH = [
+    `#url=${ENC}`,
+    `#URL=${SITE}`,
+    `#a=1&url=${ENC}`,
+    `#${ENC}`,
+    `#${SITE}`,
+    `#${HOST}.pl`,
+    '#%2575rl%3Dx',
+  ];
+  const CLEAN_HASH = ['#wynik', '#faq-2', '#cz%C4%99%C5%9B%C4%87', '#krok_3', '#'];
+
+  for (const h of DIRTY_HASH) {
+    it(`(−) ${h} usuwany z paska (skrypt i moduł), search bez zmian`, () => {
+      window.history.pushState({}, '', `/audyt-360/?utm_source=a${h}`);
+      runHeadScript();
+      expect(window.location.hash, h).toBe('');
+      expect(window.location.search).toBe('?utm_source=a');
+      expect(leaks(window.location.href)).toEqual([]);
+      expect(window.__mmAuditDeepLink).toBeUndefined();
+      window.history.pushState({}, '', `/audyt-360/?utm_source=a${h}`);
+      takeAuditDeepLinkSearch();
+      expect(window.location.hash, h).toBe('');
+      expect(window.location.search).toBe('?utm_source=a');
+    });
+  }
+
+  it('fragment z adresem bez żadnego zapytania też czyszczony', () => {
+    window.history.pushState({}, '', `/audyt-360/#url=${ENC}`);
+    runHeadScript();
+    expect(window.location.href.endsWith('/audyt-360/')).toBe(true);
+    window.history.pushState({}, '', `/audyt-360/#url=${ENC}`);
+    takeAuditDeepLinkSearch();
+    expect(window.location.href.endsWith('/audyt-360/')).toBe(true);
+  });
+
+  it('?url= razem z #url=: oba znikają, w schowku tylko oryginalne zapytanie', () => {
+    window.history.pushState({}, '', `/audyt-360/?url=${ENC}#url=${ENC}`);
+    const before = window.location.search;
+    runHeadScript();
+    expect(leaks(window.location.href)).toEqual([]);
+    expect(window.__mmAuditDeepLink).toBe(before);
+  });
+
+  for (const h of CLEAN_HASH) {
+    it(`fragment bez adresu ${h} zostaje`, () => {
+      window.history.pushState({}, '', `/audyt-360/?url=${ENC}${h}`);
+      runHeadScript();
+      expect(window.location.hash).toBe(h === '#' ? '' : h);
+      expect(window.location.search).toBe('');
+      window.history.pushState({}, '', `/audyt-360/${h}`);
+      takeAuditDeepLinkSearch();
+      expect(window.location.hash).toBe(h === '#' ? '' : h);
+    });
+  }
+
+  it('(−) inna ścieżka: fragment z adresem nietknięty', () => {
+    window.history.pushState({}, '', `/kontakt/#url=${ENC}`);
+    runHeadScript();
+    expect(window.location.hash).toBe(`#url=${ENC}`);
+  });
+
+  it('scrubbedHash: ten sam wynik co skrypt dla wejść granicznych', () => {
+    for (const h of [...DIRTY_HASH, ...CLEAN_HASH, '#%E0%A4%A', '#a.b', '#v2.0']) {
+      window.history.pushState({}, '', `/audyt-360/${h}`);
+      runHeadScript();
+      const expected = scrubbedHash(h);
+      expect(window.location.hash, h).toBe(expected === '#' ? '' : expected);
+    }
+  });
+
+  it('kreator z #url=<adres> (bez zapytania): audyt nie startuje, pasek czysty', async () => {
+    setConsent(true);
+    window.history.pushState({}, '', `/audyt-360/#url=${ENC}`);
+    await renderWizard();
+    expect(leaks(window.location.href)).toEqual([]);
+    expect(runAudit).not.toHaveBeenCalled();
+    expect(named('audit_start')).toHaveLength(0);
   });
 });
