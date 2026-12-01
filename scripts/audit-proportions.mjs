@@ -13,7 +13,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import puppeteer from 'puppeteer';
 import { createProdSafe } from './lib/prod-safe.mjs';
-import { evaluate, applyPageErrors, exitCode, CARD_PHOTO_SELECTOR } from './lib/proportions.mjs';
+import { evaluate, applyPageErrors, exitCode } from './lib/proportions.mjs';
+import { measureCards } from './lib/proportions-browser.mjs';
 
 const DIST = path.resolve(process.argv[2] || 'dist');
 const VPS = [
@@ -128,25 +129,8 @@ try {
     const row = { vp: vp.name, error: null, cardRatios: [], cardSrc: null, hero: null };
     try {
       await page.goto(ORIGIN + '/portfolio/', { waitUntil: 'networkidle2', timeout: 45000 });
-      await page.waitForSelector(CARD_PHOTO_SELECTOR, { timeout: 20000 });
-      await sleep(1000);
-      const cards = await page.evaluate(
-        (sel) =>
-          [...document.querySelectorAll(sel)]
-            .filter((i) => i.getAttribute('aria-hidden') !== 'true')
-            .map((i) => {
-              const f = i.parentElement.getBoundingClientRect();
-              const a =
-                i.closest('a') ||
-                i.closest('div').parentElement.querySelector('a[href^="/portfolio/"]');
-              return {
-                ratio: f.width / f.height,
-                src: i.currentSrc || i.src,
-                href: a && a.getAttribute('href'),
-              };
-            }),
-        CARD_PHOTO_SELECTOR,
-      );
+      // MIX-2533: wait + measure live in scripts/lib/proportions-browser.mjs (driven in real Chrome by a test).
+      const cards = await measureCards(page, { timeout: 20000, settleMs: 1000 });
       row.cardRatios = cards.map((c) => c.ratio);
       const first = cards.find((c) => c.href);
       row.cardSrc = first ? first.src : null;
