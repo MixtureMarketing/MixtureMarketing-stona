@@ -15,6 +15,13 @@
  *   --concurrency=6         równoległe konteksty
  *   --paths=/a/,/b/         konkretne ścieżki zamiast sitemapy
  *   --out=<dir>             katalog na raport (report.md, results.json) i zrzuty ekranu
+ *   --wyslij-testowo        (MIX-2554) TYLKO alias Preview dev.mixturemarketing-stona.pages.dev: lejek
+ *                           `wycena` klika końcowe „Wyślij i umów rozmowę” z prawdziwym Turnstile
+ *                           (Preview ma sekret testowy, MIX-1934: lead nie trafia do CRM, odpowiedź
+ *                           z nagłówkiem X-MM-Turnstile-Test: 1), mierzy czas do stanu wyniku i długie
+ *                           zadania, zapisuje ślad wydajności. Inny host = odmowa (kod 2).
+ *   CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET  nagłówki Cloudflare Access (token usługi) — dodawane
+ *                           wyłącznie do żądań na alias Preview dev (nigdy produkcja, nigdy strony trzecie).
  *   E2E_CONSOLE=1           wypisuj konsolę stron (debug)
  *
  * Kod wyjścia: 0 = brak ✗, 1 = są błędy (szczegóły + zrzuty w --out), 2 = awaria skryptu.
@@ -61,6 +68,24 @@ const FUNNEL_FILTER = flags.funnels ? new RegExp(flags.funnels) : null;
 const VIEWPORT_NAMES = (flags.viewports || 'desktop,mobile').split(',');
 const GLOBAL_MODE = flags.global || 'sample';
 
+// MIX-2554: tryb końcowej wysyłki z testowym Turnstile — wyłącznie alias Preview gałęzi dev.
+const TEST_SUBMIT_HOST = 'dev.mixturemarketing-stona.pages.dev';
+const ON_TEST_HOST = new URL(BASE).hostname === TEST_SUBMIT_HOST;
+const SUBMIT_TEST = flags['wyslij-testowo'] === 'true';
+if (SUBMIT_TEST && !ON_TEST_HOST) {
+  console.error(`--wyslij-testowo: odmowa, host ${new URL(BASE).hostname} ≠ ${TEST_SUBMIT_HOST}`);
+  process.exit(2);
+}
+// Ścieżki POST przepuszczane w trybie wysyłki (wyłącznie na BASE_ORIGIN aliasu dev).
+const SUBMIT_POST_PATHS = new Set(['/api/estimation/public-quote', '/api/estimation/public-preview']);
+const ACCESS_HEADERS =
+  ON_TEST_HOST && process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET
+    ? {
+        'cf-access-client-id': process.env.CF_ACCESS_CLIENT_ID,
+        'cf-access-client-secret': process.env.CF_ACCESS_CLIENT_SECRET,
+      }
+    : null;
+
 const VIEWPORTS = {
   desktop: {
     viewport: { width: 1366, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
@@ -95,7 +120,7 @@ const BLOCKED_HOSTS = [
 const safe = createProdSafe(BASE);
 const safetyLog = { aborted: 0, mocked: 0, abortedNonGet: [] };
 
-function verdict(req, mockContact) {
+function verdict(req, mockContact, realSubmit = false) {
   let url;
   try {
     url = new URL(req.url());
@@ -103,14 +128,35 @@ function verdict(req, mockContact) {
     return 'abort';
   }
   if (url.protocol === 'data:' || url.protocol === 'blob:') return 'allow';
+  // MIX-2554: prawdziwy Turnstile tylko w sesji wysyłki na aliasie dev (sekret testowy).
+  if (realSubmit && ON_TEST_HOST && /(^|\.)challenges\.cloudflare\.com$/i.test(url.hostname))
+    return 'allow';
   if (BLOCKED_HOSTS.some((r) => r.test(url.hostname))) return 'block-3p';
   if (req.resourceType() === 'ping') return 'block-3p'; // sendBeacon / <a ping>
   if (!ALLOWED_METHODS.has(req.method())) {
     if (mockContact && url.origin === BASE_ORIGIN && url.pathname === '/api/contact-submit')
       return 'mock';
+    if (
+      realSubmit &&
+      ON_TEST_HOST &&
+      url.origin === BASE_ORIGIN &&
+      SUBMIT_POST_PATHS.has(url.pathname)
+    )
+      return 'allow-post';
     return 'abort';
   }
   return 'allow';
+}
+
+/** Nagłówki Access tylko dla żądań na alias dev (BASE_ORIGIN); reszta bez zmian. */
+function continueOverrides(req) {
+  if (!ACCESS_HEADERS) return undefined;
+  try {
+    if (new URL(req.url()).origin !== BASE_ORIGIN) return undefined;
+  } catch {
+    return undefined;
+  }
+  return { headers: { ...req.headers(), ...ACCESS_HEADERS } };
 }
 
 // Zablokowane przez moduł wspólny (analityka): liczymy jak dawne 'block-3p'.
@@ -124,8 +170,13 @@ async function installSafety(page, session, userAgent) {
     userAgent,
     onBlocked: (req) => onAnalyticsBlocked(req, session),
     handler: (req) => {
-      const v = verdict(req, session.mockContact);
-      if (v === 'allow') return req.continue().catch(() => {});
+      const v = verdict(req, session.mockContact, session.realSubmit);
+      if (v === 'allow-post') {
+        const p = new URL(req.url()).pathname;
+        if (p === '/api/estimation/public-quote') session.quotePosts.push(p);
+        return req.continue(continueOverrides(req)).catch(() => {});
+      }
+      if (v === 'allow') return req.continue(continueOverrides(req)).catch(() => {});
       if (v === 'mock') {
         safetyLog.mocked++;
         let action = '?';
@@ -415,6 +466,8 @@ async function newSession(browser, vpName, opts = {}) {
     vpName,
     isMobile: vp.viewport.isMobile,
     mockContact: !!opts.mockContact,
+    realSubmit: !!opts.realSubmit && ON_TEST_HOST,
+    quotePosts: [],
     mocks: [],
     abortedNonGet: [],
     beacons: [],
@@ -424,7 +477,7 @@ async function newSession(browser, vpName, opts = {}) {
   await page.setViewport(vp.viewport);
   await installSafety(page, session, vp.ua(CHROME_MAJOR)); // UA z dopiskiem MixtureE2E/1 + blokada
   await page.evaluateOnNewDocument(pageHelpers);
-  await page.evaluateOnNewDocument(fakeTurnstile);
+  if (!session.realSubmit) await page.evaluateOnNewDocument(fakeTurnstile);
   page.on('pageerror', (e) => session.errors.push(`pageerror: ${String(e.message || e)}`));
   page.on('console', (m) => {
     if (process.env.E2E_CONSOLE) console.log(`    [console:${vpName}] ${m.text().slice(0, 300)}`);
@@ -1578,6 +1631,8 @@ async function contactPageFunnel(s, step) {
 }
 
 // ---- lejek: /wycena/ (PublicCalculator)
+// Przycisk końcowy: „Poznaj widełki” albo (VITE_MM_LEAD_CONFIG, MIX-1813) „Wyślij i umów rozmowę”.
+const WYCENA_FINAL_RE = /Poznaj widełki|Wyślij i umów rozmowę/;
 async function wycenaFunnel(s, step) {
   await openUrl(s, `${BASE}/wycena/`);
   const steps = [];
@@ -1608,16 +1663,18 @@ async function wycenaFunnel(s, step) {
     '„Poznaj widełki” bez odpowiedzi → walidacja (bez żądania)',
     'błąd + powrót do kroku z pierwszym błędem + fokus',
     async () => {
-      const b = await findEl(s, 'button', /Poznaj widełki/);
-      if (!b) throw new StepFail('brak „Poznaj widełki”');
+      const b = await findEl(s, 'button', WYCENA_FINAL_RE);
+      if (!b) throw new StepFail('brak „Poznaj widełki” / „Wyślij i umów rozmowę”');
       await realClick(s, b);
       const t = await expectVisibleText(s, /Uzupełnij, żeby poznać widełki/, { timeout: 3000 });
       const info = await ev(s, () => ({
         step: (document.body.innerText.match(/Krok (\d+) z (\d+)/) || [])[0],
         focus: window.__e2e.describe(document.activeElement),
       }));
-      if (s.abortedNonGet.length)
-        throw new StepFail(`walidacja przepuściła żądanie: ${s.abortedNonGet[0]}`);
+      if (s.abortedNonGet.length || s.quotePosts.length)
+        throw new StepFail(
+          `walidacja przepuściła żądanie: ${s.abortedNonGet[0] || s.quotePosts[0]}`,
+        );
       return `${t.slice(0, 60)} | ${info.step} | fokus: ${info.focus}`;
     },
   );
@@ -1665,17 +1722,150 @@ async function wycenaFunnel(s, step) {
     async () => {
       const email = await s.page.$('#calc-email');
       await typeInto(s, email, 'to-nie-jest-email');
-      const b = await findEl(s, 'button', /Poznaj widełki/);
+      const b = await findEl(s, 'button', WYCENA_FINAL_RE);
       await realClick(s, b);
       await sleep(500);
-      if (s.abortedNonGet.length)
-        throw new StepFail(`niepoprawny e-mail przepuszczony do API: ${s.abortedNonGet[0]}`);
+      if (s.abortedNonGet.length || s.quotePosts.length)
+        throw new StepFail(
+          `niepoprawny e-mail przepuszczony do API: ${s.abortedNonGet[0] || s.quotePosts[0]}`,
+        );
       const err = await ev(s, () => {
         const e = document.getElementById('calc-email-err');
         return e && window.__e2e.rendered(e) ? e.innerText : null;
       });
       if (!err) throw new StepFail('brak widocznego błędu e-maila');
       return err;
+    },
+  );
+  if (s.realSubmit) await wycenaSubmitSteps(s, step);
+}
+
+// MIX-2554 (K1, K3): końcowe „Wyślij i umów rozmowę” na aliasie dev z testowym Turnstile.
+// Pomiar w stronie: od zdarzenia kliknięcia do wyrenderowanego stanu wyniku (2× rAF = klatka
+// namalowana) i suma długich zadań (PerformanceObserver longtask) w tym oknie + 500 ms.
+async function wycenaSubmitSteps(s, step) {
+  const metrics = { viewport: s.vpName, base: BASE };
+  await step(
+    'poprawny e-mail → „Wyślij i umów rozmowę”',
+    `POST public-quote 200, nagłówek X-MM-Turnstile-Test: 1`,
+    async () => {
+      const email = await s.page.$('#calc-email');
+      await typeInto(s, email, 'e2e-mix1817@example.com');
+      const b = await findEl(s, 'button', /^Wyślij i umów rozmowę$/);
+      if (!b) {
+        const other = await findEl(s, 'button', /Poznaj widełki/, null, 500);
+        throw new StepFail(
+          other
+            ? 'przycisk „Poznaj widełki” zamiast „Wyślij i umów rozmowę” (VITE_MM_LEAD_CONFIG wyłączony w tej budowie)'
+            : 'brak przycisku „Wyślij i umów rozmowę”',
+        );
+      }
+      await ev(s, () => {
+        window.__mm1817 = { click: null, lt: [] };
+        try {
+          new PerformanceObserver((l) => {
+            for (const e of l.getEntries())
+              window.__mm1817.lt.push({ start: e.startTime, dur: e.duration });
+          }).observe({ type: 'longtask', buffered: false });
+        } catch {
+          window.__mm1817.noObserver = true;
+        }
+        document.addEventListener(
+          'click',
+          (e) => {
+            if (window.__mm1817.click === null) window.__mm1817.click = e.timeStamp;
+          },
+          { capture: true },
+        );
+      });
+      const tracePath = path.join(OUT, `trace-wycena-${s.vpName}.json`);
+      await s.page.tracing.start({ path: tracePath, screenshots: false });
+      metrics.trace = path.basename(tracePath);
+      const respP = s.page.waitForResponse(
+        (r) =>
+          r.request().method() === 'POST' &&
+          new URL(r.url()).pathname === '/api/estimation/public-quote',
+        { timeout: 45000 },
+      );
+      await realClick(s, b);
+      let resp;
+      try {
+        resp = await respP;
+      } catch (e) {
+        await s.page.tracing.stop().catch(() => {});
+        throw new StepFail(`brak odpowiedzi POST public-quote: ${e.message}`);
+      }
+      const h = resp.headers();
+      metrics.status = resp.status();
+      metrics.testHeader = h['x-mm-turnstile-test'] ?? null;
+      s.__trace = true;
+      if (resp.status() !== 200 || metrics.testHeader !== '1') {
+        await s.page.tracing.stop().catch(() => {});
+        s.__trace = false;
+        let body = '';
+        try {
+          body = (await resp.text()).slice(0, 160);
+        } catch {
+          /* ignore */
+        }
+        throw new StepFail(
+          `HTTP ${resp.status()}, X-MM-Turnstile-Test=${metrics.testHeader ?? 'brak'} ${body}`,
+        );
+      }
+      return `HTTP ${metrics.status}, X-MM-Turnstile-Test: ${metrics.testHeader}`;
+    },
+  );
+  await step(
+    'stan wyniku (podziękowanie) wyrenderowany',
+    '[data-testid=calc-result] widoczny; klatka ≤ 3 s; długie zadania ≤ 200 ms łącznie',
+    async () => {
+      try {
+        await s.page.waitForFunction(
+          () => {
+            const el = document.querySelector('[data-testid="calc-result"]');
+            return !!el && window.__e2e.rendered(el);
+          },
+          { timeout: 20000, polling: 'raf' },
+        );
+        const m = await ev(
+          s,
+          () =>
+            new Promise((res) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  const painted = performance.now();
+                  setTimeout(() => {
+                    const d = window.__mm1817;
+                    const end = painted + 500;
+                    const lt = d.lt.filter((e) => e.start >= d.click && e.start <= end);
+                    const el = document.querySelector('[data-testid="calc-result"]');
+                    res({
+                      frameMs: Math.round(painted - d.click),
+                      longTasks: lt.length,
+                      longTasksMs: Math.round(lt.reduce((a, e) => a + e.dur, 0)),
+                      blockingMs: Math.round(lt.reduce((a, e) => a + Math.max(0, e.dur - 50), 0)),
+                      maxTaskMs: Math.round(Math.max(0, ...lt.map((e) => e.dur))),
+                      noObserver: !!d.noObserver,
+                      heading: (el.querySelector('h2')?.innerText || '').slice(0, 80),
+                    });
+                  }, 500);
+                }),
+              ),
+            ),
+        );
+        Object.assign(metrics, m);
+      } finally {
+        if (s.__trace) await s.page.tracing.stop().catch(() => {});
+        metrics.quotePosts = s.quotePosts.length;
+        await fs.writeFile(
+          path.join(OUT, `wycena-wysylka-${s.vpName}.json`),
+          JSON.stringify(metrics, null, 2),
+        );
+      }
+      const msg = `klatka ${metrics.frameMs} ms; długie zadania ${metrics.longTasks} szt., ${metrics.longTasksMs} ms (blokujące ${metrics.blockingMs} ms, max ${metrics.maxTaskMs} ms); „${metrics.heading}”`;
+      if (metrics.noObserver) throw warnStep(`brak PerformanceObserver longtask; ${msg}`);
+      if (metrics.frameMs > 3000 || metrics.longTasksMs > 200) throw warnStep(`próg K3: ${msg}`);
+      return msg;
     },
   );
 }
@@ -2056,7 +2246,7 @@ async function runFunnels(browser) {
         mockContact: true,
       });
     add(vp, 'contact-page', contactPageFunnel, { mockContact: true });
-    add(vp, 'wycena', wycenaFunnel);
+    add(vp, 'wycena', wycenaFunnel, { realSubmit: SUBMIT_TEST });
     add(vp, 'audyt-360', auditFunnel);
     for (const v of ['accept', 'reject', 'settings'])
       add(vp, `cookies-${v}`, (s, st) => cookieFunnel(s, st, v));
