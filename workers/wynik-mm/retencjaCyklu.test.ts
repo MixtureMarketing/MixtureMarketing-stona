@@ -113,8 +113,7 @@ function lead(db: Db, dni: number) {
 }
 const wiersz = (db: Db, id: string) =>
   db.prepare('SELECT website, source_url FROM leads WHERE id = ?').get(id) as
-    | { website: string | null; source_url: string | null }
-    | undefined;
+    { website: string | null; source_url: string | null } | undefined;
 
 /** Środowisko Workera: KV w pamięci, SQLite z dwoma leadami (adres 91 dni, lead 13 miesięcy). */
 function srodowisko(over: Record<string, unknown> = {}) {
@@ -138,7 +137,8 @@ describe('retencjaCyklu: bramka AUDIT_RETENCJA_KASUJ (ta sama co endpoint)', () 
     expect(w.wykonano).toBe(true);
     if (!w.wykonano) return;
     expect(w.wynik.tryb).toBe('proba');
-    expect(w.wynik.adresy).toMatchObject({ do_usuniecia: 1, usuniete: 0 });
+    // Próba: lead 13-miesięczny nie jest usuwany, więc jego przeterminowany adres też jest liczony.
+    expect(w.wynik.adresy).toMatchObject({ do_usuniecia: 2, usuniete: 0 });
     expect(w.wynik.leady).toMatchObject({ do_usuniecia: 1, usuniete: 0 });
     expect(wiersz(db, adresId)).toEqual({ website: ADRES, source_url: ADRES });
     expect(wiersz(db, staryId)).toBeDefined();

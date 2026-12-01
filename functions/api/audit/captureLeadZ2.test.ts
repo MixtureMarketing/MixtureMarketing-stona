@@ -475,11 +475,17 @@ describe('capture-lead → retencja adresu strony (MIX-2498, Z14)', () => {
     expect(details.audyt).toBeTruthy();
     expect(String(przed.details)).not.toContain('sklep-z14');
 
-    const w89 = await wykonajRetencje(env as never, { proba: false, teraz: TERAZ + 89 * 86_400_000 });
+    const w89 = await wykonajRetencje(env as never, {
+      proba: false,
+      teraz: TERAZ + 89 * 86_400_000,
+    });
     expect(w89.adresy.usuniete).toBe(0);
     expect(String(caly()[0].website)).toContain('sklep-z14.pl');
 
-    const w91 = await wykonajRetencje(env as never, { proba: false, teraz: TERAZ + 91 * 86_400_000 });
+    const w91 = await wykonajRetencje(env as never, {
+      proba: false,
+      teraz: TERAZ + 91 * 86_400_000,
+    });
     expect(w91.adresy.usuniete).toBe(1);
     const [po] = caly();
     expect(JSON.stringify(po)).not.toContain('sklep-z14');

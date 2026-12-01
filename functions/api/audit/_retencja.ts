@@ -185,7 +185,9 @@ async function retencjaLeadow(env: RetencjaEnv, teraz: number, proba: boolean) {
 
 /** Baza bez migracji 0011 (kolumna `website_retain_until`): reguła adresu nie ma czego sprawdzać. */
 const brakKolumnyTerminu = (e: unknown) =>
-  e instanceof Error && /no such column/i.test(e.message) && e.message.includes('website_retain_until');
+  e instanceof Error &&
+  /no such column/i.test(e.message) &&
+  e.message.includes('website_retain_until');
 
 async function retencjaAdresow(env: RetencjaEnv, teraz: number, proba: boolean) {
   const prog = new Date(teraz).toISOString();

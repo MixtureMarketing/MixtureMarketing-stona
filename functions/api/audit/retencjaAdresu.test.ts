@@ -177,7 +177,8 @@ describe('retencja adresu strony: granica 89/90/91 dni (website_retain_until)', 
     const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
     expect(w.adresy.id.sort()).toEqual([tylkoWebsite, tylkoZrodlo].sort());
     expect(w.adresy.id).not.toContain(pusty);
-    for (const id of [tylkoWebsite, tylkoZrodlo, pusty]) expect(adres(db, id)).toEqual([null, null]);
+    for (const id of [tylkoWebsite, tylkoZrodlo, pusty])
+      expect(adres(db, id)).toEqual([null, null]);
     // Drugi przebieg nie ma już nic do zrobienia.
     const w2 = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
     expect(w2.adresy.do_usuniecia).toBe(0);
@@ -271,7 +272,9 @@ describe('retencja adresu: tryb próbny, paczki, limit, log', () => {
     const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
     expect(w.adresy.usuniete).toBe(120);
     const n = db
-      .prepare('SELECT count(*) AS n FROM leads WHERE website IS NOT NULL OR source_url IS NOT NULL')
+      .prepare(
+        'SELECT count(*) AS n FROM leads WHERE website IS NOT NULL OR source_url IS NOT NULL',
+      )
       .get() as { n: number };
     expect(n.n).toBe(0);
     expect((db.prepare('SELECT count(*) AS n FROM leads').get() as { n: number }).n).toBe(120);
@@ -281,6 +284,7 @@ describe('retencja adresu: tryb próbny, paczki, limit, log', () => {
     const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
     for (let i = 0; i < MAKS_ADRESOW + 2; i++) lead(db, { zapis: dniTemu(100) });
     const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(MAKS_ADRESOW).toBe(500);
     expect(w.adresy.usuniete).toBe(MAKS_ADRESOW);
     const w2 = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
     expect(w2.adresy.usuniete).toBe(2);
@@ -292,10 +296,18 @@ describe('retencja adresu: tryb próbny, paczki, limit, log', () => {
     lead(db, { zapis: dniTemu(400) }); // lead 13 miesięcy: reguła 12 miesięcy
     const proba = await wykonajRetencje({ DB } as never, { proba: true, teraz: TERAZ });
     const kas = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
-    expect(proba.adresy.do_usuniecia).toBe(1);
+    // W próbie lead 13-miesięczny jeszcze jest, więc jego przeterminowany adres też jest kandydatem.
+    expect(proba.adresy.do_usuniecia).toBe(2);
     expect(kas.leady.usuniete).toBe(1);
     const wszystko = [JSON.stringify(proba), JSON.stringify(kas), ...logi].join('\n');
-    for (const zakazane of ['firma-z14', 'jan.kowalski', '@', '600 100 200', 'sklep-z14', 'oferta']) {
+    for (const zakazane of [
+      'firma-z14',
+      'jan.kowalski',
+      '@',
+      '600 100 200',
+      'sklep-z14',
+      'oferta',
+    ]) {
       expect(wszystko).not.toContain(zakazane);
     }
     expect(logi.filter((l) => l.startsWith('[audyt:retencja] {')).length).toBe(2);

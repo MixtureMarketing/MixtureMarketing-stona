@@ -80,11 +80,7 @@ function kvZOpcjami() {
   const kv = createFakeKV();
   const zapisy: Zapis[] = [];
   const { put } = kv;
-  (kv as { put: unknown }).put = async (
-    k: string,
-    v: string,
-    o?: { expirationTtl?: number },
-  ) => {
+  (kv as { put: unknown }).put = async (k: string, v: string, o?: { expirationTtl?: number }) => {
     zapisy.push({ klucz: k, wartosc: String(v), opcje: o });
     return put(k, v);
   };
@@ -124,7 +120,8 @@ describe('KV z adresem strony: najwyżej 24 h (MIX-2498, Z14)', () => {
     expect(adresowe.some((z) => z.klucz.startsWith(AUDIT_CACHE_PREFIX))).toBe(true);
     expect(adresowe.some((z) => z.klucz.startsWith(SZCZEGOLY_PREFIX))).toBe(true);
     expect(adresowe.some((z) => z.klucz === `gate:audit-run:host:${HOST}`)).toBe(true);
-    for (const z of adresowe) expect(ttlDoby(z), `${z.klucz} ${JSON.stringify(z.opcje)}`).toBe(true);
+    for (const z of adresowe)
+      expect(ttlDoby(z), `${z.klucz} ${JSON.stringify(z.opcje)}`).toBe(true);
     // Cache wyniku i szczegóły: dokładnie doba (nie krócej niż obiecane 24 h dla e-maila).
     const cache = adresowe.find((z) => z.klucz.startsWith(AUDIT_CACHE_PREFIX));
     expect(cache?.opcje).toEqual({ expirationTtl: DOBA_S });
@@ -152,7 +149,7 @@ describe('KV z adresem strony: najwyżej 24 h (MIX-2498, Z14)', () => {
   it('(+) zapiszSzczegoly: TTL = SZCZEGOLY_TTL_S ≤ 86400 na ścieżce zapisu', async () => {
     expect(SZCZEGOLY_TTL_S).toBeLessThanOrEqual(DOBA_S);
     const { kv, zapisy } = kvZOpcjami();
-    await zapiszSzczegoly(kv, 'a'.repeat(64), { client: { url: URL_AUDYTU } });
+    await zapiszSzczegoly(kv as never, 'a'.repeat(64), { client: { url: URL_AUDYTU } });
     expect(zapisy).toHaveLength(1);
     expect(zapisy[0].wartosc).toContain(HOST);
     expect(zapisy[0].opcje).toEqual({ expirationTtl: SZCZEGOLY_TTL_S });
@@ -161,8 +158,8 @@ describe('KV z adresem strony: najwyżej 24 h (MIX-2498, Z14)', () => {
 
   it('(−) recordPsiDiag: ślad (7 dni) bez adresu strony, także przy błędzie', async () => {
     const { kv, zapisy } = kvZOpcjami();
-    await recordPsiDiag(kv, { ok: true, czas_ms: 1200 });
-    await recordPsiDiag(kv, { ok: false, status: 500, reason: 'inny', czas_ms: 900 });
+    await recordPsiDiag(kv as never, { ok: true, czas_ms: 1200 });
+    await recordPsiDiag(kv as never, { ok: false, status: 500, reason: 'inny', czas_ms: 900 });
     expect(zapisy.map((z) => z.klucz).sort()).toEqual([PSI_DIAG_KEY, PSI_DIAG_OK_KEY].sort());
     for (const z of zapisy) expect(z.wartosc).not.toMatch(/https?:|\.pl/);
   });
