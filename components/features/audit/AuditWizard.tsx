@@ -1,7 +1,12 @@
 import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { Zap } from 'lucide-react';
-import { auditService, AuditResult, type AuditOgolny } from '../../../services/auditService';
+import {
+  auditService,
+  AuditResult,
+  type AuditOgolny,
+  type KrokAudytu,
+} from '../../../services/auditService';
 import AuditInputStep from './AuditInputStep';
 import AuditEmailGateStep from './AuditEmailGateStep';
 import AuditWynikOgolny from './AuditWynikOgolny';
@@ -27,6 +32,8 @@ import {
 
 // --- COMPONENTS (Lazy Loaded) ---
 const AuditProgress = lazy(() => import('./steps/AuditProgress'));
+// MIX-2449 (Z7): E2 za flagą — kroki ze strumienia run_audit, bez animacji na czas.
+const AuditPostep = lazy(() => import('./steps/AuditPostep'));
 const AuditDashboard = lazy(() => import('./steps/AuditDashboard'));
 
 // EMAIL_GATE + RESULT: dawny kreator (flaga wył.). OGOLNY (E3a + E4) + SZCZEGOLY (E3b): audyt
@@ -63,6 +70,8 @@ const AuditWizard: React.FC = () => {
   // MIX-2447: run_audit oddaje tylko wynik ogólny + audit_id; szczegóły (AuditResult) przychodzą
   // dopiero z capture-lead po e-mailu.
   const [result, setResult] = useState<AuditOgolny | null>(null);
+  // MIX-2449 (Z7): ukończone kroki pomiaru w kolejności nadejścia ze strumienia (tylko flaga wł.).
+  const [kroki, setKroki] = useState<KrokAudytu[]>([]);
   const [szczegoly, setSzczegoly] = useState<AuditResult | null>(null);
   const [telefon, setTelefon] = useState('');
   // P4: zgoda marketingowa domyślnie NIEzaznaczona.
@@ -95,13 +104,21 @@ const AuditWizard: React.FC = () => {
   const startScanning = React.useCallback(
     async (targetUrl: string) => {
       setError(null);
+      setKroki([]);
       // Turnstile jest jednorazowy: osobny token na audyt (gotowy z tła albo świeży) i osobny
       // (getToken robi reset) na wysyłkę raportu. Brak tokenu = serwer odmówi (403), UI pokaże błąd.
       const captchaToken = await tokenPrefetch().take();
       if (!captchaToken) console.error('audit turnstile failed: brak tokenu');
       try {
-        const data = await auditService.runAudit(targetUrl, companyName, captchaToken);
+        // Flaga wł.: strumień postępu — każdy ukończony krok trafia na E2 od razu, a wynik
+        // ogólny przełącza na E3a bez czekania na animację (MIX-2449).
+        const data = naZywo
+          ? await auditService.runAudit(targetUrl, companyName, captchaToken, (k) =>
+              setKroki((prev) => [...prev, k]),
+            )
+          : await auditService.runAudit(targetUrl, companyName, captchaToken);
         setResult(data);
+        if (naZywo) setStep('OGOLNY');
       } catch (err) {
         console.error(err);
         // Status i komunikat serwera (AuditError): 429 z bramki MIX-1324 niesie własny
@@ -110,7 +127,7 @@ const AuditWizard: React.FC = () => {
         setStep('INPUT');
       }
     },
-    [companyName, tokenPrefetch],
+    [companyName, tokenPrefetch, naZywo],
   );
 
   useEffect(() => {
@@ -266,13 +283,15 @@ const AuditWizard: React.FC = () => {
     void sendReport(result, email, true);
   };
 
+  // Tylko dawny kreator (flaga wył.): animacja AuditProgress kończy się bramką e-mail.
   const handleAnimationComplete = () => {
-    if (result) setStep(naZywo ? 'OGOLNY' : 'EMAIL_GATE');
+    if (result) setStep('EMAIL_GATE');
   };
 
   const reset = () => {
     setStep('INPUT');
     setResult(null);
+    setKroki([]);
     setSzczegoly(null);
     setBladE4(null);
     setZgoda(false);
@@ -333,7 +352,13 @@ const AuditWizard: React.FC = () => {
             />
           )}
 
-          {step === 'SCANNING' && (
+          {step === 'SCANNING' && naZywo && (
+            <Suspense fallback={null}>
+              <AuditPostep targetUrl={url} kroki={kroki} />
+            </Suspense>
+          )}
+
+          {step === 'SCANNING' && !naZywo && (
             <AuditProgress
               targetUrl={url}
               onComplete={handleAnimationComplete}

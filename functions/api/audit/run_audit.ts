@@ -29,6 +29,10 @@
  * bezpieczeństwa) leży 24 h w KV pod `audyt:szczegoly:<audit_id>` i wydaje go `capture-lead` po
  * e-mailu i Turnstile. Dotyczy każdej drogi sukcesu: pomiar, trafienie w cache i wynik z cache
  * przy awarii PSI. Cache wyniku pod kluczem z adresu (_shared/auditCache v9) działa jak dotąd.
+ * MIX-2449 (Z7, E2): przy fladze AUDIT_NA_ZYWO=1 i `Accept: application/x-ndjson` odpowiedź to
+ * strumień NDJSON (`strumienPostepu`): linia na każdy ukończony krok (pre_psi, html, psi, maps,
+ * score) w kolejności ukończenia, potem jedna linia końcowa (wynik ogólny Z2 albo błąd). Odmowy
+ * bramki (400/403/429/503) zapadają przed strumieniem, jako zwykły JSON.
  */
 
 import { safeHttpUrl } from '../_shared/security';
@@ -43,6 +47,7 @@ import {
   assertPublicUrl,
   assertUrlShape,
   ownHostsFor,
+  type OwnHostList,
 } from '../_shared/publicUrl';
 // MIX-2448 (Z8): klient PSI i pomiar strony (scrape + wynik) leżą we wspólnych modułach, tych
 // samych, których używa dobowy pomiar naszej strony (workers/wynik-mm). Reeksporty niżej
@@ -127,6 +132,8 @@ interface Env {
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
+  // MIX-2449: zegar strumienia postępu (elapsed_ms liczone od wejścia żądania).
+  const t0 = Date.now();
 
   try {
     // A7 (MIX-2409, MIX-2424): pełna lista własnych hostów (OWN_HOSTS + plik w paczce +
@@ -227,97 +234,36 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       prePsiTimeout,
     );
     if (pre) return pre;
-    if (trafienie) return wydajWynikOgolny(env, trafienie, { source: 'cache' });
+    const przedPsiMs = Date.now() - t0;
+    const pomiarArgs: PomiarArgs = {
+      context,
+      env,
+      normalizedUrl,
+      ownHosts,
+      placeId,
+      companyName,
+      cacheKey,
+    };
 
-    // Silnik rownolegly: scrape + PSI + Places. allSettled: awaria jednego źródła
-    // (DNS/TLS/403 od WAF przy scrape, timeout Places) nie zabija całego audytu —
-    // wcześniej Promise.all odrzucał wynik, choć kosztowny pomiar PSI się udał.
-    // Ostatnia odmowa PSI (status + kod Google) — dla trwałego śladu w KV (MIX-2198).
-    // Czas pomiaru PSI mierzony osobno (allSettled czeka też na scrape i Places) — MIX-2386.
-    const psiFail: PsiFail = {};
-    const psiStart = Date.now();
-    const [scrapeRes, psiRes, placesRes] = await Promise.allSettled([
-      scrapePage(normalizedUrl, bramkaPubliczna(ownHosts), env.AUDIT_SPRAWDZ_HTTP === '1'),
-      fetchPSI(normalizedUrl, env.GOOGLE_BACKEND_KEY, psiFail).finally(() => {
-        psiFail.czas_ms = Date.now() - psiStart;
-      }),
-      fetchPlaces(placeId, companyName, env.GOOGLE_BACKEND_KEY),
-    ]);
-
-    const unavailable: Source[] = [];
-    let pageContent: ScrapeResult | null = null;
-    if (scrapeRes.status === 'fulfilled') pageContent = scrapeRes.value;
-    else {
-      unavailable.push('scrape');
-      console.error('[run_audit] scrape:', errText(scrapeRes.reason));
+    // MIX-2449 (Z7, E2): strumień postępu NDJSON tylko przy fladze AUDIT_NA_ZYWO=1 i prośbie
+    // klienta (`Accept: application/x-ndjson`). Odmowy (400/403/429/503 przed PSI) zapadły
+    // wyżej, zanim strumień ruszył; w strumieniu porażka = ostatnia linia błędu. Inni klienci
+    // (i flaga wyłączona) dostają jeden JSON jak dotąd.
+    if (!audytNaZywoWlaczony(env) || !chceStrumienia(request)) {
+      if (trafienie) return wydajWynikOgolny(env, trafienie, { source: 'cache' });
+      const w = await zmierz(pomiarArgs);
+      return w.ok ? wydajWynikOgolny(env, w.pelny, w.extra) : json(w.body, w.status);
     }
-    let placesData: any = null;
-    if (placesRes.status === 'fulfilled') placesData = placesRes.value;
-    else {
-      unavailable.push('reputation');
-      console.error('[run_audit] places:', errText(placesRes.reason));
-    }
-    const psiData = psiRes.status === 'fulfilled' ? psiRes.value : null;
-    if (psiRes.status === 'rejected') {
-      const r = psiRes.reason;
-      // DOMException z AbortSignal.timeout nie zawsze jest instanceof Error — patrzymy na nazwę.
-      const timeout = (r as { name?: unknown } | null)?.name === 'TimeoutError';
-      console.error(
-        '[run_audit] psi:',
-        timeout ? `przekroczony limit ${TIMEOUTS_MS.psi / 1000} s` : errText(r),
-      );
-    }
-
-    // Trwały ślad ostatniego błędu / sukcesu PSI w KV (MIX-2198). Tylko pola z zamkniętych
-    // list (status, kod Google, czas) — bez klucza, adresu strony i treści odpowiedzi.
-    // fail-open + waitUntil: błąd KV nie zmienia odpowiedzi audytu.
-    const diag = recordPsiDiag(env.CACHE, psiOutcome(psiRes, psiFail)).catch(() => false);
-    if (typeof context.waitUntil === 'function') context.waitUntil(diag);
-    else await diag;
-
-    // Bez pomiaru PSI nie ma uczciwego wyniku — fallbacki (LCP 2.5s, score 0)
-    // pokazywaly uzytkownikowi zmyslone liczby jako JEGO pomiar. Jedyny dopuszczalny
-    // zamiennik to PRAWDZIWY wcześniejszy wynik z cache (z jawnym oznaczeniem daty).
-    if (!psiData?.lighthouseResult) {
-      const stale = await kvGetJson<any>(env.CACHE, cacheKey);
-      if (stale?.client) {
-        return wydajWynikOgolny(env, stale, {
-          source: 'cache_stale',
-          stale: true,
-          notice: staleNotice(stale.client.generated_at),
-        });
-      }
-      return json(
-        {
-          status: 'error',
-          message:
-            'Pomiar wydajności (PageSpeed Insights) chwilowo niedostępny — spróbuj ponownie za minutę.',
-        },
-        503,
-      );
-    }
-
-    const auditResult = calculateScore({
-      url: normalizedUrl,
-      scrape: pageContent ?? emptyScrape(normalizedUrl),
-      scrapeOk: pageContent !== null,
-      performance: psiData,
-      reputation: placesData,
+    const cached = trafienie;
+    return strumienPostepu(t0, context, async (krok) => {
+      krok('pre_psi', 'ok', przedPsiMs);
+      if (cached) return { ok: true, cialo: await cialoWyniku(env, cached, { source: 'cache' }) };
+      const w = await zmierz(pomiarArgs, krok);
+      if (!w.ok) return w;
+      const cialo = await cialoWyniku(env, w.pelny, w.extra);
+      krok('score', 'ok');
+      return { ok: true, cialo };
     });
-    const partial = unavailable.length > 0;
-    if (partial) Object.assign(auditResult.client, { partial: true, unavailable });
-
-    // Cache 24h tylko pełnego wyniku — chwilowa awaria źródła nie może utknąć na dobę.
-    // fail-open + waitUntil: błąd/limit KV nie zamienia gotowego wyniku w 500.
-    if (!partial) {
-      const put = kvPut(env.CACHE, cacheKey, JSON.stringify(auditResult), {
-        expirationTtl: 86400,
-      });
-      if (typeof context.waitUntil === 'function') context.waitUntil(put);
-      else await put;
-    }
-
-    return wydajWynikOgolny(env, auditResult, partial ? { partial } : {});
   } catch (err: unknown) {
     return serverError(err, 'audit/run_audit', {
       message: 'Nie udało się przeprowadzić audytu. Spróbuj ponownie za chwilę.',
@@ -356,21 +302,263 @@ async function wydajWynikOgolny(
   // R2 (zasada ukrytej funkcji): flaga wyłączona = odpowiedź sprzed Z2 (pełny wynik, bez
   // audit_id, bez zapisu szczegółów w KV) — dawny kreator dalej robi PDF i wysyła go mailem.
   if (!audytNaZywoWlaczony(env)) return json({ status: 'success', ...extra, data: pelny });
-  const kv = env.CACHE;
+  return json(await cialoWyniku(env, pelny, extra));
+}
+
+/** Ciało sukcesu Z2 (wynik ogólny + nowy audit_id; pełny wynik zapisany w KV) — JSON i strumień. */
+async function cialoWyniku(
+  env: Pick<Env, 'CACHE'>,
+  pelny: unknown,
+  extra: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
   const auditId = nowyIdAudytu();
-  if (!(await zapiszSzczegoly(kv, auditId, pelny))) {
+  if (!(await zapiszSzczegoly(env.CACHE, auditId, pelny))) {
     console.error('[run_audit] szczegóły: zapis w KV nieudany');
   }
   const ogolny = wynikOgolny(pelny);
   // MIX-2448 (Z8): nasz wynik z dobowego pomiaru (KV, zapis: workers/wynik-mm) obok wyniku
-  // odwiedzającego. Tylko przy fladze (tu: po jej sprawdzeniu). Brak wpisu, zepsuty JSON albo
-  // błąd KV = brak `mm`, bez błędu i bez zmiany statusu. Zasada: ZASADA_POROWNANIA (_wynikMm.ts).
-  const mm = zastosujZasade(ZASADA_POROWNANIA, await czytajWynikMm(kv), ogolny.client.total_score);
-  return json({
-    status: 'success',
-    ...extra,
-    audit_id: auditId,
-    data: mm ? { ...ogolny, mm } : ogolny,
+  // odwiedzającego. Tylko przy fladze (wołane wyłącznie po jej sprawdzeniu: JSON i strumień).
+  // Brak wpisu, zepsuty JSON albo błąd KV = brak `mm`, bez błędu i bez zmiany statusu.
+  // Zasada: ZASADA_POROWNANIA (_wynikMm.ts).
+  const mm = zastosujZasade(
+    ZASADA_POROWNANIA,
+    await czytajWynikMm(env.CACHE),
+    ogolny.client.total_score,
+  );
+  return { status: 'success', ...extra, audit_id: auditId, data: mm ? { ...ogolny, mm } : ogolny };
+}
+
+// ---- MIX-2449 (Z7, E2): pomiar z krokami i strumień postępu NDJSON ----
+
+/** Typ treści strumienia postępu (jeden obiekt JSON na linię). */
+export const NDJSON_CONTENT_TYPE = 'application/x-ndjson; charset=utf-8';
+
+/**
+ * Kroki strumienia: kroki przed PSI (Turnstile, cache, DNS, liczniki), odczyt HTML, PSI,
+ * Mapy (Places) i wynik ogólny. Linie kroków idą w kolejności UKOŃCZENIA (kroki html, psi,
+ * maps biegną równolegle); `score` zawsze ostatni przed linią końcową.
+ */
+export type KrokId = 'pre_psi' | 'html' | 'psi' | 'maps' | 'score';
+/** ok = krok się udał; error = nie udał się; skipped = nie było czego szukać (Mapy bez firmy). */
+export type KrokStatus = 'ok' | 'error' | 'skipped';
+type Krok = (id: KrokId, status: KrokStatus, ms?: number) => void;
+
+/** Klient prosi o strumień postępu (kreator za flagą wysyła `Accept: application/x-ndjson`). */
+export function chceStrumienia(request: Request): boolean {
+  return /\bapplication\/x-ndjson\b/i.test(request.headers.get('Accept') ?? '');
+}
+
+interface PomiarArgs {
+  context: { waitUntil?: (p: Promise<unknown>) => void };
+  env: Env;
+  normalizedUrl: string;
+  ownHosts: OwnHostList;
+  placeId: string | undefined;
+  companyName: string | undefined;
+  cacheKey: string;
+}
+
+type Pomiar =
+  | { ok: true; pelny: any; extra: Record<string, unknown> }
+  | { ok: false; status: number; body: { status: 'error'; message: string } };
+
+type Koniec =
+  | { ok: true; cialo: Record<string, unknown> }
+  | { ok: false; status: number; body: Record<string, unknown> };
+
+/** Obietnica źródła z linią kroku po jej rozstrzygnięciu (bez `krok` = bez zmian). */
+function sledzKrok<T>(
+  krok: Krok | undefined,
+  id: KrokId,
+  p: Promise<T>,
+  statusOk: (v: T) => KrokStatus = () => 'ok',
+): Promise<T> {
+  if (!krok) return p;
+  return p.then(
+    (v) => {
+      krok(id, statusOk(v));
+      return v;
+    },
+    (e: unknown) => {
+      krok(id, 'error');
+      throw e;
+    },
+  );
+}
+
+/**
+ * Silnik równoległy: scrape + PSI + Places. allSettled: awaria jednego źródła (DNS/TLS/403 od
+ * WAF przy scrape, timeout Places) nie zabija całego audytu — wcześniej Promise.all odrzucał
+ * wynik, choć kosztowny pomiar PSI się udał. `krok` (strumień, MIX-2449) dostaje linię każdego
+ * źródła w chwili jego ukończenia.
+ */
+async function zmierz(a: PomiarArgs, krok?: Krok): Promise<Pomiar> {
+  const { context, env, normalizedUrl, ownHosts, placeId, companyName, cacheKey } = a;
+  // Ostatnia odmowa PSI (status + kod Google) — dla trwałego śladu w KV (MIX-2198).
+  // Czas pomiaru PSI mierzony osobno (allSettled czeka też na scrape i Places) — MIX-2386.
+  const psiFail: PsiFail = {};
+  const psiStart = Date.now();
+  const mapySzukane = !!(placeId || (companyName && companyName.trim()));
+  const [scrapeRes, psiRes, placesRes] = await Promise.allSettled([
+    sledzKrok(
+      krok,
+      'html',
+      scrapePage(normalizedUrl, bramkaPubliczna(ownHosts), env.AUDIT_SPRAWDZ_HTTP === '1'),
+    ),
+    sledzKrok(
+      krok,
+      'psi',
+      fetchPSI(normalizedUrl, env.GOOGLE_BACKEND_KEY, psiFail).finally(() => {
+        psiFail.czas_ms = Date.now() - psiStart;
+      }),
+      (v) => (v?.lighthouseResult ? 'ok' : 'error'),
+    ),
+    sledzKrok(krok, 'maps', fetchPlaces(placeId, companyName, env.GOOGLE_BACKEND_KEY), () =>
+      mapySzukane ? 'ok' : 'skipped',
+    ),
+  ]);
+
+  const unavailable: Source[] = [];
+  let pageContent: ScrapeResult | null = null;
+  if (scrapeRes.status === 'fulfilled') pageContent = scrapeRes.value;
+  else {
+    unavailable.push('scrape');
+    console.error('[run_audit] scrape:', errText(scrapeRes.reason));
+  }
+  let placesData: any = null;
+  if (placesRes.status === 'fulfilled') placesData = placesRes.value;
+  else {
+    unavailable.push('reputation');
+    console.error('[run_audit] places:', errText(placesRes.reason));
+  }
+  const psiData = psiRes.status === 'fulfilled' ? psiRes.value : null;
+  if (psiRes.status === 'rejected') {
+    const r = psiRes.reason;
+    // DOMException z AbortSignal.timeout nie zawsze jest instanceof Error — patrzymy na nazwę.
+    const timeout = (r as { name?: unknown } | null)?.name === 'TimeoutError';
+    console.error(
+      '[run_audit] psi:',
+      timeout ? `przekroczony limit ${TIMEOUTS_MS.psi / 1000} s` : errText(r),
+    );
+  }
+
+  // Trwały ślad ostatniego błędu / sukcesu PSI w KV (MIX-2198). Tylko pola z zamkniętych
+  // list (status, kod Google, czas) — bez klucza, adresu strony i treści odpowiedzi.
+  // fail-open + waitUntil: błąd KV nie zmienia odpowiedzi audytu.
+  const diag = recordPsiDiag(env.CACHE, psiOutcome(psiRes, psiFail)).catch(() => false);
+  if (typeof context.waitUntil === 'function') context.waitUntil(diag);
+  else await diag;
+
+  // Bez pomiaru PSI nie ma uczciwego wyniku — fallbacki (LCP 2.5s, score 0)
+  // pokazywaly uzytkownikowi zmyslone liczby jako JEGO pomiar. Jedyny dopuszczalny
+  // zamiennik to PRAWDZIWY wcześniejszy wynik z cache (z jawnym oznaczeniem daty).
+  if (!psiData?.lighthouseResult) {
+    const stale = await kvGetJson<any>(env.CACHE, cacheKey);
+    if (stale?.client) {
+      return {
+        ok: true,
+        pelny: stale,
+        extra: {
+          source: 'cache_stale',
+          stale: true,
+          notice: staleNotice(stale.client.generated_at),
+        },
+      };
+    }
+    return {
+      ok: false,
+      status: 503,
+      body: {
+        status: 'error',
+        message:
+          'Pomiar wydajności (PageSpeed Insights) chwilowo niedostępny — spróbuj ponownie za minutę.',
+      },
+    };
+  }
+
+  const auditResult = calculateScore({
+    url: normalizedUrl,
+    scrape: pageContent ?? emptyScrape(normalizedUrl),
+    scrapeOk: pageContent !== null,
+    performance: psiData,
+    reputation: placesData,
+  });
+  const partial = unavailable.length > 0;
+  if (partial) Object.assign(auditResult.client, { partial: true, unavailable });
+
+  // Cache 24h tylko pełnego wyniku — chwilowa awaria źródła nie może utknąć na dobę.
+  // fail-open + waitUntil: błąd/limit KV nie zamienia gotowego wyniku w 500.
+  if (!partial) {
+    const put = kvPut(env.CACHE, cacheKey, JSON.stringify(auditResult), {
+      expirationTtl: 86400,
+    });
+    if (typeof context.waitUntil === 'function') context.waitUntil(put);
+    else await put;
+  }
+
+  return { ok: true, pelny: auditResult, extra: partial ? { partial } : {} };
+}
+
+/**
+ * Strumień postępu (NDJSON, status 200): linia na każdy ukończony krok
+ * `{"type":"step","step":<KrokId>,"status":<KrokStatus>,"elapsed_ms":<ms od wejścia żądania>}`,
+ * potem DOKŁADNIE jedna linia końcowa: `{"type":"result", ...ciało Z2 (status, audit_id,
+ * data.client = wynik ogólny), "elapsed_ms"}` albo `{"type":"error","status":"error","code":
+ * <status HTTP, jaki dałby JSON>,"message", "elapsed_ms"}` — bez liczb pomiaru. Wyjątek w pracy =
+ * linia błędu 500 (serverError: log z request_id), nigdy urwany strumień bez linii końcowej.
+ */
+function strumienPostepu(
+  t0: number,
+  context: { waitUntil?: (p: Promise<unknown>) => void },
+  praca: (krok: Krok) => Promise<Koniec>,
+): Response {
+  const enc = new TextEncoder();
+  let ctrl!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      ctrl = c;
+    },
+  });
+  const linia = (o: Record<string, unknown>) => {
+    try {
+      ctrl.enqueue(enc.encode(`${JSON.stringify(o)}\n`));
+    } catch {
+      /* klient się rozłączył — pomiar i zapis w KV i tak kończą się w tle */
+    }
+  };
+  const krok: Krok = (id, status, ms) =>
+    linia({ type: 'step', step: id, status, elapsed_ms: ms ?? Date.now() - t0 });
+
+  const koniec = praca(krok)
+    .catch(async (err: unknown): Promise<Koniec> => {
+      const r = serverError(err, 'audit/run_audit', {
+        message: 'Nie udało się przeprowadzić audytu. Spróbuj ponownie za chwilę.',
+        extra: { status: 'error' },
+      });
+      return { ok: false, status: r.status, body: (await r.json()) as Record<string, unknown> };
+    })
+    .then((k) => {
+      const elapsed_ms = Date.now() - t0;
+      linia(
+        k.ok
+          ? { type: 'result', ...k.cialo, elapsed_ms }
+          : { type: 'error', ...k.body, status: 'error', code: k.status, elapsed_ms },
+      );
+      try {
+        ctrl.close();
+      } catch {
+        /* już zamknięty */
+      }
+    });
+  if (typeof context.waitUntil === 'function') context.waitUntil(koniec);
+
+  return new Response(body, {
+    status: 200,
+    headers: {
+      'Content-Type': NDJSON_CONTENT_TYPE,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
   });
 }
 
