@@ -206,6 +206,7 @@ function quoteEnv(mode: '0' | '1', secret: string) {
     env: {
       DB,
       CACHE: { get: async () => null, put: async () => undefined },
+      AUDIT_IP_SALT: 'sol-testowa-skrotu-ip-0123456789abcdef',
       TURNSTILE_SECRET: secret,
       QUOTE_LIMITS_D1: mode,
       QUOTE_KEY_HMAC_SECRET: 'k'.repeat(40),
@@ -370,6 +371,7 @@ function contactEnv(secret: string, leadTokenSecret?: string) {
         },
       },
       CACHE: { get: async () => null, put: async () => undefined },
+      AUDIT_IP_SALT: 'sol-testowa-skrotu-ip-0123456789abcdef',
       TURNSTILE_SECRET: secret,
       ...(leadTokenSecret ? { LEAD_TOKEN_SECRET: leadTokenSecret } : {}),
       RESEND_API_KEY: 're',
@@ -481,6 +483,7 @@ describe('audit/capture-lead: tryb testowy', () => {
           put: async (k: string, v: string) => void store.set(k, v),
         },
         FILES: { put: async () => sql.push('R2') },
+        AUDIT_IP_SALT: 'sol-testowa-skrotu-ip-0123456789abcdef',
         TURNSTILE_SECRET: secret,
         RESEND_API_KEY: 're',
         NOTIFY_EMAIL: 'agencja@example.com',

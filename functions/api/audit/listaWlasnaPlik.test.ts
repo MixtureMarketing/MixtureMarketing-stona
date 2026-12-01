@@ -31,7 +31,14 @@ async function zPlikiem(tresc: unknown) {
 async function run(handler: Handler, envOver: Record<string, unknown> = {}) {
   const kv = createFakeKV();
   const ctx = fnContext({
-    env: { CACHE: kv, GOOGLE_BACKEND_KEY: 'key', DB: {}, TURNSTILE_SECRET: 'secret', ...envOver },
+    env: {
+      CACHE: kv,
+      GOOGLE_BACKEND_KEY: 'key',
+      DB: {},
+      AUDIT_IP_SALT: 'sol-testowa-skrotu-ip-0123456789abcdef',
+      TURNSTILE_SECRET: 'secret',
+      ...envOver,
+    },
     body: { url: 'https://firma.pl/', captcha_token: 'good' },
     headers: { 'cf-connecting-ip': '9.9.9.9' },
   }) as { _waitUntil: Promise<unknown>[] };
