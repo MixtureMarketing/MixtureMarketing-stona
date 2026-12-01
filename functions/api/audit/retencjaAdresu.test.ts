@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { d1Sqlite } from '../../../tests/helpers/d1Sqlite';
-import { wykonajRetencje, czasD1, MAKS_ADRESOW } from './_retencja';
+import { wykonajRetencje, czasD1, MAKS_ADRESOW, DNI_ADRESU } from './_retencja';
 import { RETENCJA_ADRESU_DNI } from './capture-lead';
 
 // MIX-2498 (spec Z14): adres strony leada z audytu zapisany z e-mailem (capture-lead Z2, kolumna
@@ -185,25 +185,102 @@ describe('retencja adresu strony: granica 89/90/91 dni (website_retain_until)', 
   });
 });
 
-describe('retencja adresu: czego reguła nie rusza', () => {
-  it('(−) leady z formularza i kalkulatora z przeterminowanym terminem i starym created_at: nic (ani adres, ani wiersz)', async () => {
-    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
-    const zapis = dniTemu(600); // ok. 20 miesięcy
-    const f = lead(db, { zapis, source: 'website' });
-    const k = lead(db, { zapis, source: 'calculator' });
-    const przed = [wiersz(db, f), wiersz(db, k)];
-    const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
-    expect(w.adresy.do_usuniecia).toBe(0);
-    expect(w.leady.do_usuniecia).toBe(0);
-    expect([wiersz(db, f), wiersz(db, k)]).toEqual(przed);
+describe('retencja adresu: stary przepływ bez terminu (MIX-2501, U1): zapis + 90 dni', () => {
+  it('(+) stała DNI_ADRESU równa RETENCJA_ADRESU_DNI z capture-lead (90, decyzja P2)', () => {
+    expect(DNI_ADRESU).toBe(RETENCJA_ADRESU_DNI);
+    expect(DNI_ADRESU).toBe(90);
   });
 
-  it('(−) stary przepływ (website_retain_until NULL): adres zostaje, także po 200 dniach', async () => {
+  it('(+) zapis 91 dni temu, website_retain_until NULL: adres wyczyszczony, lead zostaje z resztą danych', async () => {
     const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
-    const id = lead(db, { zapis: dniTemu(200), retain: null });
+    const id = lead(db, { zapis: dniTemu(91), retain: null });
+    const przed = wiersz(db, id)!;
+    const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(w.adresy).toMatchObject({ do_usuniecia: 1, usuniete: 1, id: [id] });
+    const po = wiersz(db, id)!;
+    expect([po.website, po.source_url]).toEqual([null, null]);
+    for (const k of ['email', 'phone', 'name', 'company', 'details', 'source', 'status', 'created_at']) {
+      expect(po[k], k).toEqual(przed[k]);
+    }
+    expect(po.website_retain_until).toBeNull();
+    expect(w.leady.do_usuniecia).toBe(0);
+  });
+
+  it('(−) zapis 89 dni temu, website_retain_until NULL: adres zostaje', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const id = lead(db, { zapis: dniTemu(89), retain: null });
+    const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(w.adresy).toMatchObject({ do_usuniecia: 0, usuniete: 0, id: [] });
+    expect(adres(db, id)).toEqual([ADRES, ADRES]);
+  });
+
+  it('(−) granica: zapis dokładnie 90 dni temu zostaje; 1 s wcześniej znika (rozdzielczość czasu D1)', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const rowny = lead(db, { zapis: dniTemu(90), retain: null });
+    const sekunda = lead(db, { zapis: dniTemu(90, -1000), retain: null });
+    const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(w.adresy.id).toEqual([sekunda]);
+    expect(adres(db, rowny)).toEqual([ADRES, ADRES]);
+    expect(adres(db, sekunda)).toEqual([null, null]);
+  });
+
+  it('(+) created_at NULL: liczy się updated_at (jak w regule 12 miesięcy)', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const stary = lead(db, { zapis: dniTemu(91), retain: null });
+    const nowy = lead(db, { zapis: dniTemu(89), retain: null });
+    db.prepare('UPDATE leads SET created_at = NULL WHERE id IN (?, ?)').run(stary, nowy);
+    const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(w.adresy.id).toEqual([stary]);
+    expect([adres(db, stary), adres(db, nowy)]).toEqual([
+      [null, null],
+      [ADRES, ADRES],
+    ]);
+  });
+
+  it('(−) nowy przepływ: termin w przyszłości wygrywa ze starym created_at (zapasowy termin tylko przy NULL)', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const id = lead(db, { zapis: dniTemu(200), retain: new Date(TERAZ + DZIEN).toISOString() });
     const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
     expect(w.adresy.do_usuniecia).toBe(0);
     expect(adres(db, id)).toEqual([ADRES, ADRES]);
+  });
+
+  it('(+) lead starego przepływu po 13 miesiącach dalej usuwany regułą 12 miesięcy; 200 dni: lead zostaje bez adresu', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const trzynascie = lead(db, { zapis: dniTemu(400), retain: null });
+    const dwiescie = lead(db, { zapis: dniTemu(200), retain: null });
+    const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(w.leady.id).toEqual([trzynascie]);
+    expect(wiersz(db, trzynascie)).toBeUndefined();
+    expect(w.adresy.id).toEqual([dwiescie]);
+    expect(adres(db, dwiescie)).toEqual([null, null]);
+  });
+
+  it('(+) proba: stary przepływ liczony, nic nie zmienione', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const id = lead(db, { zapis: dniTemu(91), retain: null });
+    const przed = wiersz(db, id);
+    const w = await wykonajRetencje({ DB } as never, { proba: true, teraz: TERAZ });
+    expect(w.adresy).toMatchObject({ do_usuniecia: 1, usuniete: 0, id: [id] });
+    expect(wiersz(db, id)).toEqual(przed);
+  });
+});
+
+describe('retencja adresu: czego reguła nie rusza', () => {
+  it('(−) leady z innych źródeł (website, calculator, form, wielkie litery) z terminem i bez, stary created_at: nic (ani adres, ani wiersz)', async () => {
+    const { DB, db } = d1Sqlite(MIGRACJE_PELNE);
+    const zapis = dniTemu(600); // ok. 20 miesięcy
+    // `form` i `AUDIT` nie są używane w produkcji: przypinają listę źródeł (MIX-2501, U4), więc mutant
+    // `source IN ('audit', 'form')` albo porównanie bez wielkości liter ginie w tym zestawie.
+    const inne = ['website', 'calculator', 'form', 'AUDIT'].flatMap((source) => [
+      lead(db, { zapis, source }),
+      lead(db, { zapis, source, retain: null }),
+    ]);
+    const przed = inne.map((id) => wiersz(db, id));
+    const w = await wykonajRetencje({ DB } as never, { proba: false, teraz: TERAZ });
+    expect(w.adresy.do_usuniecia).toBe(0);
+    expect(w.leady.do_usuniecia).toBe(0);
+    expect(inne.map((id) => wiersz(db, id))).toEqual(przed);
   });
 
   it('(−) inne tabele nietknięte (kolejka Lineara, konta, liczniki), wiersz kolejki leada z wyczyszczonym adresem zostaje', async () => {

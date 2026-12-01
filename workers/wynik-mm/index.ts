@@ -11,7 +11,8 @@
  *
  * MIX-2498 (spec Z14): po pomiarze ten sam cron uruchamia retencję danych audytu
  * (`wykonajRetencje` z `functions/api/audit/_retencja.ts`, zero kopii logiki): PDF w R2 po 30 dniach,
- * lead z audytu po 12 miesiącach, adres strony po terminie `website_retain_until` (90 dni).
+ * lead z audytu po 12 miesiącach, adres strony po terminie `website_retain_until` (90 dni; bez terminu:
+ * zapis leada + 90 dni, MIX-2501).
  * Kasowanie tylko przy `AUDIT_RETENCJA_KASUJ` = `tak` (ta sama bramka co endpoint
  * `/api/audit/retencja`; wartość ustawia człowiek przy wgraniu), inaczej tryb próbny (tylko liczy).
  * Pomiar i retencja mają osobne try/catch: błąd jednego nie blokuje drugiego.
