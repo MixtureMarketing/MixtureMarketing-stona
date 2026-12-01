@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { onRequestPost, NDJSON_CONTENT_TYPE, chceStrumienia } from './run_audit';
 import { auditCacheKey } from '../_shared/auditCache';
+import { KLUCZ_WYNIKU_MM, zbudujWpis } from './_wynikMm';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
 
 /**
@@ -257,6 +258,21 @@ describe('Z7: linia końcowa = wynik ogólny Z2, bez szczegółów', () => {
     // Szczegóły leżą w KV pod identyfikatorem (capture-lead wyda je po e-mailu).
     const wpis = JSON.parse(kv.store.get(`audyt:szczegoly:${k.audit_id}`) ?? 'null');
     expect(wpis?.client?.metrics).toBeDefined();
+  });
+
+  it('Z8 po scaleniu: nasz wynik z KV (mm) trafia też do linii końcowej strumienia', async () => {
+    const kv = createFakeKV();
+    const kat = { szybkosc: 91, dostepnosc: 80, seo: 100, bezpieczenstwo: 86 };
+    kv.store.set(KLUCZ_WYNIKU_MM, JSON.stringify(zbudujWpis(88, kat, new Date())));
+    const linie = await wszystkieLinie(await start(kv).p);
+    const k = linie[linie.length - 1] as {
+      type: string;
+      data: { client: { total_score: number }; mm?: { total_score: number } };
+    };
+    expect(k.type).toBe('result');
+    expect(Object.keys(k.data).sort()).toEqual(['client', 'mm']);
+    expect(k.data.mm?.total_score).toBe(88);
+    expect(typeof k.data.client.total_score).toBe('number');
   });
 
   it('trafienie w cache: pre_psi i linia końcowa source=cache, bez szczegółów', async () => {
