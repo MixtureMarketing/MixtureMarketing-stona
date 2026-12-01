@@ -14,7 +14,7 @@
  *
  * - adres strony leada z audytu zapisany z e-mailem (`website`, `source_url`) jest czyszczony, gdy minął jego termin
  *   `website_retain_until` (capture-lead Z2: zapis + 90 dni, `RETENCJA_ADRESU_DNI`, migracja 0011; MIX-2498, spec
- *   Z14). Lead zostaje, znika tylko adres. Szczegóły przy `WARUNEK_ADRESU`.
+ *   Z14), a gdy terminu brak (stary przepływ), po 90 dniach od zapisu leada (MIX-2501). Lead zostaje, znika tylko adres. Szczegóły przy `WARUNEK_ADRESU`.
  *
  * Oba DELETE (kolejka Lineara i lead) idą w jednym `DB.batch` (jedna transakcja D1) z tym samym warunkiem co SELECT.
  *
@@ -34,6 +34,12 @@ export const PREFIKS_PDF = 'audit/';
 export const MAKS_PDF = 1000;
 export const MAKS_LEADOW = 200;
 export const MAKS_ADRESOW = 500;
+/**
+ * Termin adresu strony dla wierszy bez `website_retain_until` (stary przepływ, MIX-2501): moment zapisu + tyle dni.
+ * Ta sama liczba co `RETENCJA_ADRESU_DNI` w capture-lead (decyzja P2: z e-mailem 90 dni); zgodność pilnuje test.
+ * Stała jest tu, nie importowana z capture-lead, żeby Worker wynik-mm nie dociągał kodu endpointu.
+ */
+export const DNI_ADRESU = 90;
 /** D1 przyjmuje najwyżej 100 parametrów w zapytaniu; paczka id do `IN (…)`. */
 const PACZKA_ID = 50;
 const MAKS_STRON_R2 = 10;
@@ -43,6 +49,11 @@ export const czasD1 = (ms: number) => new Date(ms).toISOString().replace('T', ' 
 
 export function progPdf(teraz: number): number {
   return teraz - DNI_PDF * 24 * 60 * 60 * 1000;
+}
+
+/** Próg zapisu dla starego przepływu: lead zapisany ściśle przed tym czasem ma adres po terminie. */
+export function progAdresuStaregoPrzeplywu(teraz: number): number {
+  return teraz - DNI_ADRESU * 24 * 60 * 60 * 1000;
 }
 
 export function progLeada(teraz: number): number {
@@ -66,16 +77,17 @@ const WARUNEK_LEADA = `l.source = 'audit'
 /**
  * Warunek adresu strony do wyczyszczenia (MIX-2498, Z14); jeden tekst dla SELECT i UPDATE.
  * - tylko leady z audytu (`source = 'audit'`): formularz i kalkulator nie mają terminu adresu;
- * - tylko wiersze z `website_retain_until` (zapis capture-lead po Z2). Wiersze sprzed Z2 albo z przepływu bez
- *   flagi `AUDIT_NA_ZYWO` mają tam NULL i ta reguła ich nie rusza (dla nich obowiązuje tylko reguła 12 miesięcy);
- * - termin minął ściśle: `website_retain_until < teraz`; wpis z terminem równym „teraz” zostaje do następnego
- *   przebiegu. Oba czasy w tym samym formacie `toISOString()` (`YYYY-MM-DDTHH:MM:SS.sssZ`, UTC), więc porównanie
- *   tekstowe w SQLite jest porównaniem czasu;
+ * - wiersz z `website_retain_until` (zapis capture-lead po Z2): termin minął ściśle, `website_retain_until < teraz`;
+ *   wpis z terminem równym „teraz” zostaje do następnego przebiegu. Oba czasy w tym samym formacie `toISOString()`
+ *   (`YYYY-MM-DDTHH:MM:SS.sssZ`, UTC), więc porównanie tekstowe w SQLite jest porównaniem czasu;
+ * - wiersz bez terminu (NULL: lead sprzed Z2 albo z przepływu z wyłączoną flagą `AUDIT_NA_ZYWO`; MIX-2501, uwaga U1
+ *   do MIX-2498): termin = moment zapisu + `DNI_ADRESU`, czyli `coalesce(created_at, updated_at) < teraz − 90 dni`
+ *   (ta sama granica ścisła; oba czasy w formacie D1 `czasD1`). Lead sam dalej podlega tylko regule 12 miesięcy;
  * - jest jeszcze co czyścić (adres albo adres źródłowy), więc wyczyszczony wiersz nie wraca w kolejnych przebiegach.
  */
 const WARUNEK_ADRESU = `l.source = 'audit'
-  AND l.website_retain_until IS NOT NULL
-  AND l.website_retain_until < ?
+  AND ((l.website_retain_until IS NOT NULL AND l.website_retain_until < ?)
+    OR (l.website_retain_until IS NULL AND coalesce(l.created_at, l.updated_at) < ?))
   AND (l.website IS NOT NULL OR l.source_url IS NOT NULL)`;
 
 export interface WynikRetencji {
@@ -191,13 +203,14 @@ const brakKolumnyTerminu = (e: unknown) =>
 
 async function retencjaAdresow(env: RetencjaEnv, teraz: number, proba: boolean) {
   const prog = new Date(teraz).toISOString();
+  const progStary = czasD1(progAdresuStaregoPrzeplywu(teraz));
   const wynik: WynikRetencji['adresy'] = { prog, do_usuniecia: 0, usuniete: 0, id: [] };
   let kandydaci: D1Result<{ id: string }>;
   try {
     kandydaci = await env.DB.prepare(
       `SELECT l.id AS id FROM leads l WHERE ${WARUNEK_ADRESU} ORDER BY l.id LIMIT ?`,
     )
-      .bind(prog, MAKS_ADRESOW)
+      .bind(prog, progStary, MAKS_ADRESOW)
       .all<{ id: string }>();
   } catch (e) {
     // Bez migracji 0011 nie ma terminów adresu (capture-lead działa wtedy w trybie sprzed Z2), więc reguła
@@ -221,7 +234,7 @@ async function retencjaAdresow(env: RetencjaEnv, teraz: number, proba: boolean) 
       `UPDATE leads SET website = NULL, source_url = NULL
          WHERE id IN (${miejsca}) AND id IN (SELECT l.id FROM leads l WHERE ${WARUNEK_ADRESU})`,
     )
-      .bind(...paczka, prog)
+      .bind(...paczka, prog, progStary)
       .run();
     wynik.usuniete += Number(r?.meta?.changes ?? 0);
   }
