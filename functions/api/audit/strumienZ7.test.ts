@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { onRequestPost, NDJSON_CONTENT_TYPE, chceStrumienia } from './run_audit';
+import { onRequestPost, chceStrumienia } from './run_audit';
 import { auditCacheKey } from '../_shared/auditCache';
 import { KLUCZ_WYNIKU_MM, ZASADA_POROWNANIA, zbudujWpis } from './_wynikMm';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
@@ -106,7 +106,9 @@ beforeEach(() => {
     }
     if (u.startsWith('https://cloudflare-dns.com/')) {
       const type = new URL(u).searchParams.get('type');
-      const answer = type === 'A' ? [{ type: 1, data: '93.184.216.34' }] : [];
+      const name = new URL(u).searchParams.get('name') ?? '';
+      const ip = name.startsWith('prywatny-') ? '10.0.0.1' : '93.184.216.34';
+      const answer = type === 'A' ? [{ type: 1, data: ip }] : [];
       return new Response(JSON.stringify({ Status: 0, Answer: answer }), { status: 200 });
     }
     if (u.includes('pagespeedonline')) return zrodlo('psi');
@@ -153,6 +155,22 @@ const start = (kv: KV, opts?: Parameters<typeof kontekst>[1]) => {
   return { ctx, p: (onRequestPost as unknown as Handler)(ctx as never) };
 };
 
+/** MIX-2550 (K1): dokładne zbiory pól każdego rodzaju linii strumienia (posortowane). */
+const KLUCZE_KROKU = ['elapsed_ms', 'status', 'step', 'type'];
+const KLUCZE_WYNIKU = ['audit_id', 'data', 'elapsed_ms', 'status', 'type'];
+const KLUCZE_WYNIKU_CACHE = ['audit_id', 'data', 'elapsed_ms', 'source', 'status', 'type'];
+const KLUCZE_BLEDU_PSI = ['code', 'elapsed_ms', 'message', 'status', 'type'];
+const KLUCZE_BLEDU_WYJATKU = ['code', 'elapsed_ms', 'error', 'message', 'request_id', 'status', 'type'];
+const POLA_KLIENTA = ['url', 'generated_at', 'total_score', 'partial', 'unavailable'];
+
+/** Wynik ogólny linii końcowej: tylko `client` (i opcjonalnie `mm`), klient z allowlisty. */
+function sprawdzDaneOgolne(data: unknown) {
+  const d = data as { client: Record<string, unknown> };
+  expect(Object.keys(d)).toEqual(['client']);
+  for (const pole of Object.keys(d.client)) expect(POLA_KLIENTA).toContain(pole);
+  expect(typeof d.client.total_score).toBe('number');
+}
+
 /** Czytnik linii strumienia: kolejna pełna linia (JSON) albo null na końcu strumienia. */
 function czytnik(res: Response) {
   const reader = res.body!.getReader();
@@ -164,7 +182,10 @@ function czytnik(res: Response) {
       if (nl >= 0) {
         const l = bufor.slice(0, nl);
         bufor = bufor.slice(nl + 1);
-        return JSON.parse(l) as Record<string, unknown>;
+        const o = JSON.parse(l) as Record<string, unknown>;
+        // MIX-2550 (K1): linia kroku ma DOKŁADNIE te pola — żadnych wartości ze źródła.
+        if (o.type === 'step') expect(Object.keys(o).sort()).toEqual(KLUCZE_KROKU);
+        return o;
       }
       const { done, value } = await reader.read();
       if (done) {
@@ -205,7 +226,7 @@ describe('Z7: strumień NDJSON — linie w kolejności ukończenia', () => {
       const { p } = start(createFakeKV());
       const res = await p;
       expect(res.status).toBe(200);
-      expect(res.headers.get('Content-Type')).toBe(NDJSON_CONTENT_TYPE);
+      expect(res.headers.get('Content-Type')).toBe('application/x-ndjson; charset=utf-8');
       const nast = czytnik(res);
 
       const pierwsza = await nast();
@@ -246,13 +267,9 @@ describe('Z7: linia końcowa = wynik ogólny Z2, bez szczegółów', () => {
     };
     expect(k.status).toBe('success');
     expect(k.audit_id).toMatch(/^[0-9a-f]{64}$/);
-    expect(Object.keys(k).sort()).toEqual(['audit_id', 'data', 'elapsed_ms', 'status', 'type']);
-    expect(Object.keys(k.data)).toEqual(['client']);
+    expect(Object.keys(k).sort()).toEqual(KLUCZE_WYNIKU);
     // Allowlista wyniku ogólnego: żadnych kategorii, metryk ani poprawek.
-    for (const pole of Object.keys(k.data.client)) {
-      expect(['url', 'generated_at', 'total_score', 'partial', 'unavailable']).toContain(pole);
-    }
-    expect(typeof k.data.client.total_score).toBe('number');
+    sprawdzDaneOgolne(k.data);
     const tekst = JSON.stringify(linie);
     for (const szczegol of ['categories', 'metrics', 'speed_score', 'opportunit', 'reputation']) {
       expect(tekst).not.toContain(szczegol);
@@ -293,9 +310,16 @@ describe('Z7: linia końcowa = wynik ogólny Z2, bez szczegółów', () => {
     fetchMock.mockClear();
     const linie = await wszystkieLinie(await start(kv).p);
     expect(krokiZ(linie)).toEqual(['pre_psi:ok']);
-    const k = linie[linie.length - 1] as { type: string; source: string; data: object };
+    const k = linie[linie.length - 1] as { type: string; source: string; audit_id: string; data: object };
     expect(k).toMatchObject({ type: 'result', status: 'success', source: 'cache' });
-    expect(JSON.stringify(k)).not.toContain('categories');
+    // MIX-2550 (K1): ten sam kształt co świeża linia (+ source), nie pełny wynik z cache.
+    expect(Object.keys(k).sort()).toEqual(KLUCZE_WYNIKU_CACHE);
+    expect(k.audit_id).toMatch(/^[0-9a-f]{64}$/);
+    sprawdzDaneOgolne(k.data);
+    const tekst = JSON.stringify(linie);
+    for (const szczegol of ['metrics', 'speed_score', 'opportunit', 'reputation', 'lighthouse']) {
+      expect(tekst).not.toContain(szczegol);
+    }
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes('pagespeedonline'))).toBe(false);
   });
 
@@ -318,6 +342,8 @@ describe('Z7: porażka w strumieniu = linia błędu, bez zmyślonych liczb', () 
       const k = linie[linie.length - 1];
       expect(k).toMatchObject({ type: 'error', status: 'error', code: 503 });
       expect(String(k.message)).toContain('PageSpeed Insights');
+      // MIX-2550 (K1): dokładne pola linii błędu — dodatkowe pole (klucz, liczba) = czerwono.
+      expect(Object.keys(k).sort()).toEqual(KLUCZE_BLEDU_PSI);
       expect(k).not.toHaveProperty('data');
       expect(k).not.toHaveProperty('audit_id');
       expect(JSON.stringify(k)).not.toContain('total_score');
@@ -353,6 +379,8 @@ describe('Z7: porażka w strumieniu = linia błędu, bez zmyślonych liczb', () 
     expect((k.data as { client: { total_score: number } }).client.total_score).toBe(66);
   });
 
+  const MARKER = 'ZNACZNIK-WYJATKU-7f3a9c';
+
   it('wyjątek w trakcie pomiaru → linia error code 500 (z kodem zgłoszenia), strumień zamknięty', async () => {
     const kv = createFakeKV();
     // Zapis szczegółów rzuca synchronicznie poza obsługą fail-open (symulacja błędu kodu).
@@ -361,12 +389,19 @@ describe('Z7: porażka w strumieniu = linia błędu, bez zmyślonych liczb', () 
       subtle: crypto0.subtle,
       randomUUID: () => crypto0.randomUUID(),
       getRandomValues: () => {
-        throw new Error('awaria CSPRNG');
+        throw new Error(`awaria CSPRNG ${MARKER}`);
       },
     });
-    const linie = await wszystkieLinie(await start(kv).p);
+    const res = await start(kv).p;
+    const cialo = await res.text();
+    // MIX-2550 (K2): tekst wyjątku nie pojawia się NIGDZIE w treści strumienia.
+    expect(cialo).not.toContain(MARKER);
+    expect(cialo).not.toContain('CSPRNG');
+    const linie = await wszystkieLinie(new Response(cialo));
     const k = linie[linie.length - 1];
     expect(k).toMatchObject({ type: 'error', status: 'error', code: 500 });
+    // MIX-2550 (K1): dokładne pola linii błędu wyjątku.
+    expect(Object.keys(k).sort()).toEqual(KLUCZE_BLEDU_WYJATKU);
     expect(k).not.toHaveProperty('data');
     expect(String(k.message)).toMatch(/kod błędu/);
   });
@@ -407,6 +442,16 @@ describe('Z7: odmowy przed strumieniem i klienci bez strumienia', () => {
     const res = await start(createFakeKV(), { body: { url: 'javascript:alert(1)' } }).p;
     expect(res.status).toBe(400);
     expect(res.headers.get('Content-Type')).toContain('application/json');
+  });
+
+  it('MIX-2550 (K3): adres rozwiązuje się na prywatny IP (10.0.0.1) → 400 JSON, 0 wywołań PSI', async () => {
+    const res = await start(createFakeKV(), { body: { url: 'https://prywatny-host.pl' } }).p;
+    expect(res.status).toBe(400);
+    expect(res.headers.get('Content-Type')).toContain('application/json');
+    await res.text();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('cloudflare-dns.com'))).toBe(true);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('pagespeedonline'))).toBe(false);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('prywatny-host.pl/'))).toBe(false);
   });
 
   it('klient bez Accept NDJSON (flaga wł.) → jeden JSON Z2 jak dotąd', async () => {
