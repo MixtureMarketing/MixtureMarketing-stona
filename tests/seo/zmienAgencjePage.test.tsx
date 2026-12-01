@@ -272,4 +272,20 @@ describe('/zmien-agencje/: audyt z MIX-1315 bez drugiej implementacji (K2, K4, K
       /min-h-screen/,
     );
   });
+
+  it('krok E1 bez propsa poziomu nagłówka zostaje H1 (domyślny jak przed MIX-1335)', async () => {
+    const { default: AuditInputStep } = await import(
+      '../../components/features/audit/AuditInputStep'
+    );
+    const props = {
+      url: '',
+      setUrl: () => {},
+      companyName: '',
+      setCompanyName: () => {},
+      onSubmit: () => {},
+      error: null,
+    };
+    const { container } = render(<AuditInputStep {...props} />);
+    expect(container.querySelector('h1')?.textContent).toMatch(/Poznaj prawdę o swojej/);
+  });
 });
