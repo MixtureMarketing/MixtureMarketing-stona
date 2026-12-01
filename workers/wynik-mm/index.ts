@@ -8,6 +8,13 @@
  * scrape, brak którejkolwiek z czterech liczb albo liczba poza 0–100 = BRAK ZAPISU, stary wpis
  * zostaje (czyta go `run_audit` i oznacza jako nieaktualny po 26 h). Nigdy zer ani
  * wartości domyślnych. Sekret: GOOGLE_BACKEND_KEY (ta sama nazwa co w run_audit).
+ *
+ * MIX-2498 (spec Z14): po pomiarze ten sam cron uruchamia retencję danych audytu
+ * (`wykonajRetencje` z `functions/api/audit/_retencja.ts`, zero kopii logiki): PDF w R2 po 30 dniach,
+ * lead z audytu po 12 miesiącach, adres strony po terminie `website_retain_until` (90 dni).
+ * Kasowanie tylko przy `AUDIT_RETENCJA_KASUJ` = `tak` (ta sama bramka co endpoint
+ * `/api/audit/retencja`; wartość ustawia człowiek przy wgraniu), inaczej tryb próbny (tylko liczy).
+ * Pomiar i retencja mają osobne try/catch: błąd jednego nie blokuje drugiego.
  */
 import { fetchPSI } from '../../functions/api/audit/_psi';
 import {
@@ -24,6 +31,7 @@ import {
   type WpisWynikuMm,
 } from '../../functions/api/audit/_wynikMm';
 import { kvPut } from '../../functions/api/_shared/kv';
+import { wykonajRetencje, type WynikRetencji } from '../../functions/api/audit/_retencja';
 
 /** Mierzony adres (stały, strona główna). */
 export const CEL_POMIARU = 'https://mixturemarketing.pl/';
@@ -37,6 +45,12 @@ export interface Env {
   GOOGLE_BACKEND_KEY: string;
   /** KV `CACHE`: ta sama przestrzeń co Pages. */
   CACHE: KVNamespace;
+  /** D1 `DB` (MIX-2498): ta sama baza co Pages; tylko w Workerze głównym (Preview bez wiązania). */
+  DB?: D1Database;
+  /** R2 `FILES` (MIX-2498): ten sam kubełek co Pages (raporty PDF `audit/…`). */
+  FILES?: R2Bucket;
+  /** `tak` = retencja kasuje; każda inna wartość albo brak = tryb próbny. */
+  AUDIT_RETENCJA_KASUJ?: string;
 }
 
 export type WynikCyklu =
@@ -119,10 +133,45 @@ export async function zmierzIZapisz(env: Env, teraz: Date = new Date()): Promise
   return ok ? { zapisano: true, wpis } : { zapisano: false, powod: 'zapis KV nieudany' };
 }
 
+export type WynikRetencjiCyklu =
+  { wykonano: true; wynik: WynikRetencji } | { wykonano: false; powod: string };
+
+/**
+ * Jedno przejście retencji z crona. Nie rzuca. Brak wiązania `DB` (Worker Preview) = pominięcie.
+ * Błąd D1/R2 = log z samą nazwą błędu (komunikat D1 mógłby nieść dane wiersza); D1 batch
+ * (lead + kolejka Lineara) jest transakcją, więc zostaje tylko to, co D1 już zatwierdził.
+ */
+export async function retencjaCyklu(
+  env: Env,
+  teraz: number = Date.now(),
+): Promise<WynikRetencjiCyklu> {
+  if (!env.DB) {
+    console.warn('[audyt:retencja] pominięta: brak DB');
+    return { wykonano: false, powod: 'brak DB' };
+  }
+  try {
+    const wynik = await wykonajRetencje(
+      { DB: env.DB, FILES: env.FILES },
+      { proba: env.AUDIT_RETENCJA_KASUJ !== 'tak', teraz },
+    );
+    return { wykonano: true, wynik };
+  } catch (e) {
+    const powod = `błąd: ${nazwaBledu(e)}`;
+    console.error(`[audyt:retencja] ${powod}`);
+    return { wykonano: false, powod };
+  }
+}
+
 export default {
   async scheduled(_controller, env) {
-    const w = await zmierzIZapisz(env);
-    if (w.zapisano) console.log(`[wynik-mm] zapisano: wynik ${w.wpis.total_score}`);
-    else console.error(`[wynik-mm] bez zapisu: ${w.powod}`);
+    try {
+      const w = await zmierzIZapisz(env);
+      if (w.zapisano) console.log(`[wynik-mm] zapisano: wynik ${w.wpis.total_score}`);
+      else console.error(`[wynik-mm] bez zapisu: ${w.powod}`);
+    } catch (e) {
+      console.error(`[wynik-mm] błąd: ${nazwaBledu(e)}`);
+    }
+    // Niezależnie od wyniku pomiaru (MIX-2498); retencjaCyklu ma własny try/catch.
+    await retencjaCyklu(env);
   },
 } satisfies ExportedHandler<Env>;
