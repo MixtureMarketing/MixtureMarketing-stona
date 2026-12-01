@@ -105,7 +105,8 @@ describe('nagłówki Access: tylko alias dev, tylko żądania na alias dev', () 
     ['A13b baza hashowa', 'https://abc.mixturemarketing-stona.pages.dev', ENV],
     ['A13c brak sekretu', DEV, { CF_ACCESS_CLIENT_ID: 'id-x' }],
     ['A13d brak id', DEV, { CF_ACCESS_CLIENT_SECRET: 'sek-y' }],
-    ['A13e same spacje', DEV, { CF_ACCESS_CLIENT_ID: ' ', CF_ACCESS_CLIENT_SECRET: ' ' }],
+    ['A13e id z samych spacji', DEV, { CF_ACCESS_CLIENT_ID: ' ', CF_ACCESS_CLIENT_SECRET: 'sek-y' }],
+    ['A13e2 sekret z samych spacji', DEV, { CF_ACCESS_CLIENT_ID: 'id-x', CF_ACCESS_CLIENT_SECRET: '  ' }],
     ['A13f brak env', DEV, undefined],
   ])('%s → null', (_n, base, env) => {
     expect(accessHeadersFromEnv(base, env as Record<string, string> | undefined)).toBeNull();
@@ -137,14 +138,34 @@ describe('e2e-cta-prod.mjs --wyslij-testowo poza aliasem dev', () => {
   it.each([
     ['A1 produkcja', 'https://mixturemarketing.pl'],
     ['A3 hashowy pages.dev', 'https://abc123.mixturemarketing-stona.pages.dev'],
-  ])('%s → kod 2 z odmową, bez przeglądarki', (_n, base) => {
-    const r = spawnSync(
-      process.execPath,
-      ['scripts/e2e-cta-prod.mjs', base, '--wyslij-testowo', '--only=funnels', '--funnels=^wycena$'],
-      { cwd: root, encoding: 'utf8', timeout: 60000, env: { ...process.env, ...ENV } },
-    );
-    expect(r.status).toBe(2);
-    expect(r.stderr).toMatch(/--wyslij-testowo: odmowa/);
-    expect(r.stdout).not.toMatch(/lejki|Chromium|puppeteer/i);
-  });
+  ])(
+    '%s → kod 2 z odmową, bez przeglądarki',
+    (_n, base) => {
+      // Sieć odcięta (proxy na martwy port): mutant bez odmowy nie dotknie produkcji.
+      const dead = 'http://127.0.0.1:9';
+      const r = spawnSync(
+        process.execPath,
+        ['scripts/e2e-cta-prod.mjs', base, '--wyslij-testowo', '--only=funnels', '--funnels=^wycena$'],
+        {
+          cwd: root,
+          encoding: 'utf8',
+          timeout: 20000,
+          env: {
+            ...process.env,
+            ...ENV,
+            HTTPS_PROXY: dead,
+            HTTP_PROXY: dead,
+            https_proxy: dead,
+            http_proxy: dead,
+            NO_PROXY: '',
+            NODE_USE_ENV_PROXY: '1',
+          },
+        },
+      );
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/--wyslij-testowo: odmowa/);
+      expect(r.stdout).toBe('');
+    },
+    30000,
+  );
 });
