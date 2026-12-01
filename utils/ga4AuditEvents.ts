@@ -7,8 +7,12 @@ import type { ParamSpec } from './ga4Allowlist';
 export const AUDIT_SCORE_BUCKETS = ['0-49', '50-89', '90-100'] as const;
 export type AuditScoreBucket = (typeof AUDIT_SCORE_BUCKETS)[number];
 
+/** MIX-2502: skąd przyszedł start audytu; tylko wejście z deep-linka ma parametr. */
+export const AUDIT_ENTRIES = ['deep_link'] as const;
+export type AuditEntry = (typeof AUDIT_ENTRIES)[number];
+
 export const AUDIT_EVENTS = {
-  audit_start: {},
+  audit_start: { entry: { kind: 'enum', values: AUDIT_ENTRIES } },
   audit_result: { score_bucket: { kind: 'enum', values: AUDIT_SCORE_BUCKETS } },
   audit_report_request: {},
 } as const satisfies Record<string, Record<string, ParamSpec>>;

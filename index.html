@@ -2,6 +2,33 @@
 <html lang="pl">
   <head>
     <meta charset="UTF-8" />
+    <!--
+      MIX-2502: adres badanej strony z deep-linka /audyt-360/?url=<adres> znika z paska adresu,
+      zanim jakikolwiek skrypt analityki (Consent Mode, Zaraz wstrzykiwany przez edge, page_view)
+      odczyta page_location. Oryginalne zapytanie zostaje tylko w pamięci strony
+      (window.__mmAuditDeepLink) dla kreatora. Zostają wyłącznie utm_source/medium/campaign/term/
+      content (ta sama allowlista co components/features/audit/deepLinkScrub.ts; test zgodności).
+      Ten skrypt musi być PIERWSZYM skryptem w <head>.
+    -->
+    <script>
+      (function () {
+        try {
+          var l = window.location;
+          if (!/^\/audyt-360(\/|$)/.test(l.pathname) || !l.search) return;
+          var kept = new URLSearchParams();
+          new URLSearchParams(l.search).forEach(function (v, k) {
+            if (/^utm_(source|medium|campaign|term|content)$/.test(k)) kept.append(k, v);
+          });
+          var q = kept.toString();
+          q = q ? '?' + q : '';
+          if (q === l.search) return;
+          window.__mmAuditDeepLink = l.search;
+          window.history.replaceState(window.history.state, '', l.pathname + q + l.hash);
+        } catch (e) {
+          /* kreator czyści pasek sam (deepLinkScrub.ts) */
+        }
+      })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!-- Domyslny fallback title — React Helmet podmienia go per strone -->
     <title>Agencja Marketingowa Rzeszów — Mixture Marketing</title>

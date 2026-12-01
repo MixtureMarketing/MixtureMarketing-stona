@@ -2,7 +2,7 @@
 // (trackEvent -> sendGa4 -> allowlista GA4_EVENTS -> zaraz.track); bez drugiego ładowania gtag.
 import { isAudytNaZywoEnabled } from '../config/flags';
 import { CONSENT_STORAGE_KEY, checkStoredConsent, trackEvent } from './analytics';
-import { AUDIT_SCORE_BUCKETS, type AuditScoreBucket } from './ga4AuditEvents';
+import { AUDIT_SCORE_BUCKETS, type AuditEntry, type AuditScoreBucket } from './ga4AuditEvents';
 
 export type AuditEventName = 'audit_start' | 'audit_result' | 'audit_report_request';
 
@@ -30,10 +30,19 @@ export const analyticsConsentGiven = (): boolean => {
  * Jedno wywołanie na zdarzenie w kreatorze. Nic nie idzie, gdy flaga audytu na żywo jest
  * wyłączona albo gość nie zgodził się na analitykę. Parametry przycina allowlista GA4_EVENTS.
  */
-export const trackAuditEvent = (name: AuditEventName, params?: { score?: unknown }): void => {
+export const trackAuditEvent = (
+  name: AuditEventName,
+  params?: { score?: unknown; entry?: AuditEntry },
+): void => {
   if (!isAudytNaZywoEnabled() || !analyticsConsentGiven()) return;
   if (name === 'audit_result') {
     trackEvent(name, { score_bucket: scoreBucket(params?.score) });
+    return;
+  }
+  // MIX-2502 (U1): start z deep-linka liczony osobno (`entry: deep_link`); start z formularza E1
+  // bez parametrów, jak w MIX-2499.
+  if (name === 'audit_start' && params?.entry === 'deep_link') {
+    trackEvent(name, { entry: 'deep_link' });
     return;
   }
   trackEvent(name);
