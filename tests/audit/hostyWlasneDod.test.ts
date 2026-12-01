@@ -142,7 +142,13 @@ afterEach(() => {
 // Środowisko BEZ AUDYT_HOSTY_WLASNE_DOD (jak Preview/produkcja bez wpisu w panelu).
 async function run(handler: Handler, kv: KV, url: string) {
   const ctx = fnContext({
-    env: { CACHE: kv, GOOGLE_BACKEND_KEY: 'key', DB: {}, TURNSTILE_SECRET: 'secret' },
+    env: {
+      CACHE: kv,
+      GOOGLE_BACKEND_KEY: 'key',
+      DB: {},
+      AUDIT_IP_SALT: 'sol-testowa-skrotu-ip-0123456789abcdef',
+      TURNSTILE_SECRET: 'secret',
+    },
     body: { url, captcha_token: 'good' },
     headers: { 'cf-connecting-ip': '9.9.9.9' },
   }) as { _waitUntil: Promise<unknown>[] };

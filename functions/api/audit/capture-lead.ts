@@ -28,6 +28,7 @@
 import { safeHttpUrl, sha256Hex } from '../_shared/security';
 import { auditLeadTeamEmail, auditReportEmail, type EmailMessage } from '../_shared/emailMessages';
 import { denialResponse, envInt, gateCaptcha, gateLimits, strictBump } from '../_shared/publicGate';
+import { hmacSecret } from '../_shared/gateCounter';
 import { zglosLeadWTle, type LinearEnv } from '../_linear';
 import { markTestMode, turnstileMode } from '../_shared/turnstileMode';
 import { sprawdzTekst } from '../_shared/limity';
@@ -45,6 +46,8 @@ interface Env extends LinearEnv {
   AUDIT_LEAD_DAILY_BUDGET?: string;
   /** MIX-2447 (R2): '1' = bramka szczegółów Z2 (audit_id, telefon, zgoda); brak = przepływ sprzed Z2. */
   AUDIT_NA_ZYWO?: string;
+  /** MIX-2500 (Z10): sól skrótu IP (≥ 32 znaki); brak = 503 przed Turnstile, zapisem i mailem. */
+  AUDIT_IP_SALT?: string;
 }
 
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
@@ -121,6 +124,11 @@ async function sendEmail(env: Env, to: string, message: EmailMessage, pdfB64?: s
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
+  // MIX-2500 (Z10): bez soli skrótu IP odmowa przed czymkolwiek; linia logu bez IP.
+  if (hmacSecret(env.AUDIT_IP_SALT) === null) {
+    console.error('[gate:audit-lead] odmowa 503: brak soli skrótu IP');
+    return json({ status: 'error', message: 'Usługa chwilowo niedostępna. Spróbuj później.' }, 503);
+  }
   let formData: FormData;
   try {
     formData = await request.formData();
@@ -192,6 +200,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
     name: 'audit-lead',
     ipLimit: IP_LIMIT_PER_HOUR,
     ipWindowSec: 3600,
+    ipSalt: env.AUDIT_IP_SALT,
     dailyBudget: envInt(env.AUDIT_LEAD_DAILY_BUDGET, LEADS_PER_DAY),
   });
   if (!limits.ok) return denialResponse(limits);

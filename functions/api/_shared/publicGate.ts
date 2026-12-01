@@ -9,6 +9,7 @@
 
 import { clientIp, verifyTurnstile, verifyTurnstileStrict, type TurnstileExpect } from './security';
 import { ipLimitKey } from './publicUrl';
+import { hmacHex, hmacSecret } from './gateCounter';
 import { turnstileMode } from './turnstileMode';
 
 export interface GateStore {
@@ -21,6 +22,12 @@ export interface GateLimits {
   name: string;
   ipLimit: number;
   ipWindowSec: number;
+  /**
+   * MIX-2500 (Z10): sól skrótu IP z wiązania środowiska `AUDIT_IP_SALT` (wartość ustawia
+   * właściciel). Klucz licznika = HMAC-SHA-256(sól, IP po normalizacji), nigdy IP wprost.
+   * Brak, pusta albo krótsza niż 32 znaki = odmowa 503 przed jakimkolwiek zapisem.
+   */
+  ipSalt: string | undefined;
   /** Ile przepuszczonych żądań na dobę (UTC) łącznie, ze wszystkich IP. */
   dailyBudget: number;
   /**
@@ -128,7 +135,9 @@ export async function gateLimits(
   const { name } = limits;
   const busy = 'Usługa chwilowo niedostępna. Spróbuj później.';
   if (!kv) return deny(name, 503, 'licznik: brak magazynu KV', busy);
-  const ipKey = `gate:${name}:ip:${ipLimitKey(clientIp(request))}`;
+  const sol = hmacSecret(limits.ipSalt);
+  if (sol === null) return deny(name, 503, 'brak soli skrótu IP', busy);
+  const ipKey = `gate:${name}:ip:${await ipSkrot(sol, clientIp(request))}`;
   const dayKey = `gate:${name}:day:${now.toISOString().slice(0, 10)}`;
   try {
     if (!(await strictBump(kv, ipKey, limits.ipLimit, limits.ipWindowSec))) {
@@ -149,6 +158,15 @@ export async function gateLimits(
     return deny(name, 503, `licznik: ${e instanceof Error ? e.message : String(e)}`, busy);
   }
   return { ok: true };
+}
+
+/**
+ * MIX-2500 (Z10): skrót IP do kluczy KV. IP najpierw normalizowane (ipLimitKey: IPv4 bez zer
+ * wiodących, `::ffff:a.b.c.d` = a.b.c.d, IPv6 = prefiks /64 w jednej postaci), potem
+ * HMAC-SHA-256 z solą. Bez soli nie liczymy (wołający odmawia), żeby nie było klucza z IP.
+ */
+export async function ipSkrot(sol: string, ip: string): Promise<string> {
+  return hmacHex(sol, 'audit-ip', ipLimitKey(ip));
 }
 
 /** Odpowiedź JSON dla odmowy (wspólny kształt endpointów audytu). */

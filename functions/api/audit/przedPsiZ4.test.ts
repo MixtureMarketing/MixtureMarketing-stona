@@ -125,6 +125,7 @@ function start(kv: KV, opts: { token?: string; env?: Record<string, unknown>; ur
       CACHE: kv,
       GOOGLE_BACKEND_KEY: 'key',
       DB: {},
+      AUDIT_IP_SALT: 'sol-testowa-skrotu-ip-0123456789abcdef',
       TURNSTILE_SECRET: 'secret',
       AUDYT_HOSTY_WLASNE_DOD: 'wlasny-przyklad.example',
       ...opts.env,

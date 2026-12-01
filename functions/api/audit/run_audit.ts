@@ -36,6 +36,7 @@ import { auditCacheKey, auditTargetHost, canonicalAuditUrl } from '../_shared/au
 import { serverError } from '../_shared/errors';
 import { kvGetJson, kvPut } from '../_shared/kv';
 import { denialResponse, envInt, gateCaptchaStrict, gateLimits } from '../_shared/publicGate';
+import { hmacSecret } from '../_shared/gateCounter';
 import { PRE_PSI_LIMIT_MS, auditTurnstileExpect, fetchWithSignal, withDeadline } from './_przedPsi';
 import {
   UnsafeUrlError,
@@ -121,6 +122,8 @@ interface Env {
   AUDYT_HOSTY_WLASNE_DOD?: string;
   /** MIX-2447 (R2): '1' = podział wyniku (ogólny + audit_id); brak/inna wartość = pełny wynik. */
   AUDIT_NA_ZYWO?: string;
+  /** MIX-2500 (Z10): sól skrótu IP (≥ 32 znaki); brak = 503 przed Turnstile, cache i KV. */
+  AUDIT_IP_SALT?: string;
   CACHE: KVNamespace;
   DB: D1Database;
 }
@@ -141,6 +144,15 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       );
     }
     const ownHosts = own.hosts;
+    // MIX-2500 (Z10): bez soli skrótu IP nie ma licznika bez IP wprost = odmowa przed
+    // czymkolwiek (także przed trafieniem w cache). Linia logu bez IP.
+    if (hmacSecret(env.AUDIT_IP_SALT) === null) {
+      console.error('[gate:audit-run] odmowa 503: brak soli skrótu IP');
+      return json(
+        { status: 'error', message: 'Audyt jest chwilowo niedostępny. Spróbuj później.' },
+        503,
+      );
+    }
 
     const input = (await request.json()) as {
       url: string;
@@ -213,6 +225,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
           name: 'audit-run',
           ipLimit: LIVE_AUDITS_PER_HOUR,
           ipWindowSec: 3600,
+          ipSalt: env.AUDIT_IP_SALT,
           dailyBudget: envInt(env.AUDIT_DAILY_BUDGET, LIVE_AUDITS_PER_DAY),
           // A12 (MIX-2411): limit na host celu; krok przed PSI, więc w budżecie 3 s (MIX-2441).
           targetHost: {

@@ -44,6 +44,7 @@ function makeEnv() {
       CACHE: makeKV(),
       RESEND_API_KEY: 're_test',
       NOTIFY_EMAIL: 'agencja@example.com',
+      AUDIT_IP_SALT: 'sol-testowa-skrotu-ip-0123456789abcdef',
       TURNSTILE_SECRET: 'secret',
     },
   };
@@ -252,6 +253,7 @@ describe('audit/capture-lead — zgłoszenie do Lineara', () => {
     srodowiskoWejsc(siec, {
       RESEND_API_KEY: 're_test',
       NOTIFY_EMAIL: 'agencja@example.com',
+      AUDIT_IP_SALT: 'sol-testowa-skrotu-ip-0123456789abcdef',
       TURNSTILE_SECRET: 'secret',
       ...dodatkowe,
     });

@@ -78,6 +78,7 @@ function srodowisko(
     CACHE: kv,
     RESEND_API_KEY: 're_test',
     NOTIFY_EMAIL: 'agencja@example.com',
+    AUDIT_IP_SALT: 'sol-testowa-skrotu-ip-0123456789abcdef',
     TURNSTILE_SECRET: opcje.secret ?? 'secret',
     AUDIT_NA_ZYWO: 'flaga' in opcje ? opcje.flaga : '1',
   };

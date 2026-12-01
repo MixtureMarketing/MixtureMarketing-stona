@@ -1,7 +1,7 @@
 // MIX-1395: uwaga 1 werdyktu MIX-1324 (mutant wD: brak kontroli uszkodzonego licznika
 // przeżywał zestaw wykonawcy) i uwaga 3 (IPv4 zmapowany dzielił jeden klucz limitu).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { gateLimits, strictBump, type GateStore } from './publicGate';
+import { gateLimits, ipSkrot, strictBump, type GateStore } from './publicGate';
 
 /** Kształt jak KVNamespace: get → string | null (brak klucza = null), put(key, value, opts). */
 function memKv(init: Record<string, string> = {}) {
@@ -21,7 +21,10 @@ const req = (ip: string | null) =>
     headers: ip === null ? {} : { 'cf-connecting-ip': ip },
   });
 
-const LIMITS = { name: 't', ipLimit: 1, ipWindowSec: 3600, dailyBudget: 100 };
+// MIX-2500: klucz licznika IP = HMAC z solą (ipSkrot), nigdy IP wprost.
+const SOL = 'sol-testowa-skrotu-ip-0123456789abcdef';
+const LIMITS = { name: 't', ipLimit: 1, ipWindowSec: 3600, dailyBudget: 100, ipSalt: SOL };
+const kIp = async (ip: string) => `gate:t:ip:${await ipSkrot(SOL, ip)}`;
 const NOW = new Date('2026-11-12T08:00:00Z');
 
 let errors: string[];
@@ -65,7 +68,7 @@ describe('strictBump: allowlista wartości licznika (wD)', () => {
 
 describe('gateLimits: uszkodzony licznik → 503 z linią powodu (wD)', () => {
   it.each(['abc', '-3', '5abc'])('F14 licznik IP %j → 503', async (bad) => {
-    const { kv } = memKv({ 'gate:t:ip:1.2.3.4': bad });
+    const { kv } = memKv({ [await kIp('1.2.3.4')]: bad });
     const r = await gateLimits(kv, req('1.2.3.4'), LIMITS, NOW);
     expect(r).toEqual({
       ok: false,
@@ -80,7 +83,7 @@ describe('gateLimits: uszkodzony licznik → 503 z linią powodu (wD)', () => {
     const r = await gateLimits(kv, req('1.2.3.4'), LIMITS, NOW);
     expect(r.ok ? 0 : r.status).toBe(503);
     store.set('gate:t:day:2026-11-12', '5');
-    store.delete('gate:t:ip:1.2.3.4');
+    store.delete(await kIp('1.2.3.4'));
     await expect(gateLimits(kv, req('1.2.3.4'), LIMITS, NOW)).resolves.toEqual({ ok: true });
     expect(store.get('gate:t:day:2026-11-12')).toBe('6');
   });
@@ -94,7 +97,7 @@ describe('gateLimits: IPv4 zmapowany liczony jak IPv4 (b)', () => {
     expect(r.ok ? 0 : r.status).toBe(429);
     expect(errors).toEqual(['[gate:t] odmowa 429: limit IP']);
     expect([...store.keys()].filter((k) => k.startsWith('gate:t:ip:'))).toEqual([
-      'gate:t:ip:1.2.3.4',
+      await kIp('1.2.3.4'),
     ]);
   });
   it('F10: dwa różne zmapowane IPv4 mają osobne liczniki → oba ok', async () => {
@@ -106,8 +109,7 @@ describe('gateLimits: IPv4 zmapowany liczony jak IPv4 (b)', () => {
       ok: true,
     });
     expect([...store.keys()].filter((k) => k.startsWith('gate:t:ip:')).sort()).toEqual([
-      'gate:t:ip:1.2.3.4',
-      'gate:t:ip:5.6.7.8',
+      ...[await kIp('1.2.3.4'), await kIp('5.6.7.8')].sort(),
     ]);
   });
   it('F11: brak nagłówka i nie-IP dzielą jeden licznik brak-ip → drugi 429', async () => {
@@ -116,7 +118,7 @@ describe('gateLimits: IPv4 zmapowany liczony jak IPv4 (b)', () => {
     const r = await gateLimits(kv, req('nie-ip'), LIMITS, NOW);
     expect(r.ok ? 0 : r.status).toBe(429);
     expect([...store.keys()].filter((k) => k.startsWith('gate:t:ip:'))).toEqual([
-      'gate:t:ip:brak-ip',
+      await kIp('nie-ip'),
     ]);
   });
 });

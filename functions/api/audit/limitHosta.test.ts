@@ -81,6 +81,7 @@ async function run(
       CACHE: kv,
       GOOGLE_BACKEND_KEY: 'key',
       DB: {},
+      AUDIT_IP_SALT: 'sol-testowa-skrotu-ip-0123456789abcdef',
       TURNSTILE_SECRET: 'secret',
       AUDYT_HOSTY_WLASNE_DOD: 'wlasny-przyklad.example',
       ...envOver,
@@ -274,6 +275,7 @@ describe('gateLimits: targetHost (jednostkowo)', () => {
   const limits = (key: string | null, limit = 3) => ({
     name: 't',
     ipLimit: 100,
+    ipSalt: 'sol-testowa-skrotu-ip-0123456789abcdef',
     ipWindowSec: 3600,
     dailyBudget: 100,
     targetHost: { key, limit, windowSec: 3600 },
