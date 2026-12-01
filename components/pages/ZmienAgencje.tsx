@@ -124,7 +124,11 @@ const ZmienAgencje: React.FC = () => {
           <ul className="mt-10 max-w-3xl space-y-5">
             {CONTENT.twojeStrony.items.map((tekst) => (
               <li key={tekst} className="flex items-start gap-4">
-                <CheckCircle2 size={22} className="mt-0.5 shrink-0 text-secondary" aria-hidden="true" />
+                <CheckCircle2
+                  size={22}
+                  className="mt-0.5 shrink-0 text-secondary"
+                  aria-hidden="true"
+                />
                 <p className="text-[16px] leading-relaxed text-gray-700">{tekst}</p>
               </li>
             ))}

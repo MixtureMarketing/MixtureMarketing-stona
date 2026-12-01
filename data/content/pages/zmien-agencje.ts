@@ -39,7 +39,10 @@ export const ZMIEN_AGENCJE_CONTENT = {
     title: 'Jak wygląda przejście',
     description: 'Kolejność ustalamy razem. Nic nie zmieniamy bez Twojej zgody.',
     items: [
-      { title: 'Pomiar stanu strony', desc: 'Zaczynamy od liczb: szybkość, dostępność, bezpieczeństwo i SEO.' },
+      {
+        title: 'Pomiar stanu strony',
+        desc: 'Zaczynamy od liczb: szybkość, dostępność, bezpieczeństwo i SEO.',
+      },
       { title: 'Rozmowa o celach', desc: '30 minut o tym, czego oczekujesz od strony i reklam.' },
       {
         title: 'Lista tego, co masz',
@@ -65,8 +68,7 @@ export const ZMIEN_AGENCJE_CONTENT = {
   faqs: [
     {
       q: 'Czy muszę powiedzieć obecnej agencji?',
-      a:
-        'Decyzja należy do Ciebie. Warunki umowy sprawdź w jej treści; możemy o nich porozmawiać.',
+      a: 'Decyzja należy do Ciebie. Warunki umowy sprawdź w jej treści; możemy o nich porozmawiać.',
     },
     {
       q: 'Czy strona przestanie działać?',
@@ -82,8 +84,7 @@ export const ZMIEN_AGENCJE_CONTENT = {
     },
     {
       q: 'Co z moimi danymi?',
-      a:
-        'Mierzymy tylko stronę główną. Adres strony zapisujemy na 24 godziny, żeby nie liczyć go ponownie. Gdy poprosisz o pełny raport, adres strony zapisujemy razem z prośbą o kontakt i trzymamy go 90 dni. Szczegóły: polityka prywatności.',
+      a: 'Mierzymy tylko stronę główną. Adres strony zapisujemy na 24 godziny, żeby nie liczyć go ponownie. Gdy poprosisz o pełny raport, adres strony zapisujemy razem z prośbą o kontakt i trzymamy go 90 dni. Szczegóły: polityka prywatności.',
     },
     {
       q: 'Czy gwarantujecie wyniki?',

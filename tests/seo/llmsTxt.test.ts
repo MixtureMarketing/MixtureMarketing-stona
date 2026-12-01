@@ -873,7 +873,9 @@ describe('MIX-1670: sobowtóry przed małymi literami, litera spoza tablicy = d�
 
   it('wiersz w obcym alfabecie dłuższy niż nazwa = odmowa (fail-closed), krótki przechodzi', () => {
     const r = llmsReport(`${base}${'ⲁ'.repeat(19)}\n`, sm, opts);
-    expect(r.problems).toEqual([...hitAB, ...hitAI]);
+    // MIX-1335: /zmien-agencje/ (szkielet 12 znaków) też jest na liście ukrytych i też łapie.
+    const hitZA = [`${L}ścieżka strony ukrytej /zmien-agencje/ (szkielet zmienagencje)`];
+    expect(r.problems).toEqual([...hitAB, ...hitAI, ...hitZA]);
     const twin = llmsReport(`${base}${'ⲁ'.repeat(5)}\n`, sm, opts);
     expect(twin.problems).toEqual([]);
   });
