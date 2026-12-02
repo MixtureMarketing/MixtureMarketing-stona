@@ -45,6 +45,30 @@ export function isBeacon(u, method) {
   return method === 'POST' || /collect|\/ccm\/|\/pagead\//.test(x.pathname);
 }
 
+// Nagłówki Access dokładani WYŁĄCZNIE do żądań na dokładnie ten sam origin co Preview (schemat+host+port).
+export function requestHeaders(url, baseOrigin, reqHeaders, access) {
+  let origin = null;
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    /* data:, blob:, zły adres */
+  }
+  if (origin !== null && origin !== 'null' && origin === baseOrigin) return { ...reqHeaders, ...access };
+  return { ...reqHeaders };
+}
+
+// Nagłówki do HAR: bez cookies, Authorization i nagłówków Access.
+export function harHeaders(h) {
+  return Object.fromEntries(Object.entries(h || {}).filter(([k]) => !DROP_HEADERS.test(k)));
+}
+
+// Każde wystąpienie wartości tokenu w tekście -> ***.
+export function scrubSecrets(s, secretValues) {
+  let t = String(s ?? '');
+  for (const v of secretValues) if (v) t = t.split(v).join('***');
+  return t;
+}
+
 function decodings(s) {
   const out = [s];
   let cur = s;
@@ -101,11 +125,7 @@ async function main() {
     access['CF-Access-Client-Secret'] = (await fs.readFile(secretFile, 'utf8')).trim();
   }
   const secretValues = Object.values(access);
-  const scrub = (s) => {
-    let t = String(s ?? '');
-    for (const v of secretValues) if (v) t = t.split(v).join('***');
-    return t;
-  };
+  const scrub = (s) => scrubSecrets(s, secretValues);
 
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
   const summary = { base: base.origin, accessHeaders: secretValues.length > 0, scenarios: {}, fails: [] };
@@ -170,7 +190,7 @@ async function main() {
       }
       const analytics = isAnalytics(u);
       if (analytics) {
-        const headers = Object.fromEntries(Object.entries(req.headers()).filter(([k]) => !DROP_HEADERS.test(k)));
+        const headers = harHeaders(req.headers());
         const beacon = isBeacon(u, req.method());
         entries.push({
           phase,
@@ -184,8 +204,7 @@ async function main() {
         });
         if (beacon) return req.abort('blockedbyclient');
       }
-      if (origin === base.origin) return req.continue({ headers: { ...req.headers(), ...access } });
-      return req.continue();
+      return req.continue({ headers: requestHeaders(u, base.origin, req.headers(), access) });
     });
     page.on('response', async (res) => {
       const u = res.url();
