@@ -95,6 +95,11 @@ describe('Z10 K1: tekst sekcji = zaakceptowany plik bez znaczników', () => {
     ]);
     expect(oczekiwane.filter(([k]) => k === 'li')).toHaveLength(27);
     expect(naStronie).toEqual(oczekiwane);
+    // Cały tekst sekcji (także poza h2/h3/p/li, np. dodatkowy <span>) = suma bloków z pliku.
+    const bezBialych = (t: string) => t.replace(/\s+/g, '');
+    expect(bezBialych(sekcja!.textContent ?? '')).toBe(
+      bezBialych(oczekiwane.map(([, t]) => t).join('')),
+    );
     // Etykiety pogrubione jak w pliku (**Co:** …).
     expect(sekcja!.querySelectorAll('li > strong')).toHaveLength(27);
     expect(sekcja!.id).toBe('audyt-360-dane');
