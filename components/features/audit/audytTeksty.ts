@@ -87,7 +87,7 @@ export const E3A = {
   zacheta:
     'Zobacz, z czego wynika Twój wynik: 4 kategorie i 3 najważniejsze poprawki. Wystarczy e-mail.',
   /** T9: ramka, widoczna bez e-maila (lista z sekcji 2 spec). */
-  czegoNieNaglowek: 'Czego nie zmierzyliśmy w 60 s',
+  czegoNieNaglowek: 'Czego nie zmierzyliśmy w 60 sekund',
   czegoNie: [
     'Mediany z 3 pomiarów (jeden pomiar może się różnić od kolejnego).',
     'Wersji na komputer (mierzymy telefon).',
