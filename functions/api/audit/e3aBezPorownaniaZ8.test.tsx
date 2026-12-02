@@ -75,8 +75,11 @@ async function audytZeSwiezymWpisem() {
       CACHE: kv,
       GOOGLE_BACKEND_KEY: 'key',
       DB: {},
+      AUDIT_IP_SALT: 'sol-testowa-skrotu-ip-0123456789abcdef',
       TURNSTILE_SECRET: 'secret',
       AUDIT_NA_ZYWO: '1',
+      // Uwaga weryfikatora r1 (V3): zmienna zasady w env nie zmienia C ze stałej.
+      ZASADA_POROWNANIA: 'A',
     },
     body: { url: URL_TESTU, captcha_token: 'good' },
     headers: { 'cf-connecting-ip': '9.9.9.9' },
