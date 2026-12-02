@@ -89,7 +89,12 @@ try {
         xss,
       });
       console.log(
-        `ZRZUT ${ekran} ${w}px serious/critical=${powazne.length} inne=${v.filter((x) => !powazne.includes(x)).map((x) => x.id).join(',') || 0} bledy=${bledy.length} xss=${xss} ${powazne.map((x) => x.id).join(',')}`,
+        `ZRZUT ${ekran} ${w}px serious/critical=${powazne.length} inne=${
+          v
+            .filter((x) => !powazne.includes(x))
+            .map((x) => x.id)
+            .join(',') || 0
+        } bledy=${bledy.length} xss=${xss} ${powazne.map((x) => x.id).join(',')}`,
       );
       await page.close();
     }

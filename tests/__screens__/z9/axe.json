@@ -4,7 +4,7 @@
     "szerokosc": 390,
     "plik": "tests/__screens__/z9/E1-390.png",
     "powazne": [],
-    "inne": 0,
+    "inne": [],
     "bledy": [],
     "xss": 0
   },
@@ -13,7 +13,7 @@
     "szerokosc": 390,
     "plik": "tests/__screens__/z9/E5-390.png",
     "powazne": [],
-    "inne": 0,
+    "inne": [],
     "bledy": [],
     "xss": 0
   },
@@ -22,7 +22,9 @@
     "szerokosc": 390,
     "plik": "tests/__screens__/z9/E2-390.png",
     "powazne": [],
-    "inne": 1,
+    "inne": [
+      "page-has-heading-one (moderate)"
+    ],
     "bledy": [],
     "xss": 0
   },
@@ -31,7 +33,9 @@
     "szerokosc": 390,
     "plik": "tests/__screens__/z9/E3a-390.png",
     "powazne": [],
-    "inne": 1,
+    "inne": [
+      "page-has-heading-one (moderate)"
+    ],
     "bledy": [],
     "xss": 0
   },
@@ -40,7 +44,10 @@
     "szerokosc": 390,
     "plik": "tests/__screens__/z9/E3b-390.png",
     "powazne": [],
-    "inne": 2,
+    "inne": [
+      "heading-order (moderate)",
+      "page-has-heading-one (moderate)"
+    ],
     "bledy": [],
     "xss": 0
   },
@@ -49,7 +56,7 @@
     "szerokosc": 1440,
     "plik": "tests/__screens__/z9/E1-1440.png",
     "powazne": [],
-    "inne": 0,
+    "inne": [],
     "bledy": [],
     "xss": 0
   },
@@ -58,7 +65,7 @@
     "szerokosc": 1440,
     "plik": "tests/__screens__/z9/E5-1440.png",
     "powazne": [],
-    "inne": 0,
+    "inne": [],
     "bledy": [],
     "xss": 0
   },
@@ -67,7 +74,9 @@
     "szerokosc": 1440,
     "plik": "tests/__screens__/z9/E2-1440.png",
     "powazne": [],
-    "inne": 1,
+    "inne": [
+      "page-has-heading-one (moderate)"
+    ],
     "bledy": [],
     "xss": 0
   },
@@ -76,7 +85,9 @@
     "szerokosc": 1440,
     "plik": "tests/__screens__/z9/E3a-1440.png",
     "powazne": [],
-    "inne": 1,
+    "inne": [
+      "page-has-heading-one (moderate)"
+    ],
     "bledy": [],
     "xss": 0
   },
@@ -85,7 +96,10 @@
     "szerokosc": 1440,
     "plik": "tests/__screens__/z9/E3b-1440.png",
     "powazne": [],
-    "inne": 2,
+    "inne": [
+      "heading-order (moderate)",
+      "page-has-heading-one (moderate)"
+    ],
     "bledy": [],
     "xss": 0
   }
