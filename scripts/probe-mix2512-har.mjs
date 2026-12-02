@@ -49,7 +49,8 @@ export function isBeacon(u, method) {
 export function requestHeaders(url, baseOrigin, reqHeaders, access) {
   let origin = null;
   try {
-    origin = new URL(url).origin;
+    const x = new URL(url);
+    if (x.protocol === "https:") origin = x.origin; // blob:/data: mają origin rodzica, ale nie idą siecią
   } catch {
     /* data:, blob:, zły adres */
   }
