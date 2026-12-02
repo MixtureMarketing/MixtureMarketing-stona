@@ -218,7 +218,11 @@ async function main() {
       r.windowZaraz = await page.evaluate(() => typeof window.zaraz);
       r.addressTimeline = await page.evaluate(() => window.__m2512 || []);
       r.guestInBarEver = r.addressTimeline.some((x) => x.href.toLowerCase().includes('example.com'));
-      r.guestInBarMs = r.addressTimeline.filter((x) => !x.href.toLowerCase().includes('example.com'))[0]?.ms ?? null;
+      // ile ms adres gościa był w pasku: od pierwszego wpisu z example.com do pierwszego późniejszego bez niego
+      const tl = r.addressTimeline;
+      const iIn = tl.findIndex((x) => x.href.toLowerCase().includes('example.com'));
+      const back = iIn < 0 ? null : tl.slice(iIn + 1).find((x) => !x.href.toLowerCase().includes('example.com'));
+      r.guestInBarMs = iIn < 0 ? 0 : back ? back.ms - tl[iIn].ms : 'do końca pomiaru';
     } catch (e) {
       summary.fails.push(`${sc.name}: ${scrub(e.message).slice(0, 300)}`);
     }
