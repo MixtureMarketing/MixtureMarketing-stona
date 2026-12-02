@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { auditService, type AuditOgolny } from '@/services/auditService';
 import { auditGdzieService, type GdzieWGoogleWynik } from '@/services/auditGdzieService';
 import { zapytanieGdzie, pustePolaGdzie } from '@/components/features/audit/AuditGdzieWGoogle';
+import { E1 } from '@/components/features/audit/audytTeksty';
 
 /**
  * MIX-2532 (Z13, spec MIX-1315 sekcja 7): „Gdzie jesteś w Google” za VITE_MM_AUDYT_PLACES.
@@ -79,11 +80,13 @@ async function kreator(places: string) {
   return render(<AuditWizard />);
 }
 
+/** MIX-2532 r3: E1 audytu na żywo to ekran Z9 (`AuditStartNaZywo`, treści z audytTeksty E1). */
 function wypelnij(z: { miasto?: string; hasla?: string[] } = {}) {
-  fireEvent.change(screen.getByPlaceholderText('np. twoja-strona.pl'), {
+  expect(screen.getByTestId('ekran-e1')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(E1.etykietaAdresu), {
     target: { value: 'https://sklep.pl' },
   });
-  fireEvent.change(screen.getByPlaceholderText('np. Mixture Marketing Rzeszów'), {
+  fireEvent.change(screen.getByLabelText(E1.etykietaFirmy), {
     target: { value: 'Hydro Rzeszów' },
   });
   if (z.miasto !== undefined)
@@ -91,7 +94,7 @@ function wypelnij(z: { miasto?: string; hasla?: string[] } = {}) {
   (z.hasla ?? []).forEach((h, i) =>
     fireEvent.change(screen.getByLabelText(`Hasło ${i + 1}`), { target: { value: h } }),
   );
-  fireEvent.click(screen.getByRole('button', { name: /Sprawdź błędy/ }));
+  fireEvent.click(screen.getByRole('button', { name: E1.przycisk }));
 }
 
 describe('K5: VITE_MM_AUDYT_PLACES wyłączony', () => {

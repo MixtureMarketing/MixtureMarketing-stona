@@ -2,7 +2,6 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { Zap, Search, ShieldCheck, Globe, ArrowRight, AlertTriangle } from 'lucide-react';
 import Button from '../../common/Button';
-import { PolaGdzieWGoogle, type PolaGdzie } from './AuditGdzieWGoogle';
 
 interface AuditInputStepProps {
   url: string;
@@ -11,8 +10,6 @@ interface AuditInputStepProps {
   setCompanyName: (name: string) => void;
   onSubmit: (e: React.FormEvent) => void;
   error: string | null;
-  /** MIX-2532 (Z13): pola „Gdzie jesteś w Google”; brak = brak pól (przełącznik wyłączony). */
-  gdzie?: { pola: PolaGdzie; setPola: (p: PolaGdzie) => void };
 }
 
 const FEATURES = [
@@ -28,7 +25,6 @@ const AuditInputStep: React.FC<AuditInputStepProps> = ({
   setCompanyName,
   onSubmit,
   error,
-  gdzie,
 }) => {
   return (
     <motion.div
@@ -132,8 +128,6 @@ const AuditInputStep: React.FC<AuditInputStepProps> = ({
                   />
                 </div>
               </div>
-
-              {gdzie && <PolaGdzieWGoogle pola={gdzie.pola} setPola={gdzie.setPola} />}
 
               {error && (
                 <div className="p-3.5 bg-[#fff1f2] text-[#be123c] rounded-xl text-[13px] font-semibold flex items-center gap-2 border border-[#fecdd3]">

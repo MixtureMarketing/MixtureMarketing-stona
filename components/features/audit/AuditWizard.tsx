@@ -382,6 +382,7 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
               setCompanyName={setCompanyName}
               onSubmit={handleUrlSubmit}
               error={error}
+              gdzie={places ? { pola: polaGdzie, setPola: setPolaGdzie } : undefined}
             />
           )}
 
@@ -393,7 +394,6 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
               setCompanyName={setCompanyName}
               onSubmit={handleUrlSubmit}
               error={error}
-              gdzie={places ? { pola: polaGdzie, setPola: setPolaGdzie } : undefined}
             />
           )}
 
