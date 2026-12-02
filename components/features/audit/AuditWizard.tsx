@@ -11,6 +11,9 @@ import {
 import AuditInputStep from './AuditInputStep';
 import AuditEmailGateStep from './AuditEmailGateStep';
 import AuditWynikOgolny from './AuditWynikOgolny';
+import AuditStartNaZywo from './AuditStartNaZywo';
+import { BLEDY_E4 } from './audytTeksty';
+import { komunikatBleduNaZywo } from './audytNaZywo';
 import Container from '../../common/Container';
 import TurnstileWidget from '../contact/TurnstileWidget';
 import type { TurnstileWidgetHandle } from '../../../utils/turnstile';
@@ -40,6 +43,8 @@ const AuditProgress = lazy(() => import('./steps/AuditProgress'));
 // MIX-2449 (Z7): E2 za flagą — kroki ze strumienia run_audit, bez animacji na czas.
 const AuditPostep = lazy(() => import('./steps/AuditPostep'));
 const AuditDashboard = lazy(() => import('./steps/AuditDashboard'));
+// MIX-2553 (Z9): E3b audytu na żywo (4 kategorie, nagłówki, 3 poprawki), treści z audytTeksty.ts.
+const AuditSzczegoly = lazy(() => import('./AuditSzczegoly'));
 
 // EMAIL_GATE + RESULT: dawny kreator (flaga wył.). OGOLNY (E3a + E4) + SZCZEGOLY (E3b): audyt
 // na żywo Z2 za flagą VITE_MM_AUDYT_NA_ZYWO (MIX-2447).
@@ -47,11 +52,10 @@ type Step = 'INPUT' | 'SCANNING' | 'EMAIL_GATE' | 'RESULT' | 'OGOLNY' | 'SZCZEGO
 
 /** Komunikat E4 po nieudanym capture-lead (404 = wynik wygasł w KV po 24 h albo nieznany id). */
 export function komunikatE4(status: number): string {
-  if (status === 404) return 'Wynik audytu wygasł albo nie istnieje. Sprawdź stronę jeszcze raz.';
-  if (status === 400) return 'Sprawdź adres e-mail i numer telefonu.';
+  if (status === 404) return BLEDY_E4.wygasl;
+  if (status === 400) return BLEDY_E4.zlyEmail;
   // 200 bez szczegółów w odpowiedzi: nic nie zmyślamy, prosimy o ponowienie.
-  if (status === PDF_NOT_GENERATED)
-    return 'Szczegóły są chwilowo niedostępne. Spróbuj ponownie za chwilę.';
+  if (status === PDF_NOT_GENERATED) return BLEDY_E4.bezSzczegolow;
   return deliveryFailureReason(status);
 }
 
@@ -141,7 +145,8 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
         console.error(err);
         // Status i komunikat serwera (AuditError): 429 z bramki MIX-1324 niesie własny
         // komunikat limitu, 403 captcha też; 400 = „Sprawdź adres URL”.
-        setError(auditErrorMessage(err));
+        // MIX-2553 (E5): flaga wł. = komunikaty E5 (zły adres i odmowa ochrony ten sam tekst).
+        setError(naZywo ? komunikatBleduNaZywo(err) : auditErrorMessage(err));
         setStep('INPUT');
       }
     },
@@ -352,16 +357,20 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
         {step === 'RESULT' && result && (
           <AuditPdfNotice delivery={pdfDelivery} email={email} onRetry={retryReport} />
         )}
-        {step === 'SZCZEGOLY' && (
-          <div
-            role="status"
-            className="max-w-3xl w-full mx-auto mb-6 rounded-2xl border-2 border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-slate-900"
-          >
-            Dziękujemy. Pełny raport przygotujemy ręcznie i wyślemy na {email}.
-          </div>
-        )}
         <AnimatePresence mode="wait">
-          {step === 'INPUT' && (
+          {/* MIX-2553 (Z9): E1 + E5 audytu na żywo; flaga wył. = dawny formularz. */}
+          {step === 'INPUT' && naZywo && (
+            <AuditStartNaZywo
+              url={url}
+              setUrl={setUrlAndPrefetch}
+              companyName={companyName}
+              setCompanyName={setCompanyName}
+              onSubmit={handleUrlSubmit}
+              error={error}
+            />
+          )}
+
+          {step === 'INPUT' && !naZywo && (
             <AuditInputStep
               url={url}
               setUrl={setUrlAndPrefetch}
@@ -405,7 +414,13 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({ navAuditUrl, consum
             />
           )}
 
-          {(step === 'RESULT' || step === 'SZCZEGOLY') && result && (
+          {step === 'SZCZEGOLY' && szczegoly && (
+            <Suspense fallback={null}>
+              <AuditSzczegoly data={szczegoly} email={email} onReset={reset} />
+            </Suspense>
+          )}
+
+          {step === 'RESULT' && result && (
             <Suspense fallback={<Ladowanie />}>
               {pelnyWynik ? (
                 <AuditDashboard data={pelnyWynik} onReset={reset} />
