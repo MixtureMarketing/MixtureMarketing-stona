@@ -4,7 +4,8 @@ import type { GdzieWGoogleWynik } from '../../../services/auditGdzieService';
 /**
  * Audyt na żywo Z13 (MIX-2532, spec MIX-1315 sekcja 7): „Gdzie jesteś w Google” za przełącznikiem
  * VITE_MM_AUDYT_PLACES. Dwie części: pola wejścia (miasto + do 3 haseł; firma = pole „Nazwa firmy”)
- * na E1 i blok wyniku w E3a. Ekran nazywa listę „lista firm w Mapach Google dla hasła”, nie
+ * wewnątrz jedynej sekcji E1 „Gdzie jesteś w Google (opcjonalnie)” (MIX-2587 = A) i blok wyniku
+ * w E3a. Ekran nazywa listę „lista firm w Mapach Google dla hasła”, nie
  * „pozycja w Google” (spec), z dopiskiem „dane: Google Maps” i zastrzeżeniem „zdjęcie z dziś”.
  */
 
@@ -32,51 +33,71 @@ export function zapytanieGdzie(
   return { firma: f, miasto: m, hasla };
 }
 
-const KLASA_POLA =
-  'w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-secondary focus:ring-4 focus:ring-secondary/15 outline-none transition-all text-[16px]';
+/** Zakres wymaganych pól, gdy odwiedzający wypełnił Z13 częściowo (miasto albo choć jedno hasło). */
+export interface WymaganiaGdzie {
+  /** Cokolwiek z miasta/haseł niepuste: firma, miasto i hasło stają się wymagane. */
+  czesciowo: boolean;
+  /** Pierwsze hasło wymagane tylko, gdy żadne hasło nie jest wpisane. */
+  haslo: boolean;
+}
 
+export function wymaganiaGdzie(pola: PolaGdzie): WymaganiaGdzie {
+  const maHaslo = pola.hasla.some((h) => h.trim() !== '');
+  const czesciowo = pola.miasto.trim() !== '' || maHaslo;
+  return { czesciowo, haslo: czesciowo && !maHaslo };
+}
+
+/**
+ * Pola miasta i haseł wewnątrz sekcji E1 (Z9) „Gdzie jesteś w Google (opcjonalnie)”: bez własnego
+ * `<details>` i tytułu. Styl etykiet i pól przychodzi z E1 (jedna typografia), `required` natywne.
+ */
 export const PolaGdzieWGoogle: React.FC<{
   pola: PolaGdzie;
   setPola: (p: PolaGdzie) => void;
-}> = ({ pola, setPola }) => (
-  <details data-testid="gdzie-pola" className="rounded-xl border border-gray-200 p-4">
-    <summary className="cursor-pointer text-[13px] font-semibold text-gray-600">
-      Gdzie jesteś w Google? <span className="text-gray-400 font-normal">(opcjonalnie)</span>
-    </summary>
-    <p className="mt-2 text-[13px] text-gray-500">
-      Podaj nazwę firmy wyżej, miasto i do 3 haseł, po których szukają Cię klienci.
-    </p>
-    <label className="block mt-3 text-[13px] font-semibold text-gray-600">
-      Miasto
+  klasaEtykiety: string;
+  klasaPola: string;
+}> = ({ pola, setPola, klasaEtykiety, klasaPola }) => {
+  const wym = wymaganiaGdzie(pola);
+  return (
+    <div data-testid="gdzie-pola">
+      <label htmlFor="audyt-miasto" className={`mt-3 block ${klasaEtykiety}`}>
+        Miasto
+      </label>
       <input
+        id="audyt-miasto"
         type="text"
         maxLength={40}
         autoComplete="address-level2"
-        className={`${KLASA_POLA} mt-1`}
+        className={`${klasaPola} mt-1`}
         placeholder="np. Rzeszów"
+        required={wym.czesciowo}
         value={pola.miasto}
         onChange={(e) => setPola({ ...pola, miasto: e.target.value })}
       />
-    </label>
-    {pola.hasla.map((h, i) => (
-      <label key={i} className="block mt-3 text-[13px] font-semibold text-gray-600">
-        Hasło {i + 1}
-        <input
-          type="text"
-          maxLength={60}
-          className={`${KLASA_POLA} mt-1`}
-          placeholder={i === 0 ? 'np. hydraulik' : ''}
-          value={h}
-          onChange={(e) => {
-            const hasla = [...pola.hasla];
-            hasla[i] = e.target.value;
-            setPola({ ...pola, hasla });
-          }}
-        />
-      </label>
-    ))}
-  </details>
-);
+      {pola.hasla.map((h, i) => (
+        <React.Fragment key={i}>
+          <label htmlFor={`audyt-haslo-${i + 1}`} className={`mt-3 block ${klasaEtykiety}`}>
+            Hasło {i + 1}
+          </label>
+          <input
+            id={`audyt-haslo-${i + 1}`}
+            type="text"
+            maxLength={60}
+            className={`${klasaPola} mt-1`}
+            placeholder={i === 0 ? 'np. hydraulik' : ''}
+            required={i === 0 && wym.haslo}
+            value={h}
+            onChange={(e) => {
+              const hasla = [...pola.hasla];
+              hasla[i] = e.target.value;
+              setPola({ ...pola, hasla });
+            }}
+          />
+        </React.Fragment>
+      ))}
+    </div>
+  );
+};
 
 const liczba = (v: number | null, f: (n: number) => string) =>
   typeof v === 'number' && Number.isFinite(v) ? f(v) : '—';
