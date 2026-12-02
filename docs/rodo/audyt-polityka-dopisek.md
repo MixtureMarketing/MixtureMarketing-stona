@@ -1,6 +1,6 @@
 # Szkic: dopisek do polityki prywatności — bezpłatny audyt strony
 
-Status: SZKIC do akceptacji właściciela (decyzja P5 = A, źródło [S9]). Tekst nie jest jeszcze na stronie.
+Status: ZAAKCEPTOWANY 2.12 (MIX-1058 p.25 pkt 3).
 Strona polityki prywatności w serwisie nie jest zmieniana w tej karcie. Znaczniki w nawiasach kwadratowych
 ([K1], [S1] itd.) wskazują, skąd pochodzi każde zdanie; lista źródeł jest na końcu. Przed wgraniem znaczniki
 usuwamy, zostaje sam tekst dla odwiedzającego.
