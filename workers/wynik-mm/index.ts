@@ -16,6 +16,10 @@
  * Kasowanie tylko przy `AUDIT_RETENCJA_KASUJ` = `tak` (ta sama bramka co endpoint
  * `/api/audit/retencja`; wartość ustawia człowiek przy wgraniu), inaczej tryb próbny (tylko liczy).
  * Pomiar i retencja mają osobne try/catch: błąd jednego nie blokuje drugiego.
+ *
+ * MIX-2531 (spec Z11): na końcu ten sam cron zwija zdarzenia zdrowia audytu (ostatnie 7 pełnych
+ * dób UTC) i robi ich retencję (zdarzenia 30 dni, zwinięcia 365 dni), `zdrowieCyklu` →
+ * functions/api/audit/_zdrowie.ts. Własny try/catch; Preview bez DB = pominięcie.
  */
 import { fetchPSI } from '../../functions/api/audit/_psi';
 import {
@@ -33,6 +37,7 @@ import {
 } from '../../functions/api/audit/_wynikMm';
 import { kvPut } from '../../functions/api/_shared/kv';
 import { wykonajRetencje, type WynikRetencji } from '../../functions/api/audit/_retencja';
+import { cyklZdrowia } from '../../functions/api/audit/_zdrowie';
 
 /** Mierzony adres (stały, strona główna). */
 export const CEL_POMIARU = 'https://mixturemarketing.pl/';
@@ -163,6 +168,32 @@ export async function retencjaCyklu(
   }
 }
 
+export type WynikZdrowiaCyklu =
+  | { wykonano: true; doby: number; usuniete: { zdarzenia: number; doby: number } }
+  | { wykonano: false; powod: string };
+
+/** Zwinięcie dobowe i retencja zdrowia audytu (Z11). Nie rzuca; log tylko z liczbami. */
+export async function zdrowieCyklu(
+  env: Env,
+  teraz: number = Date.now(),
+): Promise<WynikZdrowiaCyklu> {
+  if (!env.DB) {
+    console.warn('[audyt:zdrowie] pominięte: brak DB');
+    return { wykonano: false, powod: 'brak DB' };
+  }
+  try {
+    const w = await cyklZdrowia(env.DB, teraz);
+    console.log(
+      `[audyt:zdrowie] doby ${w.doby.length}, usunięte zdarzenia ${w.usuniete.zdarzenia}, doby ${w.usuniete.doby}`,
+    );
+    return { wykonano: true, doby: w.doby.length, usuniete: w.usuniete };
+  } catch (e) {
+    const powod = `błąd: ${nazwaBledu(e)}`;
+    console.error(`[audyt:zdrowie] ${powod}`);
+    return { wykonano: false, powod };
+  }
+}
+
 export default {
   async scheduled(_controller, env) {
     try {
@@ -174,5 +205,7 @@ export default {
     }
     // Niezależnie od wyniku pomiaru (MIX-2498); retencjaCyklu ma własny try/catch.
     await retencjaCyklu(env);
+    // MIX-2531 (Z11): własny try/catch w zdrowieCyklu.
+    await zdrowieCyklu(env);
   },
 } satisfies ExportedHandler<Env>;

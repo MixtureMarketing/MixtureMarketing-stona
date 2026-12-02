@@ -19,6 +19,9 @@
 #   2. wrangler deploy -c workers/wynik-mm/wrangler.toml,
 #   3. pierwszy cron w trybie próbnym: log `[audyt:retencja] {...}` (tylko liczby i id),
 #   4. po odbiorze: AUDIT_RETENCJA_KASUJ=tak w ustawieniach Workera (panel albo wrangler secret put).
+# MIX-2531 (spec Z11): ten sam cron na końcu zwija zdarzenia zdrowia audytu (D1 audyt_zdrowie →
+# audyt_zdrowie_dzien) i kasuje zdarzenia > 30 dni oraz zwinięcia > 365 dni. Wymaga migracji 0012
+# na D1 mixture-db (robi L-SYS) przed wgraniem; bez niej log `[audyt:zdrowie] błąd: Error`.
 
 name = "mixture-wynik-mm"
 main = "index.ts"
