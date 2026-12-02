@@ -138,6 +138,9 @@ function kontekst(
       TURNSTILE_SECRET: 'secret',
       AUDYT_HOSTY_WLASNE_DOD: 'wlasny-przyklad.example',
       AUDIT_NA_ZYWO: '1',
+      // MIX-2557: po Z10 (MIX-2500) audyt bez soli skrótu IP odmawia 503; ta sama sól co w
+      // pozostałych zestawach audytu.
+      AUDIT_IP_SALT: 'sol-testowa-skrotu-ip-0123456789abcdef',
       ...opts.env,
     },
     body: { url: 'https://firma.pl', companyName: 'Firma', captcha_token: 'good', ...opts.body },
@@ -378,6 +381,18 @@ describe('Z7: odmowy przed strumieniem i klienci bez strumienia', () => {
     expect(res!.status).toBe(429);
     expect(res!.headers.get('Content-Type')).toContain('application/json');
   });
+
+  it.each([undefined, '', 'za-krotka-sol'])(
+    'MIX-2557 (Z10): AUDIT_IP_SALT=%j + Accept NDJSON → 503 JSON, nie strumień',
+    async (sol) => {
+      const res = await start(createFakeKV(), { env: { AUDIT_IP_SALT: sol } }).p;
+      expect(res.status).toBe(503);
+      expect(res.headers.get('Content-Type')).toContain('application/json');
+      const b = (await res.json()) as { status: string; message: string };
+      expect(b.status).toBe('error');
+      expect(b.message).toBe('Audyt jest chwilowo niedostępny. Spróbuj później.');
+    },
+  );
 
   it('nieprawidłowy adres → 400 JSON, nie strumień', async () => {
     const res = await start(createFakeKV(), { body: { url: 'javascript:alert(1)' } }).p;
