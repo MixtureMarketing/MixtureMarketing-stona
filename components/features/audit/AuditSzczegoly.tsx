@@ -28,7 +28,7 @@ import {
  * Decyzja P6 = C: bez kolumny „nasz wynik”.
  *
  * A11 (XSS z treści badanej strony): tytuł strony (`seo.title`) pokazujemy jako zwykły tekst
- * w JSX (React escapuje); w module audytu nie ma `dangerouslySetInnerHTML`.
+ * w JSX (React escapuje); bez wstawiania surowego HTML (pilnuje test auditZ9, A11).
  * Treści z audytTeksty.ts.
  */
 interface Props {
@@ -97,7 +97,11 @@ const AuditSzczegoly: React.FC<Props> = ({ data, email, onReset }) => {
             <Kafelek nazwa={E3B.szybkosc} wynik={k.szybkosc} />
             <Kafelek nazwa={E3B.dostepnosc} wynik={k.dostepnosc} />
             <Kafelek nazwa={E3B.bezpieczenstwo} wynik={k.bezpieczenstwo}>
-              <ul data-testid="e3b-naglowki" aria-label={E3B.naglowkiEtykieta} className="space-y-1">
+              <ul
+                data-testid="e3b-naglowki"
+                aria-label={E3B.naglowkiEtykieta}
+                className="space-y-1"
+              >
                 {POZYCJE_NAGLOWKOW.map((p) => {
                   const st = stanNaglowka(c.security_headers, p);
                   return (
@@ -144,7 +148,10 @@ const AuditSzczegoly: React.FC<Props> = ({ data, email, onReset }) => {
             {E3B.poprawkiNaglowek}
           </h3>
           {poprawki.length > 0 ? (
-            <ol data-testid="e3b-poprawki" className="mt-3 space-y-2 list-decimal pl-6 text-slate-800">
+            <ol
+              data-testid="e3b-poprawki"
+              className="mt-3 space-y-2 list-decimal pl-6 text-slate-800"
+            >
               {poprawki.map((p) => (
                 <li key={p}>{p}</li>
               ))}

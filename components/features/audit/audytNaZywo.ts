@@ -1,11 +1,6 @@
 // MIX-2553 (Z9): czysta logika ekranów audytu na żywo (bez treści: zdania są w audytTeksty.ts).
 import type { AuditResult } from '../../../services/auditService';
-import {
-  E5,
-  POPRAWKI_NAGLOWKOW,
-  poprawkaSzybkosci,
-  sekundy,
-} from './audytTeksty';
+import { E5, POPRAWKI_NAGLOWKOW, poprawkaSzybkosci, sekundy } from './audytTeksty';
 
 /** T6 pojawia się po tylu sekundach pomiaru (spec E2). */
 export const PROG_T6_S = 25;

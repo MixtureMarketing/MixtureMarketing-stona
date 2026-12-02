@@ -196,7 +196,8 @@ const ZDANIA_POPRAWEK_SZYBKOSCI: Record<string, (s: string) => string> = {
   'unminified-javascript': (s) => `Skrypty nie są skompresowane — to ${s} straty.`,
   'unminified-css': (s) => `Style nie są skompresowane — to ${s} straty.`,
   'uses-text-compression': (s) => `Serwer nie kompresuje plików — to ${s} straty.`,
-  'server-response-time': (s) => `Serwer odpowiada za wolno — pierwsza odpowiedź trwa o ${s} za długo.`,
+  'server-response-time': (s) =>
+    `Serwer odpowiada za wolno — pierwsza odpowiedź trwa o ${s} za długo.`,
   redirects: (s) => `Przekierowania opóźniają otwarcie strony o ${s}.`,
   'efficient-animated-content': (s) =>
     `Animacje GIF ważą za dużo (lepsze byłoby wideo) — to ${s} straty.`,
@@ -204,10 +205,10 @@ const ZDANIA_POPRAWEK_SZYBKOSCI: Record<string, (s: string) => string> = {
 
 /** Poprawka szybkości o nieznanym id: bez tekstu z PSI (nie pokazujemy obcych treści). */
 export const poprawkaSzybkosci = (id: string, sekundyTekst: string) =>
-  (ZDANIA_POPRAWEK_SZYBKOSCI[id] ??
-    ((s: string) => `Google wskazuje inną poprawkę szybkości — strona ładuje się o ${s} dłużej.`))(
-    sekundyTekst,
-  );
+  (
+    ZDANIA_POPRAWEK_SZYBKOSCI[id] ??
+    ((s: string) => `Google wskazuje inną poprawkę szybkości — strona ładuje się o ${s} dłużej.`)
+  )(sekundyTekst);
 
 /** Poprawki z braków nagłówków bezpieczeństwa. */
 export const POPRAWKI_NAGLOWKOW: Record<string, string> = {
@@ -232,7 +233,8 @@ export const E5 = {
   /** (nowe) 503: PSI nie odpowiedział w 55 s i nie było wyniku z cache (spec sekcja 2). */
   googleNieOdpowiedzial: 'Google nie zdążył zmierzyć strony. Spróbuj ponownie za chwilę.',
   /** (nowe) 403: weryfikacja antybotowa. */
-  weryfikacja: 'Nie udało się potwierdzić, że nie jesteś robotem. Odśwież stronę i spróbuj ponownie.',
+  weryfikacja:
+    'Nie udało się potwierdzić, że nie jesteś robotem. Odśwież stronę i spróbuj ponownie.',
   /** (nowe) brak połączenia. */
   siec: 'Brak połączenia z serwerem. Sprawdź internet i spróbuj ponownie.',
   /** (nowe) inny błąd serwera. */

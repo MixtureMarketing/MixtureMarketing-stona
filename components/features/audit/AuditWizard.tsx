@@ -55,8 +55,7 @@ export function komunikatE4(status: number): string {
   if (status === 404) return BLEDY_E4.wygasl;
   if (status === 400) return BLEDY_E4.zlyEmail;
   // 200 bez szczegółów w odpowiedzi: nic nie zmyślamy, prosimy o ponowienie.
-  if (status === PDF_NOT_GENERATED)
-    return BLEDY_E4.bezSzczegolow;
+  if (status === PDF_NOT_GENERATED) return BLEDY_E4.bezSzczegolow;
   return deliveryFailureReason(status);
 }
 

@@ -47,7 +47,10 @@ let zle = 0;
 try {
   for (const w of SZEROKOSCI) {
     for (const ekran of EKRANY) {
-      const page = await browser.newPage({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 });
+      const page = await browser.newPage({
+        viewport: { width: w, height: 900 },
+        deviceScaleFactor: 1,
+      });
       const bledy = [];
       page.on('pageerror', (e) => bledy.push(String(e)));
       page.on('dialog', (d) => {
@@ -76,9 +79,17 @@ try {
       const powazne = v.filter((x) => x.impact === 'serious' || x.impact === 'critical');
       const xss = await page.evaluate(() => document.querySelectorAll('img[onerror]').length);
       if (powazne.length || bledy.length || xss) zle++;
-      wyniki.push({ ekran, szerokosc: w, plik: path.relative(ROOT, plik), powazne, inne: v.length - powazne.length, bledy, xss });
+      wyniki.push({
+        ekran,
+        szerokosc: w,
+        plik: path.relative(ROOT, plik),
+        powazne,
+        inne: v.filter((x) => !powazne.includes(x)).map((x) => `${x.id} (${x.impact})`),
+        bledy,
+        xss,
+      });
       console.log(
-        `ZRZUT ${ekran} ${w}px serious/critical=${powazne.length} inne=${v.length - powazne.length} bledy=${bledy.length} xss=${xss} ${powazne.map((x) => x.id).join(',')}`,
+        `ZRZUT ${ekran} ${w}px serious/critical=${powazne.length} inne=${v.filter((x) => !powazne.includes(x)).map((x) => x.id).join(',') || 0} bledy=${bledy.length} xss=${xss} ${powazne.map((x) => x.id).join(',')}`,
       );
       await page.close();
     }

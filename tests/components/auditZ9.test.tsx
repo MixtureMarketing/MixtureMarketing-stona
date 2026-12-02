@@ -5,7 +5,12 @@ import ts from 'typescript';
 import axe from 'axe-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { AuditError, auditService, type AuditOgolny, type AuditResult } from '@/services/auditService';
+import {
+  AuditError,
+  auditService,
+  type AuditOgolny,
+  type AuditResult,
+} from '@/services/auditService';
 import AuditStartNaZywo from '@/components/features/audit/AuditStartNaZywo';
 import AuditPostep from '@/components/features/audit/steps/AuditPostep';
 import AuditWynikOgolny from '@/components/features/audit/AuditWynikOgolny';
@@ -139,7 +144,10 @@ describe('K2: widoczne treści tylko z audytTeksty.ts', () => {
 });
 
 // ---------- fikstury ----------
-const OGOLNY: AuditOgolny = { client: { url: 'https://sklep.pl/', total_score: 72 }, audit_id: 'ab'.repeat(32) };
+const OGOLNY: AuditOgolny = {
+  client: { url: 'https://sklep.pl/', total_score: 72 },
+  audit_id: 'ab'.repeat(32),
+};
 
 function szczegoly(nad: Partial<SzczegolyKlienta> = {}): AuditResult {
   const client = {
@@ -240,9 +248,9 @@ describe('E5 komunikaty', () => {
     [0, E5.siec],
     [500, E5.inny],
   ])('status %i', (status, tekst) => {
-    expect(komunikatBleduNaZywo(new AuditError(status, 'Invalid URL — blocked host 10.0.0.1'))).toBe(
-      tekst,
-    );
+    expect(
+      komunikatBleduNaZywo(new AuditError(status, 'Invalid URL — blocked host 10.0.0.1')),
+    ).toBe(tekst);
   });
 
   it('(−) odmowa ochrony (400 z powodem z serwera) = ten sam tekst co zły adres, bez powodu', () => {
@@ -350,9 +358,7 @@ describe('E3b szczegóły', () => {
     expect(naglowki[0].textContent).toContain(NAZWY_NAGLOWKOW.hsts);
     const poprawki = within(screen.getByTestId('e3b-poprawki')).getAllByRole('listitem');
     expect(poprawki).toHaveLength(3);
-    expect(poprawki[0].textContent).toBe(
-      'Obrazy ważą za dużo — strona ładuje się o 2,1 s dłużej.',
-    );
+    expect(poprawki[0].textContent).toBe('Obrazy ważą za dużo — strona ładuje się o 2,1 s dłużej.');
     // P6 = C: bez kolumny „nasz wynik”.
     expect(container.textContent).not.toMatch(/mixturemarketing/i);
     // Obcy tekst z PSI (angielski tytuł) nie trafia na ekran.
@@ -405,7 +411,9 @@ describe('A11: `<title>` z kodem HTML pokazany dosłownie, bez wykonania', () =>
       'components/features/audit/AuditWizard.tsx',
       'components/features/audit/audytTeksty.ts',
     ])
-      expect(zrodlo(p)).not.toMatch(/dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML/);
+      expect(zrodlo(p)).not.toMatch(
+        /dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML/,
+      );
   });
 });
 
@@ -421,9 +429,21 @@ describe('K3: axe 0 serious/critical na każdym ekranie (jsdom)', () => {
   it.each([
     ['E1', () => e1()],
     ['E5', () => e1(E5.zlyAdres)],
-    ['E2', () => render(<AuditPostep targetUrl="https://sklep.pl" kroki={[{ step: 'html', status: 'ok', elapsed_ms: 900 }]} />)],
+    [
+      'E2',
+      () =>
+        render(
+          <AuditPostep
+            targetUrl="https://sklep.pl"
+            kroki={[{ step: 'html', status: 'ok', elapsed_ms: 900 }]}
+          />,
+        ),
+    ],
     ['E3a+E4', () => e3a()],
-    ['E4 błąd', () => e3a(OGOLNY, 'Wynik audytu wygasł albo nie istnieje. Sprawdź stronę jeszcze raz.')],
+    [
+      'E4 błąd',
+      () => e3a(OGOLNY, 'Wynik audytu wygasł albo nie istnieje. Sprawdź stronę jeszcze raz.'),
+    ],
     ['E3b', () => e3b()],
   ])('%s', async (_n, pokaz) => {
     const { container } = pokaz();
