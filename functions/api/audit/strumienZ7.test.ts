@@ -51,10 +51,12 @@ const PLACES_OK = { places: [{ rating: 4.8, userRatingCount: 120 }] };
 let sterowane: Partial<Record<Zrodlo, { zwolnij: () => void; ruszyl: boolean }>>;
 let opoznienia: Partial<Record<Zrodlo | 'siteverify', number>>;
 let psiTryb: 'ok' | 'http500' | 'bez-lighthouse';
+let htmlTryb: 'ok' | 'http500';
 let fetchMock: ReturnType<typeof vi.fn>;
 
 function cialoZrodla(z: Zrodlo): Response {
   if (z === 'html') {
+    if (htmlTryb === 'http500') return new Response('err', { status: 500 });
     return new Response('<html><title>Firma</title></html>', {
       status: 200,
       headers: { 'content-type': 'text/html; charset=utf-8' },
@@ -89,6 +91,7 @@ beforeEach(() => {
   sterowane = {};
   opoznienia = {};
   psiTryb = 'ok';
+  htmlTryb = 'ok';
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     if (u.includes('challenges.cloudflare.com')) {
@@ -135,7 +138,8 @@ function kontekst(
   return fnContext({
     env: {
       CACHE: kv,
-      GOOGLE_BACKEND_KEY: 'key',
+      // MIX-2578 (O6): wyróżniająca wartość klucza — szukana w KAŻDEJ linii strumienia.
+      GOOGLE_BACKEND_KEY: KLUCZ_GOOGLE,
       DB: {},
       TURNSTILE_SECRET: 'secret',
       AUDYT_HOSTY_WLASNE_DOD: 'wlasny-przyklad.example',
@@ -155,6 +159,9 @@ const start = (kv: KV, opts?: Parameters<typeof kontekst>[1]) => {
   return { ctx, p: (onRequestPost as unknown as Handler)(ctx as never) };
 };
 
+/** MIX-2578 (O6): wartość sekretu w środowisku testu; nie może pojawić się w żadnej linii. */
+const KLUCZ_GOOGLE = 'KLUCZ-GOOGLE-TESTOWY-5d1e9b';
+
 /** MIX-2550 (K1): dokładne zbiory pól każdego rodzaju linii strumienia (posortowane). */
 const KLUCZE_KROKU = ['elapsed_ms', 'status', 'step', 'type'];
 const KLUCZE_WYNIKU = ['audit_id', 'data', 'elapsed_ms', 'status', 'type'];
@@ -169,14 +176,109 @@ const KLUCZE_BLEDU_WYJATKU = [
   'status',
   'type',
 ];
+const KLUCZE_WYNIKU_STALE = [
+  'audit_id',
+  'data',
+  'elapsed_ms',
+  'notice',
+  'source',
+  'stale',
+  'status',
+  'type',
+];
 const POLA_KLIENTA = ['url', 'generated_at', 'total_score', 'partial', 'unavailable'];
 
-/** Wynik ogólny linii końcowej: tylko `client` (i opcjonalnie `mm`), klient z allowlisty. */
+/**
+ * MIX-2578 (W5, K1): format wartości `request_id` = format generatora (`crypto.randomUUID()`,
+ * UUID v4 małymi literami). Allowlista formatu: base64, tekst wyjątku albo stała nie przejdą.
+ */
+const REQUEST_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const ID_AUDYTU_RE = /^[0-9a-f]{64}$/;
+const KROKI = ['pre_psi', 'html', 'psi', 'maps', 'score'];
+const STATUSY_KROKU = ['ok', 'error', 'skipped'];
+const KOMUNIKAT_WYJATKU = 'Nie udało się przeprowadzić audytu. Spróbuj ponownie za chwilę.';
+const KOMUNIKAT_PSI =
+  'Pomiar wydajności (PageSpeed Insights) chwilowo niedostępny — spróbuj ponownie za minutę.';
+
+/**
+ * Wynik ogólny linii końcowej: DOKŁADNIE `{ client }` (zasada C, MIX-2514: bez `mm`), klient
+ * z allowlisty pól; MIX-2578 (O5): także wartości — total_score liczba 0–100, url http(s),
+ * generated_at data ISO, partial tylko `true`, unavailable tylko scrape|reputation i tylko
+ * razem z partial.
+ */
 function sprawdzDaneOgolne(data: unknown) {
   const d = data as { client: Record<string, unknown> };
   expect(Object.keys(d)).toEqual(['client']);
-  for (const pole of Object.keys(d.client)) expect(POLA_KLIENTA).toContain(pole);
-  expect(typeof d.client.total_score).toBe('number');
+  const c = d.client;
+  for (const pole of Object.keys(c)) expect(POLA_KLIENTA).toContain(pole);
+  expect(typeof c.total_score).toBe('number');
+  expect(Number.isFinite(c.total_score)).toBe(true);
+  expect(c.total_score as number).toBeGreaterThanOrEqual(0);
+  expect(c.total_score as number).toBeLessThanOrEqual(100);
+  if ('url' in c) expect(c.url).toMatch(/^https?:\/\/[^\s"<>]+$/);
+  if ('generated_at' in c) {
+    expect(c.generated_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/);
+  }
+  if ('partial' in c) expect(c.partial).toBe(true);
+  expect('unavailable' in c).toBe('partial' in c);
+  if ('unavailable' in c) {
+    const u = c.unavailable as unknown[];
+    expect(Array.isArray(u)).toBe(true);
+    expect(u.length).toBeGreaterThan(0);
+    for (const s of u) expect(['scrape', 'reputation']).toContain(s);
+  }
+}
+
+/**
+ * MIX-2578 (K1): wartości pól KAŻDEJ linii strumienia (nie tylko nazwy kluczy). `request_id`
+ * wolno tylko w linii błędu wyjątku i tylko w formacie generatora; komunikaty błędów dosłowne.
+ */
+function sprawdzWartosciLinii(o: Record<string, unknown>, surowa: string) {
+  expect(surowa).not.toContain(KLUCZ_GOOGLE);
+  expect(Number.isInteger(o.elapsed_ms)).toBe(true);
+  expect(o.elapsed_ms as number).toBeGreaterThanOrEqual(0);
+  if ('request_id' in o) {
+    expect(o.type).toBe('error');
+    expect(o.code).toBe(500);
+  }
+  if (o.type === 'step') {
+    expect(Object.keys(o).sort()).toEqual(KLUCZE_KROKU);
+    expect(KROKI).toContain(o.step);
+    expect(STATUSY_KROKU).toContain(o.status);
+  } else if (o.type === 'result') {
+    expect(o.status).toBe('success');
+    expect(o.audit_id).toMatch(ID_AUDYTU_RE);
+    if ('source' in o) expect(['cache', 'cache_stale']).toContain(o.source);
+    const klucze =
+      o.source === 'cache_stale'
+        ? KLUCZE_WYNIKU_STALE
+        : o.source === 'cache'
+          ? KLUCZE_WYNIKU_CACHE
+          : KLUCZE_WYNIKU.concat('partial' in o ? ['partial'] : []).sort();
+    expect(Object.keys(o).sort()).toEqual(klucze);
+    if ('partial' in o) expect(o.partial).toBe(true);
+    if (o.source === 'cache_stale') {
+      expect(o.stale).toBe(true);
+      expect(typeof o.notice).toBe('string');
+    }
+    sprawdzDaneOgolne(o.data);
+  } else if (o.type === 'error') {
+    expect(o.status).toBe('error');
+    if (o.code === 500) {
+      expect(Object.keys(o).sort()).toEqual(KLUCZE_BLEDU_WYJATKU);
+      expect(o.error).toBe('server_error');
+      expect(o.request_id).toMatch(REQUEST_ID_RE);
+      expect(o.message).toBe(
+        `${KOMUNIKAT_WYJATKU} (kod błędu: ${(o.request_id as string).slice(0, 8)})`,
+      );
+    } else {
+      expect(o.code).toBe(503);
+      expect(Object.keys(o).sort()).toEqual(KLUCZE_BLEDU_PSI);
+      expect(o.message).toBe(KOMUNIKAT_PSI);
+    }
+  } else {
+    throw new Error(`nieznany typ linii: ${String(o.type)}`);
+  }
 }
 
 /** Czytnik linii strumienia: kolejna pełna linia (JSON) albo null na końcu strumienia. */
@@ -192,7 +294,8 @@ function czytnik(res: Response) {
         bufor = bufor.slice(nl + 1);
         const o = JSON.parse(l) as Record<string, unknown>;
         // MIX-2550 (K1): linia kroku ma DOKŁADNIE te pola — żadnych wartości ze źródła.
-        if (o.type === 'step') expect(Object.keys(o).sort()).toEqual(KLUCZE_KROKU);
+        // MIX-2578 (K1): pola i WARTOŚCI każdej linii (format request_id, komunikaty, sekret).
+        sprawdzWartosciLinii(o, l);
         return o;
       }
       const { done, value } = await reader.read();
@@ -354,7 +457,8 @@ describe('Z7: porażka w strumieniu = linia błędu, bez zmyślonych liczb', () 
       expect(krokiZ(linie)).not.toContain('score:ok');
       const k = linie[linie.length - 1];
       expect(k).toMatchObject({ type: 'error', status: 'error', code: 503 });
-      expect(String(k.message)).toContain('PageSpeed Insights');
+      // MIX-2578 (O6): komunikat dosłowny — dopisek do wartości dozwolonego klucza = czerwono.
+      expect(k.message).toBe(KOMUNIKAT_PSI);
       // MIX-2550 (K1): dokładne pola linii błędu — dodatkowe pole (klucz, liczba) = czerwono.
       expect(Object.keys(k).sort()).toEqual(KLUCZE_BLEDU_PSI);
       expect(k).not.toHaveProperty('data');
@@ -390,6 +494,33 @@ describe('Z7: porażka w strumieniu = linia błędu, bez zmyślonych liczb', () 
     });
     expect(String(k.notice)).toContain('pomiar na żywo nie zdążył');
     expect((k.data as { client: { total_score: number } }).client.total_score).toBe(66);
+    // MIX-2578: dokładne pola linii cache_stale (uwaga 2 weryfikatora MIX-2550 r1).
+    expect(Object.keys(k).sort()).toEqual(KLUCZE_WYNIKU_STALE);
+    expect(k.data).toEqual({
+      client: { url: 'https://firma.pl/', total_score: 66, generated_at: '2026-11-29T10:00:00Z' },
+    });
+  });
+
+  it('MIX-2578 (O5): HTML pada → wynik częściowy: partial true, unavailable dokładnie [scrape]', async () => {
+    htmlTryb = 'http500';
+    const linie = await wszystkieLinie(await start(createFakeKV()).p);
+    expect(krokiZ(linie)).toContain('html:error');
+    const k = linie[linie.length - 1] as {
+      type: string;
+      partial: unknown;
+      data: { client: Record<string, unknown> };
+    };
+    expect(k.type).toBe('result');
+    expect(k.partial).toBe(true);
+    expect(k.data.client.partial).toBe(true);
+    expect(k.data.client.unavailable).toEqual(['scrape']);
+    expect(Object.keys(k.data.client).sort()).toEqual([
+      'generated_at',
+      'partial',
+      'total_score',
+      'unavailable',
+      'url',
+    ]);
   });
 
   const MARKER = 'ZNACZNIK-WYJATKU-7f3a9c';
@@ -417,6 +548,16 @@ describe('Z7: porażka w strumieniu = linia błędu, bez zmyślonych liczb', () 
     expect(Object.keys(k).sort()).toEqual(KLUCZE_BLEDU_WYJATKU);
     expect(k).not.toHaveProperty('data');
     expect(String(k.message)).toMatch(/kod błędu/);
+    // MIX-2578 (W5): wartość request_id w formacie generatora (UUID v4), nie zakodowany tekst
+    // wyjątku; kod w komunikacie = początek tego samego identyfikatora.
+    expect(k.request_id).toMatch(REQUEST_ID_RE);
+    expect(k.error).toBe('server_error');
+    expect(k.message).toBe(
+      `${KOMUNIKAT_WYJATKU} (kod błędu: ${(k.request_id as string).slice(0, 8)})`,
+    );
+    for (const kodowanie of [btoa(`awaria CSPRNG ${MARKER}`), btoa(MARKER).slice(0, 12)]) {
+      expect(cialo).not.toContain(kodowanie);
+    }
   });
 });
 
