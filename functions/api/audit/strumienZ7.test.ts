@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { onRequestPost, chceStrumienia } from './run_audit';
 import { auditCacheKey } from '../_shared/auditCache';
 import { KLUCZ_WYNIKU_MM, ZASADA_POROWNANIA, zbudujWpis } from './_wynikMm';
+import { wynikOgolny } from './_szczegolyAudytu';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
 
 /**
@@ -499,6 +500,30 @@ describe('Z7: porażka w strumieniu = linia błędu, bez zmyślonych liczb', () 
     expect(k.data).toEqual({
       client: { url: 'https://firma.pl/', total_score: 66, generated_at: '2026-11-29T10:00:00Z' },
     });
+  });
+
+  it('MIX-2578 (O5): wynikOgolny — unavailable tylko scrape|reputation, wejście nietknięte', () => {
+    const pelny = {
+      client: {
+        url: 'https://firma.pl/',
+        total_score: 71,
+        partial: true,
+        unavailable: ['scrape', 'speed_score:91', 'reputation', KLUCZ_GOOGLE],
+        metrics: { lcp: 1800 },
+      },
+    };
+    const kopia = structuredClone(pelny);
+    const o = wynikOgolny(pelny);
+    expect(o).toEqual({
+      client: {
+        url: 'https://firma.pl/',
+        total_score: 71,
+        partial: true,
+        unavailable: ['scrape', 'reputation'],
+      },
+    });
+    // Wynik ogólny nie może dopisywać niczego do pełnego wyniku (szczegóły w KV, cache).
+    expect(pelny).toEqual(kopia);
   });
 
   it('MIX-2578 (O5): HTML pada → wynik częściowy: partial true, unavailable dokładnie [scrape]', async () => {
