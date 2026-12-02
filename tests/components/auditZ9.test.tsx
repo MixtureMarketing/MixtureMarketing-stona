@@ -52,6 +52,8 @@ const PLIKI_EKRANOW = [
   'components/features/audit/AuditWynikOgolny.tsx',
   'components/features/audit/AuditSzczegoly.tsx',
   'components/features/audit/audytNaZywo.ts',
+  // MIX-2585 (K4, uwaga 3 weryfikatora MIX-2579): przycisk T15 (Z15) — treść tylko z audytTeksty.ts.
+  'components/features/audit/AudytWejscie.tsx',
 ];
 /** Atrybuty techniczne (nie treść): wartości pomijane. */
 const ATRYBUTY_TECHNICZNE = new Set([
