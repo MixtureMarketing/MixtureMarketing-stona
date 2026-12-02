@@ -113,8 +113,18 @@ async function otworzMenu(page) {
   await page.waitForTimeout(900);
   // MIX-2585: pomiar dopiero po końcu animacji wejścia (pozycje menu mają transitionDelay do
   // kilkuset ms; axe w trakcie przejścia opacity raz widział kontrast, raz nie — obie nogi różne).
+  // Tylko animacje skończone (pulsowanie itp. ma iterations = Infinity i nigdy się nie kończy),
+  // z limitem 5 s na wszelki wypadek.
   await page.evaluate(() =>
-    Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+    Promise.race([
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+          .map((a) => a.finished.catch(() => undefined)),
+      ),
+      new Promise((r) => setTimeout(r, 5000)),
+    ]),
   );
   await page.waitForTimeout(300);
 }
