@@ -111,6 +111,12 @@ async function bezNakladkiDev(page) {
 async function otworzMenu(page) {
   await page.click('button[aria-controls="mobile-menu"]');
   await page.waitForTimeout(900);
+  // MIX-2585: pomiar dopiero po końcu animacji wejścia (pozycje menu mają transitionDelay do
+  // kilkuset ms; axe w trakcie przejścia opacity raz widział kontrast, raz nie — obie nogi różne).
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+  );
+  await page.waitForTimeout(300);
 }
 
 /** Przewinięcie całej strony krokami (LazyHydrate whenVisible), axe bez powrotu na górę. */
