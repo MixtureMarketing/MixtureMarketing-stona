@@ -140,6 +140,21 @@ async function main() {
     const docs = [];
     const zarazScripts = [];
     let phase = 'zgoda';
+    const thirdPartyHosts = {};
+    // Oś czasu adresu w pasku (U1): adres przy starcie dokumentu i każda zmiana historii, zanim ruszy kod strony.
+    await page.evaluateOnNewDocument(() => {
+      const t0 = performance.now();
+      const log = [{ ms: 0, how: 'start', href: location.pathname + location.search }];
+      window.__m2512 = log;
+      for (const fn of ['pushState', 'replaceState']) {
+        const orig = history[fn];
+        history[fn] = function (...a) {
+          const r = orig.apply(this, a);
+          log.push({ ms: Math.round(performance.now() - t0), how: fn, href: location.pathname + location.search });
+          return r;
+        };
+      }
+    });
     await page.setRequestInterception(true);
     page.on('request', (req) => {
       const u = req.url();
@@ -148,6 +163,10 @@ async function main() {
         origin = new URL(u).origin;
       } catch {
         /* data:, blob: */
+      }
+      if (origin && origin !== base.origin && phase === 'scenariusz') {
+        const h = new URL(u).host;
+        thirdPartyHosts[h] = (thirdPartyHosts[h] || 0) + 1;
       }
       const analytics = isAnalytics(u);
       if (analytics) {
@@ -197,11 +216,15 @@ async function main() {
       await new Promise((ok) => setTimeout(ok, 10000));
       r.finalUrl = await page.evaluate(() => location.pathname + location.search);
       r.windowZaraz = await page.evaluate(() => typeof window.zaraz);
+      r.addressTimeline = await page.evaluate(() => window.__m2512 || []);
+      r.guestInBarEver = r.addressTimeline.some((x) => x.href.toLowerCase().includes('example.com'));
+      r.guestInBarMs = r.addressTimeline.filter((x) => !x.href.toLowerCase().includes('example.com'))[0]?.ms ?? null;
     } catch (e) {
       summary.fails.push(`${sc.name}: ${scrub(e.message).slice(0, 300)}`);
     }
     const scen = entries.filter((e) => e.phase === 'scenariusz');
     const hit = (e) => has(e.url) || has(e.postData) || has(e.headers.referer);
+    r.thirdPartyHostsScenario = thirdPartyHosts;
     r.analyticsRequests = entries.length;
     r.analyticsRequestsScenario = scen.length;
     r.zarazRequestsScenario = scen.filter((e) => new URL(e.url).pathname.startsWith('/cdn-cgi/zaraz/')).length;
@@ -226,7 +249,7 @@ async function main() {
       referer: snippet(e.headers.referer),
     }));
     r.documents = docs.map((d) => {
-      const b = d.body || '';
+      const b = (d.body || '').replace(/<!--[\s\S]*?-->/g, ''); // komentarze HTML nie są skryptami
       const firstScript = b.indexOf('<script');
       const iJs = b.indexOf('/cdn-cgi/zaraz/i.js');
       const iJsTag = iJs >= 0 ? b.lastIndexOf('<script', iJs) : -1;
@@ -239,7 +262,7 @@ async function main() {
         firstScriptPos: firstScript,
         zarazIjsPos: iJs,
         scriptsBeforeIjs: scriptsBefore,
-        scrubIsFirstScript: firstScript >= 0 && b.slice(firstScript, firstScript + 400).includes('__mmAuditDeepLink'),
+        scrubIsFirstScript: firstScript >= 0 && b.slice(firstScript, b.indexOf('</script>', firstScript)).includes('__mmAuditDeepLink'),
       };
     });
     r.zarazScripts = zarazScripts.map((z) => {
@@ -282,10 +305,11 @@ async function main() {
   await fs.writeFile(path.join(out, 'podsumowanie.json'), text);
   console.log(text);
   for (const [n, r] of Object.entries(summary.scenarios)) {
-    console.log(`WYNIK ${n}: trafienia=${r.hits.total} (zaraz=${r.hits.zaraz}, google=${r.hits.google}; url=${r.hits.inUrl}, treść=${r.hits.inBody}, referer=${r.hits.inReferer}) żądania_analityczne=${r.analyticsRequestsScenario} beacony=${r.beaconsScenario}`);
+    console.log(`WYNIK ${n}: trafienia=${r.hits.total} (zaraz=${r.hits.zaraz}, google=${r.hits.google}; url=${r.hits.inUrl}, treść=${r.hits.inBody}, referer=${r.hits.inReferer}) żądania_analityczne=${r.analyticsRequestsScenario} beacony=${r.beaconsScenario} adres_w_pasku=${r.guestInBarEver} do_ms=${r.guestInBarMs}`);
   }
-  const accessFail = Object.values(summary.scenarios).some((r) => (r.documents || []).some((d) => d.accessLogin || d.status >= 400));
-  if (accessFail) summary.fails.push('dokument z logowaniem Access albo status >= 400');
+  // Status 404 dokumentu (np. /AUDYT-360/) to wynik pomiaru, nie błąd; błąd = strona logowania Access.
+  const accessFail = Object.values(summary.scenarios).some((r) => (r.documents || []).some((d) => d.accessLogin));
+  if (accessFail) summary.fails.push('dokument ze stroną logowania Cloudflare Access');
   if (summary.fails.length) {
     console.error('BŁĘDY:\n' + summary.fails.join('\n'));
     process.exit(1);
