@@ -25,6 +25,7 @@ import PricingTable from '../common/PricingTable';
 import { cmsService } from '../../services/cmsService';
 import { PricingSectionData, PricingTier } from '../../types';
 import AuditTeaser from '../features/audit/AuditTeaser';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 import BaseCta from '../common/BaseCta';
 import FaqSection from '../sections/FaqSection';
 import GoogleAdsCalculator from '../features/marketing/GoogleAdsCalculator';
@@ -218,6 +219,9 @@ const GoogleAds: React.FC = () => {
         </Container>
       </section>
 
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
+
       {/* MIX-1850: sekcja lokalna Rzeszów w pierwszej połowie strony, zaraz po pierwszej
           sekcji z ofertą (Branże: usługi | e-commerce), a nie przed stopką. */}
       <LocalRzeszowSection content={LOCAL_RZESZOW_GOOGLE_ADS} onConsult={openConsult} />
@@ -301,6 +305,8 @@ const GoogleAds: React.FC = () => {
           )}
         </Container>
       </section>
+
+      <AudytWejscieSekcja />
 
       {/* Linki kontekstowe w treści (MIX-1260): skalowanie budżetu, audyt 360, wycena. */}
       <section className="bg-white py-12">

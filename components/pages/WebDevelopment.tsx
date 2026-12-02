@@ -13,6 +13,7 @@ import StickyMobileBar from '../common/StickyMobileBar';
 import BaseCta from '../common/BaseCta';
 import { SITE_CONFIG } from '../../config/site';
 import Container from '../common/Container';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 
 // Refactored Sub-components
 import WebDevHeroTitle from '../features/web-development/WebDevHeroTitle';
@@ -155,6 +156,9 @@ const WebDevelopment: React.FC = () => {
           </Container>
         </section>
 
+        {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+        <AudytWejscieSekcja />
+
         <WebDevProjectTypes />
 
         {/* Sekcja „Technologia to Twój zysk, nie koszt." (sections/TechStack) usunięta
@@ -176,11 +180,15 @@ const WebDevelopment: React.FC = () => {
           WebDevWpCustom, gdzie stoi obok realnego zrzutu. */}
         <WebDevWpCustom />
 
+        <AudytWejscieSekcja />
+
         <WebDevEcosystem />
 
         <WebDevInfrastructure />
 
         <WebDevComparison />
+
+        <AudytWejscieSekcja />
 
         {/* --- FAQ — bez `subtitle`: eyebrow „Ekspercka Wiedza" nad „Najczęstsze pytania"
           nic nie wnosił (The Jeden Eyebrow Rule) --- */}

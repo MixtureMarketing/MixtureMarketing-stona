@@ -7,6 +7,7 @@ import Image from '@/components/common/Image';
 import { buttonClassName } from '@/components/common/Button';
 import Container from '@/components/common/Container';
 import MegaMenu from './MegaMenu';
+import { AudytWejscieLink } from '@/components/features/audit/AudytWejscie';
 import { ContactType } from '@/types';
 import { withTrailingSlash } from '@/utils/url';
 
@@ -234,6 +235,8 @@ const DesktopMenu: React.FC<DesktopMenuProps> = ({
       </Link>
 
       <div className="pl-6 ml-4 border-l border-gray-100 h-8 flex items-center">
+        {/* MIX-2579 (Z15): T15 → E1 audytu na żywo; za flagą audytu (wyłączona = nic). */}
+        <AudytWejscieLink className="mr-3" />
         {/* Link stylizowany jak przycisk — wcześniej <button> w <a>: dwa przystanki Tab na jednym CTA. */}
         <Link
           to="/wycena/"

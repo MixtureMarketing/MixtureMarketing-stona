@@ -33,6 +33,10 @@ export const E1 = {
   adresPolityki: '/privacy-policy/',
 } as const;
 
+// ---------- Wejście do E1 (Z15, MIX-1329 1A) ----------
+/** T15: przycisk w nagłówku i na stronach usług, prowadzi do E1 (AudytWejscie.tsx). */
+export const T15 = 'Sprawdź swoją stronę w minutę';
+
 // ---------- E2. Pomiar ----------
 /** T5: kroki w kolejności spec; przypisanie do kroków strumienia Z7 (identyfikatory serwera). */
 export const ETYKIETY_KROKOW: Record<KrokAudytuId, string> = {

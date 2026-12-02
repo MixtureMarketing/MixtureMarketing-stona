@@ -18,6 +18,7 @@ import MobileMenuBOffer, { OFFER_SCREEN_ID, Swap, current, stagger } from './Mob
 import { focusables, useCloseOnDesktop, useOpenSheet, useSheetDrag } from './useMobileMenuB';
 import { loadMobileMenuBFont } from './mobileMenuBFont';
 import './mobileMenuB.css';
+import { AudytWejscieLink } from '@/components/features/audit/AudytWejscie';
 
 // Wariant B menu mobilnego (MIX-1411, za przełącznikiem VITE_MM_MOBILE_MENU_B, patrz
 // mobileMenuFlag.ts), od MIX-1465 = zatwierdzona makieta B „Karta pod kciukiem”
@@ -233,6 +234,12 @@ const MobileMenuB: React.FC<MobileMenuBProps> = ({ isOpen, setIsOpen, location, 
         </div>
 
         <div className="mmb-actions">
+          {/* MIX-2579 (Z15): T15 → E1 audytu na żywo, cały rząd; za flagą audytu (wyłączona = nic). */}
+          <AudytWejscieLink
+            klasy="mmb-btn mmb-btn-ghost mmb-stg"
+            style={{ ...stagger(5), gridColumn: '1 / -1' }}
+            onClick={close}
+          />
           <a
             className="mmb-btn mmb-btn-ghost mmb-stg"
             href={`tel:${SITE_CONFIG.contact.phoneFull}`}

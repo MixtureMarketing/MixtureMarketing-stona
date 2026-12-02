@@ -18,6 +18,7 @@ import BrandDnaMixer from '../features/design/BrandDnaMixer';
 import BrandArchetypes from '../features/design/BrandArchetypes';
 import BrandTouchpoints from '../features/design/BrandTouchpoints';
 import BrandAssetDelivery from '../features/design/BrandAssetDelivery';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 
 const BrandIdentity: React.FC = () => {
   const { openModal } = useModal();
@@ -61,11 +62,16 @@ const BrandIdentity: React.FC = () => {
 
       <BrandDnaMixer />
 
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
+
       <BrandArchetypes />
 
       <BrandTouchpoints />
 
       <BrandAssetDelivery />
+
+      <AudytWejscieSekcja />
 
       {/* --- FAQ SECTION --- */}
       <section className="py-24 bg-white relative z-10">

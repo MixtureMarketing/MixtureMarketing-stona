@@ -1,0 +1,233 @@
+[
+  {
+    "stan": "/ 390px",
+    "wlaczona": {
+      "wejscia": 2,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/marketing/seo/ 390px",
+    "wlaczona": {
+      "wejscia": 8,
+      "naglowekWidoczne": 0,
+      "pasy": 3,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/web-development/ 390px",
+    "wlaczona": {
+      "wejscia": 8,
+      "naglowekWidoczne": 0,
+      "pasy": 3,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/design/branding/ 390px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 0,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/ 1440px",
+    "wlaczona": {
+      "wejscia": 2,
+      "naglowekWidoczne": 1,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/marketing/seo/ 1440px",
+    "wlaczona": {
+      "wejscia": 8,
+      "naglowekWidoczne": 1,
+      "pasy": 3,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/web-development/ 1440px",
+    "wlaczona": {
+      "wejscia": 8,
+      "naglowekWidoczne": 1,
+      "pasy": 3,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/design/branding/ 1440px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 1,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/ 390px menu",
+    "wlaczona": {
+      "wejscia": 2,
+      "naglowekWidoczne": 1,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [
+        "color-contrast @ .mb-1.tracking-\\[0\\.2em\\].text-accent-dark"
+      ],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [
+        "color-contrast @ .mb-1.tracking-\\[0\\.2em\\].text-accent-dark"
+      ],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": [
+      "color-contrast @ .mb-1.tracking-\\[0\\.2em\\].text-accent-dark"
+    ]
+  }
+]
