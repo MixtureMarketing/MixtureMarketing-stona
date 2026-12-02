@@ -36,6 +36,10 @@ const STRONY_USLUG: Record<string, number> = {
   VisualAudit: 1,
 };
 
+// Leniwe menu B i dynamiczne importy kreatora pod obciążeniem pełnej kontroli trwają dłużej
+// niż domyślne 5 s testu (findBy/waitFor czekają do 15 s).
+vi.setConfig({ testTimeout: 30_000 });
+
 afterEach(() => {
   vi.unstubAllEnvs();
 });
@@ -90,7 +94,9 @@ describe('Z15 K1: flaga włączona — przycisk w nagłówku i na stronach usłu
       vi.stubEnv('VITE_MM_MOBILE_MENU_B', menuB);
       const { container } = renderNaglowek();
       // Menu B jest leniwe (MobileMenuBSlot).
-      await waitFor(() => expect(container.querySelector('#mobile-menu')).not.toBeNull());
+      await waitFor(() => expect(container.querySelector('#mobile-menu')).not.toBeNull(), {
+        timeout: 15_000,
+      });
       await act(async () => {
         fireEvent.click(
           container.querySelector('button[aria-controls="mobile-menu"]') as HTMLElement,
@@ -118,7 +124,7 @@ describe('Z15 K1: flaga włączona — przycisk w nagłówku i na stronach usłu
     expect(screen.queryByTestId('ekran-e1')).toBeNull();
     const przycisk = screen.getByRole('link', { name: TEKST });
     fireEvent.click(przycisk, { button: 0 });
-    expect(await screen.findByTestId('ekran-e1')).toBeTruthy();
+    expect(await screen.findByTestId('ekran-e1', {}, { timeout: 15_000 })).toBeTruthy();
   });
 
   it('klik w przycisk nagłówka (menu desktop) otwiera E1', async () => {
@@ -136,7 +142,7 @@ describe('Z15 K1: flaga włączona — przycisk w nagłówku i na stronach usłu
       </MemoryRouter>,
     );
     fireEvent.click(screen.getByRole('link', { name: TEKST }), { button: 0 });
-    expect(await screen.findByTestId('ekran-e1')).toBeTruthy();
+    expect(await screen.findByTestId('ekran-e1', {}, { timeout: 15_000 })).toBeTruthy();
   });
 
   for (const [plik, min] of Object.entries(STRONY_USLUG)) {

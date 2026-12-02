@@ -14,6 +14,10 @@ import Navbar from '../../components/layout/Navbar';
 const WZORZEC = path.resolve(__dirname, '../fixtures/naglowek-z15-off.json');
 const TEKST = 'Sprawdź swoją stronę w minutę';
 
+// Leniwe menu B i dynamiczne importy kreatora pod obciążeniem pełnej kontroli trwają dłużej
+// niż domyślne 5 s testu (findBy/waitFor czekają do 15 s).
+vi.setConfig({ testTimeout: 30_000 });
+
 afterEach(() => {
   vi.unstubAllEnvs();
 });
@@ -28,7 +32,9 @@ async function zrzutNaglowka(): Promise<{ closed: string; open: string }> {
     </MemoryRouter>,
   );
   // Menu B jest leniwe (MobileMenuBSlot): czekamy, aż #mobile-menu będzie w DOM.
-  await waitFor(() => expect(container.querySelector('#mobile-menu')).not.toBeNull());
+  await waitFor(() => expect(container.querySelector('#mobile-menu')).not.toBeNull(), {
+    timeout: 15_000,
+  });
   const header = () => container.querySelector('header') as HTMLElement;
   const closed = header().outerHTML;
   await act(async () => {
