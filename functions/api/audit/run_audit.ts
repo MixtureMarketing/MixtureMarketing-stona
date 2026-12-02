@@ -84,6 +84,7 @@ import {
   type ScrapeResult,
 } from './_pomiar';
 import { ZASADA_POROWNANIA, czytajWynikMm, zastosujZasade } from './_wynikMm';
+import { nowyStanZdrowia, zapiszZdarzenie, zdarzenieZdrowia, type StanZdrowia } from './_zdrowie';
 import {
   audytNaZywoWlaczony,
   nowyIdAudytu,
@@ -139,10 +140,34 @@ interface Env {
   DB: D1Database;
 }
 
+/**
+ * MIX-2531 (Z11): punkt końcowy przebiegu. Każdy przebieg po Turnstile (`stan.licz`) zapisuje
+ * jedno zdarzenie zdrowia w D1 (_zdrowie.ts, bez adresu/IP/e-maila), także przy 503 i 500.
+ * Droga JSON: koniec = gotowa odpowiedź. Droga strumienia (Z7, MIX-2449): odpowiedź wychodzi
+ * od razu, więc koniec = linia końcowa strumienia (`stan.koniec`), czas liczony do niej.
+ * Fail-open + waitUntil: błąd D1 nie zmienia odpowiedzi audytu.
+ */
 export const onRequestPost: PagesFunction<Env> = async (context) => {
-  const { request, env } = context;
+  const start = Date.now();
+  const stan = nowyStanZdrowia();
+  const res = await obsluzAudyt(context, stan, start);
+  if (stan.licz) {
+    const zapis = (stan.koniec ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => zapiszZdarzenie(context.env.DB, zdarzenieZdrowia(stan, start, Date.now())));
+    if (typeof context.waitUntil === 'function') context.waitUntil(zapis);
+    else await zapis;
+  }
+  return res;
+};
+
+async function obsluzAudyt(
+  context: Parameters<PagesFunction<Env>>[0],
+  stan: StanZdrowia,
   // MIX-2449: zegar strumienia postępu (elapsed_ms liczone od wejścia żądania).
-  const t0 = Date.now();
+  t0: number,
+): Promise<Response> {
+  const { request, env } = context;
 
   try {
     // A7 (MIX-2409, MIX-2424): pełna lista własnych hostów (OWN_HOSTS + plik w paczce +
@@ -219,6 +244,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
           signal,
         );
         if (!captcha.ok) return denialResponse(captcha);
+        // Z11: od tej chwili to przebieg audytu (wynik domyślny refused do pomiaru albo cache).
+        stan.licz = true;
 
         // Cache: błąd odczytu = brak trafienia (dalej i tak obowiązują liczniki fail-closed).
         const cached = await kvGetJson<any>(env.CACHE, cacheKey);
@@ -267,6 +294,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       placeId,
       companyName,
       cacheKey,
+      stan,
     };
 
     // MIX-2449 (Z7, E2): strumień postępu NDJSON tylko przy fladze AUDIT_NA_ZYWO=1 i prośbie
@@ -274,12 +302,16 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     // wyżej, zanim strumień ruszył; w strumieniu porażka = ostatnia linia błędu. Inni klienci
     // (i flaga wyłączona) dostają jeden JSON jak dotąd.
     if (!audytNaZywoWlaczony(env) || !chceStrumienia(request)) {
-      if (trafienie) return wydajWynikOgolny(env, trafienie, { source: 'cache' });
+      if (trafienie) {
+        stan.wynik = 'ok';
+        return wydajWynikOgolny(env, trafienie, { source: 'cache' });
+      }
       const w = await zmierz(pomiarArgs);
       return w.ok ? wydajWynikOgolny(env, w.pelny, w.extra) : json(w.body, w.status);
     }
     const cached = trafienie;
-    return strumienPostepu(t0, context, async (krok) => {
+    if (cached) stan.wynik = 'ok';
+    return strumienPostepu(t0, context, stan, async (krok) => {
       krok('pre_psi', 'ok', przedPsiMs);
       if (cached) return { ok: true, cialo: await cialoWyniku(env, cached, { source: 'cache' }) };
       const w = await zmierz(pomiarArgs, krok);
@@ -294,7 +326,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       extra: { status: 'error' },
     });
   }
-};
+}
 
 /** Oznaczenie wyniku z cache, gdy pomiar na żywo nie zdążył (data tylko, gdy znana). */
 function staleNotice(generatedAt: unknown): string {
@@ -380,6 +412,8 @@ interface PomiarArgs {
   placeId: string | undefined;
   companyName: string | undefined;
   cacheKey: string;
+  /** MIX-2531 (Z11): stan zdarzenia zdrowia (wynik PSI, liczba wywołań PSI i Places). */
+  stan: StanZdrowia;
 }
 
 type Pomiar =
@@ -417,7 +451,7 @@ function sledzKrok<T>(
  * źródła w chwili jego ukończenia.
  */
 async function zmierz(a: PomiarArgs, krok?: Krok): Promise<Pomiar> {
-  const { context, env, normalizedUrl, ownHosts, placeId, companyName, cacheKey } = a;
+  const { context, env, normalizedUrl, ownHosts, placeId, companyName, cacheKey, stan } = a;
   // Ostatnia odmowa PSI (status + kod Google) — dla trwałego śladu w KV (MIX-2198).
   // Czas pomiaru PSI mierzony osobno (allSettled czeka też na scrape i Places) — MIX-2386.
   const psiFail: PsiFail = {};
@@ -437,10 +471,19 @@ async function zmierz(a: PomiarArgs, krok?: Krok): Promise<Pomiar> {
       }),
       (v) => (v?.lighthouseResult ? 'ok' : 'error'),
     ),
-    sledzKrok(krok, 'maps', fetchPlaces(placeId, companyName, env.GOOGLE_BACKEND_KEY), () =>
+    sledzKrok(krok, 'maps', fetchPlaces(placeId, companyName, env.GOOGLE_BACKEND_KEY, stan), () =>
       mapySzukane ? 'ok' : 'skipped',
     ),
   ]);
+  // Z11: wynik przebiegu z PSI (cache przy awarii PSI nie zmienia błędu PSI).
+  stan.psi = psiFail.proby ?? 0;
+  stan.wynik =
+    psiRes.status === 'fulfilled' && psiRes.value?.lighthouseResult
+      ? 'ok'
+      : psiRes.status === 'rejected' &&
+          (psiRes.reason as { name?: unknown } | null)?.name === 'TimeoutError'
+        ? 'timeout'
+        : 'psi_error';
 
   const unavailable: Source[] = [];
   let pageContent: ScrapeResult | null = null;
@@ -534,6 +577,7 @@ async function zmierz(a: PomiarArgs, krok?: Krok): Promise<Pomiar> {
 function strumienPostepu(
   t0: number,
   context: { waitUntil?: (p: Promise<unknown>) => void },
+  stan: StanZdrowia,
   praca: (krok: Krok) => Promise<Koniec>,
 ): Response {
   const enc = new TextEncoder();
@@ -575,6 +619,8 @@ function strumienPostepu(
       }
     });
   if (typeof context.waitUntil === 'function') context.waitUntil(koniec);
+  // Z11: zdarzenie zdrowia drogi strumienia zapisuje się po linii końcowej (onRequestPost).
+  stan.koniec = koniec;
 
   return new Response(body, {
     status: 200,
@@ -626,12 +672,14 @@ async function fetchPlaces(
   placeId: string | undefined,
   companyName: string | undefined,
   key: string,
+  stan?: StanZdrowia,
 ): Promise<any> {
   // Brak klucza albo brak danych do wyszukania = brak reputacji (null), a nie awaria.
   // Błąd sieci/timeout/HTTP rzuca — run_audit oznacza wtedy wynik jako częściowy.
   if (!key) return null;
   const signal = AbortSignal.timeout(TIMEOUTS_MS.places);
   if (placeId) {
+    if (stan) stan.places++;
     const res = await fetch(`https://places.googleapis.com/v1/places/${placeId}`, {
       headers: {
         'X-Goog-Api-Key': key,
@@ -643,6 +691,7 @@ async function fetchPlaces(
     return await res.json();
   }
   if (companyName && companyName.trim()) {
+    if (stan) stan.places++;
     const res = await fetch('https://places.googleapis.com/v1/places:searchText', {
       method: 'POST',
       headers: {

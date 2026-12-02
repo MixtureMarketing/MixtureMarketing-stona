@@ -79,6 +79,8 @@ export interface PsiFail {
   reason?: string;
   /** Czas pomiaru PSI w ms (obie próby razem), zapisywany w śladzie jako czas_ms (MIX-2386). */
   czas_ms?: number;
+  /** MIX-2531 (Z11): liczba wysłanych żądań PSI (1 albo 2 z ponowieniem). */
+  proby?: number;
 }
 
 /**
@@ -188,6 +190,7 @@ export async function fetchPSI(url: string, key: string, fail: PsiFail = {}): Pr
   // Jeden sygnał na obie próby: ponowienie nie wydłuża limitu (TIMEOUTS_MS.psi, 110 s).
   const signal = AbortSignal.timeout(TIMEOUTS_MS.psi);
   for (let attempt = 1; ; attempt++) {
+    fail.proby = attempt;
     const res = await fetch(psiUrl, { signal });
     // Bez res.ok cicha awaria PSI fabrykowała wynik (fallback „LCP 2.50 s"
     // pokazywany użytkownikowi jako JEGO pomiar). Teraz brak pomiaru = błąd,
