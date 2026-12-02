@@ -1,6 +1,13 @@
 // MIX-2512: klasyfikacja żądań w pomiarze HAR (od niej zależą liczby trafień w raporcie).
 import { describe, expect, it } from 'vitest';
-import { harHeaders, has, isAnalytics, isBeacon, requestHeaders, scrubSecrets } from '../../scripts/probe-mix2512-har.mjs';
+import {
+  harHeaders,
+  has,
+  isAnalytics,
+  isBeacon,
+  requestHeaders,
+  scrubSecrets,
+} from '../../scripts/probe-mix2512-har.mjs';
 
 describe('probe-mix2512: isAnalytics', () => {
   it.each([
@@ -58,10 +65,15 @@ describe('probe-mix2512: has (trafienie example.com)', () => {
     'example%252Ecom',
   ])('trafienie: %s', (s) => expect(has(s)).toBe(true));
 
-  it.each([null, undefined, '', 'dl=https://mixturemarketing.pl/audyt-360/', 'examplexcom', 'example . com', 'example%25252Ecom'])(
-    'brak trafienia: %s',
-    (s) => expect(has(s)).toBe(false),
-  );
+  it.each([
+    null,
+    undefined,
+    '',
+    'dl=https://mixturemarketing.pl/audyt-360/',
+    'examplexcom',
+    'example . com',
+    'example%25252Ecom',
+  ])('brak trafienia: %s', (s) => expect(has(s)).toBe(false));
 
   it('zły zapis procentowy nie wywraca liczenia', () => {
     expect(has('%E0%A4%A example.com')).toBe(true);
@@ -75,7 +87,10 @@ describe('probe-mix2512: nagłówki Access tylko do Preview (forma ataku: wyciek
   const req = { accept: '*/*' };
 
   it('ten sam origin dostaje nagłówki Access', () => {
-    expect(requestHeaders(`${base}/audyt-360/?x=1`, base, req, access)).toEqual({ ...req, ...access });
+    expect(requestHeaders(`${base}/audyt-360/?x=1`, base, req, access)).toEqual({
+      ...req,
+      ...access,
+    });
   });
 
   it.each([
@@ -118,7 +133,9 @@ describe('probe-mix2512: nagłówki Access tylko do Preview (forma ataku: wyciek
   });
 
   it('wartości tokenu zamienione na *** w każdym miejscu tekstu', () => {
-    expect(scrubSecrets('a SEKRET-TEST b SEKRET-TEST ID-TEST', ['ID-TEST', 'SEKRET-TEST'])).toBe('a *** b *** ***');
+    expect(scrubSecrets('a SEKRET-TEST b SEKRET-TEST ID-TEST', ['ID-TEST', 'SEKRET-TEST'])).toBe(
+      'a *** b *** ***',
+    );
     expect(scrubSecrets(null, ['X'])).toBe('');
     expect(scrubSecrets('bez zmian', ['', 'X'])).toBe('bez zmian');
   });
