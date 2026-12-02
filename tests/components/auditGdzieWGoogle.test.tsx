@@ -200,3 +200,38 @@ describe('auditGdzieService.gdzieWGoogle', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('MIX-2532 r2 (R1): droga strumienia Z7 w kreatorze', () => {
+  it('włączony: runAudit ze strumieniem (onKrok), zapytanie Z13 dopiero po linii końcowej', async () => {
+    const kolejnosc: string[] = [];
+    runAudit.mockImplementation(async (...args: unknown[]) => {
+      const onKrok = args[3] as ((k: unknown) => void) | undefined;
+      expect(typeof onKrok).toBe('function');
+      onKrok!({ step: 'maps', status: 'ok', elapsed_ms: 10 });
+      kolejnosc.push('wynik');
+      return OGOLNY;
+    });
+    gdzie.mockImplementation(async () => {
+      kolejnosc.push('gdzie');
+      return WYNIK;
+    });
+    await kreator('1');
+    wypelnij({ miasto: 'Rzeszów', hasla: ['hydraulik'] });
+    await screen.findByTestId('gdzie-wynik');
+    expect(kolejnosc).toEqual(['wynik', 'gdzie']);
+    expect(gdzie).toHaveBeenCalledTimes(1);
+  });
+
+  it('wyłączony: strumień biegnie (onKrok), 0 zapytań Z13 i brak bloku', async () => {
+    runAudit.mockImplementation(async (...args: unknown[]) => {
+      expect(typeof args[3]).toBe('function');
+      return OGOLNY;
+    });
+    await kreator('');
+    wypelnij();
+    await screen.findByTestId('wynik-ogolny');
+    expect(runAudit).toHaveBeenCalledTimes(1);
+    expect(gdzie).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('gdzie-wynik')).toBeNull();
+  });
+});
