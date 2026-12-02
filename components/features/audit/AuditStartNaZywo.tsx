@@ -3,13 +3,14 @@ import { motion } from 'framer-motion';
 import { AlertTriangle, ArrowRight, Globe } from 'lucide-react';
 import Button from '../../common/Button';
 import { E1 } from './audytTeksty';
+import { PolaGdzieWGoogle, type PolaGdzie } from './AuditGdzieWGoogle';
 
 /**
  * MIX-2553 (Z9, spec MIX-1315 E1 + E5): start audytu na żywo za flagą VITE_MM_AUDYT_NA_ZYWO.
  * Telefon: pole i przycisk na pełną szerokość, przycisk ≥ 48 px. Komputer (≥ 1024 px): pole
  * i przycisk w jednym rzędzie. Błąd (E5) pokazywany nad formularzem jako alert.
  * Wszystkie treści z audytTeksty.ts. „Gdzie jesteś w Google” w tym wydaniu ma tylko nazwę firmy
- * (Places dla miasta i haseł to Z13, decyzja P8).
+ * (Places dla miasta i haseł to Z13, decyzja P8: pola `gdzie` tylko za przełącznikiem Places).
  */
 interface Props {
   url: string;
@@ -18,6 +19,8 @@ interface Props {
   setCompanyName: (name: string) => void;
   onSubmit: (e: React.FormEvent) => void;
   error: string | null;
+  /** MIX-2532 (Z13): pola miasta i haseł; brak = brak pól (przełącznik Places wyłączony). */
+  gdzie?: { pola: PolaGdzie; setPola: (p: PolaGdzie) => void };
 }
 
 const POLE =
@@ -30,6 +33,7 @@ const AuditStartNaZywo: React.FC<Props> = ({
   setCompanyName,
   onSubmit,
   error,
+  gdzie,
 }) => (
   <motion.div
     key="start-na-zywo"
@@ -113,6 +117,8 @@ const AuditStartNaZywo: React.FC<Props> = ({
           onChange={(e) => setCompanyName(e.target.value)}
         />
       </details>
+
+      {gdzie && <PolaGdzieWGoogle pola={gdzie.pola} setPola={gdzie.setPola} />}
 
       <p data-testid="e1-t4" className="text-sm text-slate-600">
         {E1.drobny}{' '}

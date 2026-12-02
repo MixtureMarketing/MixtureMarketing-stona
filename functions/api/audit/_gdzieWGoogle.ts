@@ -1,0 +1,370 @@
+/**
+ * Audyt na żywo Z13 (MIX-2532, spec MIX-1315 sekcja 7, decyzja P7 = B, P8 = A): „Gdzie jesteś
+ * w Google” na Google Places Text Search. Bez handlerów → nie tworzy trasy (handler:
+ * gdzie_w_google.ts).
+ *
+ * Zasady:
+ * - Tylko serwer. Klucz wyłącznie ze zmiennej `GOOGLE_PLACES_KEY`; idzie tylko w nagłówku do
+ *   Google, nigdy w odpowiedzi ani w logu (błędy Google zamieniamy na kod z zamkniętej listy).
+ * - Najwyżej 3 zapytania Text Search („hasło + miasto”) równolegle; każde z własnym limitem
+ *   czasu PLACES_TIMEOUT_MS, więc całość ≤ 8 s.
+ * - K3: jedyny dozwolony adres wychodzący to PLACES_TEXT_SEARCH_URL (allowlista w `placesFetch`).
+ * - A15: dzienny budżet zapytań Places (PLACES_DZIENNY_BUDZET, zmiana bez wdrożenia:
+ *   `AUDIT_PLACES_DAILY_BUDGET`), licznik w KV, fail-closed (błąd licznika = brak zapytania).
+ * - Zasada buforowania Places (spec sekcja 7: „nasz cache 24 h”): w KV trzymamy najwyżej 24 h
+ *   (TTL w KV i sprawdzenie wieku przy odczycie) i tylko pola potrzebne do wyniku: id miejsca,
+ *   nazwa, ocena, liczba opinii (PLACES_POLA_CACHE). Bez adresów, zdjęć, treści opinii, współrzędnych.
+ */
+import { strictBump, type GateStore } from '../_shared/publicGate';
+
+/** Jedyny adres, do którego ten moduł wysyła żądania (K3). */
+export const PLACES_TEXT_SEARCH_URL = 'https://places.googleapis.com/v1/places:searchText';
+/** Limit czasu jednego zapytania; zapytania idą równolegle, więc to też limit całości (K1). */
+export const PLACES_TIMEOUT_MS = 8_000;
+/** A15: domyślny dzienny budżet wszystkich zapytań Places z audytu (spec: np. 300 na dobę). */
+export const PLACES_DZIENNY_BUDZET = 300;
+/** Czas życia wpisu cache Places (sekundy): 24 h. */
+export const PLACES_CACHE_TTL_S = 86_400;
+/** Pola miejsca, które wolno nam zapisać w cache (i jedyne, o które pytamy Google). */
+export const PLACES_POLA_CACHE = ['id', 'nazwa', 'ocena', 'opinie'] as const;
+/** Field mask Text Search: tylko pola z PLACES_POLA_CACHE. */
+export const PLACES_FIELD_MASK =
+  'places.id,places.displayName,places.rating,places.userRatingCount';
+/** Ile miejsc z listy bierzemy pod uwagę (pozycja firmy w top 20). */
+export const PLACES_TOP = 20;
+export const ZRODLO_PLACES = 'dane: Google Maps';
+
+/** A15: limity długości wejścia. */
+export const MAKS_HASEL = 3;
+export const MAKS_DL_HASLA = 60;
+export const MAKS_DL_FIRMY = 80;
+export const MAKS_DL_MIASTA = 40;
+
+export const PREFIKS_CACHE = 'places:ts:v1:';
+export const PREFIKS_BUDZETU = 'gate:places:day:';
+
+export interface Miejsce {
+  id: string;
+  nazwa: string;
+  ocena: number | null;
+  opinie: number | null;
+}
+
+export interface WejscieGdzie {
+  firma: string;
+  miasto: string;
+  hasla: string[];
+}
+
+export interface WynikHasla {
+  haslo: string;
+  /** Miejsce firmy na liście (1–20) albo null (poza top 20). */
+  pozycja: number | null;
+  konkurenci: Array<{ nazwa: string; ocena: number | null; opinie: number | null }>;
+  /** true = zapytanie nie udało się (timeout, błąd Google, budżet); bez szczegółów. */
+  niedostepne?: true;
+}
+
+/** Przełącznik serwera: wyłącznie `AUDIT_PLACES` równe „1”. Inna wartość albo brak = wyłączony. */
+export const placesWlaczone = (env: { AUDIT_PLACES?: string }): boolean => env.AUDIT_PLACES === '1';
+
+const tekst = (v: unknown, maks: number): string | null => {
+  if (typeof v !== 'string') return null;
+  const t = v.trim().replace(/\s+/g, ' ');
+  return t.length >= 1 && t.length <= maks ? t : null;
+};
+
+/** A15: walidacja wejścia; null = 400. Firma ≤ 80, miasto ≤ 40, 1–3 hasła po ≤ 60 znaków. */
+export function walidujWejscie(body: unknown): WejscieGdzie | null {
+  if (!body || typeof body !== 'object') return null;
+  const b = body as Record<string, unknown>;
+  const firma = tekst(b.firma, MAKS_DL_FIRMY);
+  const miasto = tekst(b.miasto, MAKS_DL_MIASTA);
+  if (!firma || !miasto || !Array.isArray(b.hasla)) return null;
+  if (b.hasla.length < 1 || b.hasla.length > MAKS_HASEL) return null;
+  const hasla: string[] = [];
+  for (const h of b.hasla) {
+    const t = tekst(h, MAKS_DL_HASLA);
+    if (!t) return null;
+    if (!hasla.some((x) => x.toLowerCase() === t.toLowerCase())) hasla.push(t);
+  }
+  return { firma, miasto, hasla };
+}
+
+/** Normalizacja nazwy do porównań: małe litery, bez znaków diakrytycznych i interpunkcji. */
+export function normalizujNazwe(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/ł/g, 'l')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/** Miejsce firmy na liście: pierwsza pozycja, której nazwa zawiera nazwę firmy (albo odwrotnie). */
+export function pozycjaFirmy(miejsca: Miejsce[], firma: string): number | null {
+  const f = normalizujNazwe(firma);
+  if (!f) return null;
+  const i = miejsca.slice(0, PLACES_TOP).findIndex((m) => {
+    const n = normalizujNazwe(m.nazwa);
+    return n.length > 0 && (n.includes(f) || f.includes(n));
+  });
+  return i < 0 ? null : i + 1;
+}
+
+/** Wynik hasła: pozycja firmy i 3 pierwszych konkurentów (bez samej firmy). */
+export function wynikHasla(haslo: string, miejsca: Miejsce[], firma: string): WynikHasla {
+  const pozycja = pozycjaFirmy(miejsca, firma);
+  const konkurenci = miejsca
+    .slice(0, PLACES_TOP)
+    .filter((_, i) => pozycja === null || i !== pozycja - 1)
+    .slice(0, 3)
+    .map((m) => ({ nazwa: m.nazwa, ocena: m.ocena, opinie: m.opinie }));
+  return { haslo, pozycja, konkurenci };
+}
+
+/** Odpowiedź Text Search → lista miejsc wyłącznie z dozwolonymi polami (allowlista, nie wykluczenia). */
+export function miejscaZOdpowiedzi(data: unknown): Miejsce[] {
+  const places = (data as { places?: unknown } | null)?.places;
+  if (!Array.isArray(places)) return [];
+  const out: Miejsce[] = [];
+  for (const p of places.slice(0, PLACES_TOP)) {
+    if (!p || typeof p !== 'object') continue;
+    const r = p as Record<string, unknown>;
+    const dn = r.displayName as { text?: unknown } | undefined;
+    const nazwa = typeof dn?.text === 'string' ? dn.text.slice(0, 200) : '';
+    const id = typeof r.id === 'string' ? r.id.slice(0, 300) : '';
+    if (!nazwa) continue;
+    out.push({
+      id,
+      nazwa,
+      ocena: typeof r.rating === 'number' && Number.isFinite(r.rating) ? r.rating : null,
+      opinie:
+        typeof r.userRatingCount === 'number' && Number.isInteger(r.userRatingCount)
+          ? r.userRatingCount
+          : null,
+    });
+  }
+  return out;
+}
+
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+export class PlacesError extends Error {
+  constructor(public kod: 'adres' | 'http' | 'timeout' | 'siec') {
+    super(`places: ${kod}`);
+    this.name = 'PlacesError';
+  }
+}
+
+/**
+ * K3: fetch z allowlistą: wyłącznie POST na PLACES_TEXT_SEARCH_URL. Każdy inny adres = wyjątek
+ * PRZED wysłaniem żądania (0 żądań do innych dostawców).
+ */
+export function placesFetch(fetchImpl: FetchLike): FetchLike {
+  return (input, init) => {
+    let u: URL;
+    try {
+      u = new URL(input);
+    } catch {
+      return Promise.reject(new PlacesError('adres'));
+    }
+    if (u.href !== PLACES_TEXT_SEARCH_URL) return Promise.reject(new PlacesError('adres'));
+    return fetchImpl(u.href, init);
+  };
+}
+
+/** Jedno zapytanie Text Search z limitem czasu; błąd Google = PlacesError bez treści odpowiedzi. */
+export async function szukajMiejsc(
+  zapytanie: string,
+  klucz: string,
+  fetchImpl: FetchLike,
+  timeoutMs: number = PLACES_TIMEOUT_MS,
+): Promise<Miejsce[]> {
+  const ctrl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      ctrl.abort();
+      reject(new PlacesError('timeout'));
+    }, timeoutMs);
+  });
+  try {
+    const zadanie = (async () => {
+      let res: Response;
+      try {
+        res = await placesFetch(fetchImpl)(PLACES_TEXT_SEARCH_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': klucz,
+            'X-Goog-FieldMask': PLACES_FIELD_MASK,
+          },
+          body: JSON.stringify({
+            textQuery: zapytanie,
+            languageCode: 'pl',
+            regionCode: 'PL',
+            pageSize: PLACES_TOP,
+          }),
+          signal: ctrl.signal,
+        });
+      } catch (e) {
+        throw e instanceof PlacesError ? e : new PlacesError('siec');
+      }
+      if (!res.ok) throw new PlacesError('http');
+      let data: unknown;
+      try {
+        data = await res.json();
+      } catch {
+        throw new PlacesError('http');
+      }
+      return miejscaZOdpowiedzi(data);
+    })();
+    return await Promise.race([zadanie, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------- A15: dzienny budżet ----------
+
+export const kluczBudzetu = (now: Date) => `${PREFIKS_BUDZETU}${now.toISOString().slice(0, 10)}`;
+
+/**
+ * Rezerwuje `ile` zapytań z dziennego budżetu (doba UTC). true = wolno wysłać wszystkie;
+ * false = budżet wyczerpany albo licznik nieczytelny (fail-closed: wtedy 0 zapytań).
+ * Licznik jest ścisły (strictBump): wartość spoza kształtu albo błąd KV = odmowa.
+ */
+export async function zarezerwujBudzet(
+  kv: GateStore | undefined,
+  ile: number,
+  limit: number,
+  now: Date = new Date(),
+): Promise<boolean> {
+  if (!kv) return false;
+  const klucz = kluczBudzetu(now);
+  try {
+    for (let i = 0; i < ile; i++) {
+      if (!(await strictBump(kv, klucz, limit, 2 * 86400))) return false;
+    }
+    return true;
+  } catch (e) {
+    console.error(
+      `[places] budżet: licznik nieczytelny (${e instanceof Error ? e.message : 'błąd'})`,
+    );
+    return false;
+  }
+}
+
+// ---------- K4: cache ----------
+
+interface WpisCache {
+  zapisano: number;
+  miejsca: Miejsce[];
+}
+
+export async function kluczCache(zapytanie: string): Promise<string> {
+  const dane = new TextEncoder().encode(normalizujNazwe(zapytanie));
+  const hash = await crypto.subtle.digest('SHA-256', dane);
+  const hex = Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${PREFIKS_CACHE}${hex}`;
+}
+
+type KvCache = Pick<KVNamespace, 'get' | 'put'>;
+
+/** Lista z cache, gdy wpis ma ≤ 24 h; starszy, uszkodzony albo błąd KV = brak (null). */
+export async function czytajCache(
+  kv: KvCache | undefined,
+  klucz: string,
+  nowMs: number,
+): Promise<Miejsce[] | null> {
+  if (!kv) return null;
+  let wpis: WpisCache | null;
+  try {
+    wpis = (await kv.get(klucz, 'json')) as WpisCache | null;
+  } catch {
+    return null;
+  }
+  if (!wpis || typeof wpis.zapisano !== 'number' || !Array.isArray(wpis.miejsca)) return null;
+  const wiek = nowMs - wpis.zapisano;
+  if (wiek < 0 || wiek > PLACES_CACHE_TTL_S * 1000) return null;
+  return miejscaZOdpowiedzi({
+    places: wpis.miejsca.map((m) => ({
+      id: m?.id,
+      displayName: { text: m?.nazwa },
+      rating: m?.ocena,
+      userRatingCount: m?.opinie,
+    })),
+  });
+}
+
+/** Zapis listy (tylko pola z PLACES_POLA_CACHE) na 24 h; błąd KV nie psuje wyniku. */
+export async function zapiszCache(
+  kv: KvCache | undefined,
+  klucz: string,
+  miejsca: Miejsce[],
+  nowMs: number,
+): Promise<void> {
+  if (!kv) return;
+  const wpis: WpisCache = {
+    zapisano: nowMs,
+    miejsca: miejsca.map((m) => ({ id: m.id, nazwa: m.nazwa, ocena: m.ocena, opinie: m.opinie })),
+  };
+  try {
+    await kv.put(klucz, JSON.stringify(wpis), { expirationTtl: PLACES_CACHE_TTL_S });
+  } catch {
+    console.error('[places] cache: zapis nieudany');
+  }
+}
+
+// ---------- całość ----------
+
+export interface ZaleznosciGdzie {
+  kv: (GateStore & KvCache) | undefined;
+  klucz: string;
+  budzet: number;
+  fetchImpl: FetchLike;
+  now?: Date;
+}
+
+export type WynikGdzie = { ok: true; hasla: WynikHasla[] } | { ok: false; powod: 'budzet' };
+
+/**
+ * Wynik dla wszystkich haseł: najpierw cache (≤ 24 h), potem budżet dla brakujących (całość albo
+ * nic), potem równoległe zapytania. Odmowa budżetu = 0 zapytań i `powod: 'budzet'` (429).
+ */
+export async function gdzieWGoogle(wejscie: WejscieGdzie, z: ZaleznosciGdzie): Promise<WynikGdzie> {
+  const now = z.now ?? new Date();
+  const nowMs = now.getTime();
+  const pozycje = await Promise.all(
+    wejscie.hasla.map(async (haslo) => {
+      const zapytanie = `${haslo} ${wejscie.miasto}`;
+      const klucz = await kluczCache(zapytanie);
+      return { haslo, zapytanie, klucz, zCache: await czytajCache(z.kv, klucz, nowMs) };
+    }),
+  );
+  const doPobrania = pozycje.filter((p) => p.zCache === null);
+  if (doPobrania.length > 0 && !(await zarezerwujBudzet(z.kv, doPobrania.length, z.budzet, now))) {
+    return { ok: false, powod: 'budzet' };
+  }
+  const wyniki = await Promise.allSettled(
+    pozycje.map(async (p) => {
+      if (p.zCache) return p.zCache;
+      const miejsca = await szukajMiejsc(p.zapytanie, z.klucz, z.fetchImpl);
+      await zapiszCache(z.kv, p.klucz, miejsca, nowMs);
+      return miejsca;
+    }),
+  );
+  return {
+    ok: true,
+    hasla: wyniki.map((w, i) => {
+      const haslo = pozycje[i].haslo;
+      if (w.status === 'fulfilled') return wynikHasla(haslo, w.value, wejscie.firma);
+      console.error(
+        `[places] hasło ${i + 1}: ${w.reason instanceof PlacesError ? w.reason.kod : 'błąd'}`,
+      );
+      return { haslo, pozycja: null, konkurenci: [], niedostepne: true };
+    }),
+  };
+}

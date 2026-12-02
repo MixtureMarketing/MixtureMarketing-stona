@@ -98,6 +98,11 @@ const RUN_TOKEN = (env: string, sekret: string) =>
 
 /** Zmienne VITE_MM_*, które są wartościami konfiguracji, nie przełącznikami funkcji. */
 const NIE_PRZELACZNIKI = new Set(['VITE_MM_HUB_URL', 'VITE_MM_PREONBOARD_KEY']);
+/**
+ * Przełączniki wyłączone WSZĘDZIE, także w Preview (nie ma ich w kroku budowy; wpis w ci.yml =
+ * „build: nieznany klucz”). MIX-2532 (Z13): „Gdzie jesteś w Google” na Places czeka na klucz Places.
+ */
+const WYLACZONE_WSZEDZIE = new Set(['VITE_MM_AUDYT_PLACES']);
 /** Przełączniki włączone także na produkcji decyzją właściciela. */
 const WLACZONE_NA_PROD = new Set([
   'VITE_MM_MOBILE_MENU_B', // MIX-1465: menu mobilne B
@@ -179,7 +184,7 @@ const zmienneBuildu = (w: Workflow): Record<string, string> => {
 };
 
 /** Przełączniki VITE_MM_* czytane przez kod aplikacji (bez testów, skryptów pomiarowych, dokumentów). */
-function przelacznikiZKodu(): string[] {
+function wszystkieZKodu(): string[] {
   const pomin = new Set([
     'node_modules',
     'dist',
@@ -207,6 +212,11 @@ function przelacznikiZKodu(): string[] {
   };
   idz(root);
   return [...znalezione].filter((n) => !NIE_PRZELACZNIKI.has(n)).sort();
+}
+
+/** Przełączniki, które muszą być w kroku budowy (z kodu, bez wyłączonych wszędzie). */
+function przelacznikiZKodu(): string[] {
+  return wszystkieZKodu().filter((n) => !WYLACZONE_WSZEDZIE.has(n));
 }
 
 /**
@@ -1020,6 +1030,20 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     expect(inne).toEqual(WYLACZONE_NA_PROD);
     const zmienne = zmienneBuildu(wczytaj());
     for (const f of WYLACZONE_NA_PROD) expect(zmienne[f]).toBe(WYRAZENIE_PREVIEW);
+  });
+  it('MIX-2532: VITE_MM_AUDYT_PLACES jest w kodzie, ale nie ma go w buildzie (wyłączony wszędzie, także Preview)', () => {
+    expect([...WYLACZONE_WSZEDZIE]).toEqual(['VITE_MM_AUDYT_PLACES']);
+    expect(wszystkieZKodu()).toContain('VITE_MM_AUDYT_PLACES');
+    expect(przelacznikiZKodu()).not.toContain('VITE_MM_AUDYT_PLACES');
+    const w = wczytaj();
+    expect(zmienneBuildu(w).VITE_MM_AUDYT_PLACES).toBeUndefined();
+    expect(fs.readFileSync(plik, 'utf8')).not.toContain('VITE_MM_AUDYT_PLACES');
+    expect(naruszenia(w)).toEqual([]);
+  });
+  it('MIX-2532: VITE_MM_AUDYT_PLACES dopisany do buildu (np. włączony w Preview) = naruszenie', () => {
+    const w = kopia();
+    zmienneBuildu(w).VITE_MM_AUDYT_PLACES = WYRAZENIE_PREVIEW;
+    expect(naruszenia(w)).toContain('build: nieznany klucz VITE_MM_AUDYT_PLACES');
   });
   it.each([...WLACZONE_NA_PROD].sort())(
     'MIX-1838: %s zdjęty z produkcji (wyrażenie tylko-Preview) = naruszenie',

@@ -91,6 +91,7 @@ import {
   wynikOgolny,
   zapiszSzczegoly,
 } from './_szczegolyAudytu';
+import { PLACES_DZIENNY_BUDZET, placesWlaczone, zarezerwujBudzet } from './_gdzieWGoogle';
 
 export {
   PSI_DIAG_KEY,
@@ -136,6 +137,9 @@ interface Env {
   AUDIT_NA_ZYWO?: string;
   /** MIX-2500 (Z10): sól skrótu IP (≥ 32 znaki); brak = 503 przed Turnstile, cache i KV. */
   AUDIT_IP_SALT?: string;
+  /** MIX-2532 (Z13): '1' = zapytanie o ocenę firmy liczy się do dziennego budżetu Places (A15). */
+  AUDIT_PLACES?: string;
+  AUDIT_PLACES_DAILY_BUDGET?: string;
   CACHE: KVNamespace;
   DB: D1Database;
 }
@@ -468,7 +472,7 @@ async function zmierz(a: PomiarArgs, krok?: Krok): Promise<Pomiar> {
       }),
       (v) => (v?.lighthouseResult ? 'ok' : 'error'),
     ),
-    sledzKrok(krok, 'maps', fetchPlaces(placeId, companyName, env.GOOGLE_BACKEND_KEY, stan), () =>
+    sledzKrok(krok, 'maps', reputacjaWBudzecie(env, placeId, companyName, stan), () =>
       mapySzukane ? 'ok' : 'skipped',
     ),
   ]);
@@ -660,6 +664,30 @@ function unsafeUrl(e: unknown): Response {
 }
 
 const errText = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
+
+/**
+ * MIX-2532 (Z13, A15): przy włączonym `AUDIT_PLACES` zapytanie o ocenę badanej firmy zużywa
+ * 1 z dziennego budżetu Places (wspólnego z „Gdzie jesteś w Google”, spec sekcja 7). Budżet
+ * wyczerpany albo licznik nieczytelny = brak zapytania i reputacja „niedostępna” (wynik częściowy).
+ * Przełącznik wyłączony = zachowanie sprzed Z13 (bez licznika).
+ * MIX-2532 r2: jedna droga dla JSON i strumienia Z7 (`zmierz`, krok `maps`); odmowa budżetu =
+ * linia kroku `maps` ze statusem `error` i 0 żądań do Places. `stan` = licznik Z11.
+ */
+export async function reputacjaWBudzecie(
+  env: Env,
+  placeId: string | undefined,
+  companyName: string | undefined,
+  stan?: StanZdrowia,
+): Promise<any> {
+  const zapyta = !!env.GOOGLE_BACKEND_KEY && (!!placeId || !!companyName?.trim());
+  if (placesWlaczone(env) && zapyta) {
+    const budzet = envInt(env.AUDIT_PLACES_DAILY_BUDGET, PLACES_DZIENNY_BUDZET);
+    if (!(await zarezerwujBudzet(env.CACHE, 1, budzet))) {
+      throw new Error('places: dzienny budżet');
+    }
+  }
+  return fetchPlaces(placeId, companyName, env.GOOGLE_BACKEND_KEY, stan);
+}
 
 /**
  * Reputacja z Google Places (nowe Places API v1).
