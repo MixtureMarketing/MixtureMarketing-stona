@@ -3,52 +3,20 @@ import { motion } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
 import Button from '../../common/Button';
 import type { AuditOgolny } from '../../../services/auditService';
-import { TRESC_ZGODY_MARKETINGOWEJ } from '../../../lib/audit/zgodaMarketingowa';
+import { BRAK_LICZBY, E3A, E4, NAZWY_ZRODEL, czesciowy, etykietaWyniku } from './audytTeksty';
+import { KLASY_KOLORU, kolorWyniku } from './audytNaZywo';
+
+export { kolorWyniku };
 
 /**
- * Audyt na żywo Z2 (MIX-2447, spec MIX-1315 E3a + E4): wynik ogólny bez e-maila, pod nim prośba
- * o e-mail. Pola: e-mail (wymagany), telefon (opcjonalny), osobna i domyślnie pusta zgoda
- * marketingowa (P4; treść z jednej stałej, tej samej, której skrót zapisuje serwer).
+ * Audyt na żywo, spec MIX-1315 E3a + E4 (Z2 MIX-2447, ekrany Z9 MIX-2553): wynik ogólny bez
+ * e-maila, ramka T9 „Czego nie zmierzyliśmy”, pod nimi prośba o e-mail. Pola: e-mail (wymagany),
+ * telefon (opcjonalny), osobna i domyślnie pusta zgoda marketingowa (P4).
+ * Decyzja P6 = C (MIX-2514): BEZ porównania z naszą stroną — nawet gdy odpowiedź niesie `mm`,
+ * ekran go nie pokazuje (T7, T8 usunięte).
  * Szczegółów (kategorie, poprawki) ten ekran nie ma i mieć nie może: przeglądarka dostaje je
- * dopiero z capture-lead po wysłaniu tego formularza.
+ * dopiero z capture-lead po wysłaniu tego formularza. Treści z audytTeksty.ts.
  */
-
-/** Kolor wyniku (E3a): zielony ≥ 90, żółty 50–89, czerwony < 50. */
-export function kolorWyniku(w: number | null): 'zielony' | 'zolty' | 'czerwony' | 'brak' {
-  if (typeof w !== 'number' || !Number.isFinite(w)) return 'brak';
-  if (w >= 90) return 'zielony';
-  if (w >= 50) return 'zolty';
-  return 'czerwony';
-}
-
-const KLASY_KOLORU: Record<ReturnType<typeof kolorWyniku>, string> = {
-  zielony: 'text-emerald-700 border-emerald-300 bg-emerald-50',
-  zolty: 'text-amber-800 border-amber-300 bg-amber-50',
-  czerwony: 'text-red-700 border-red-300 bg-red-50',
-  brak: 'text-slate-700 border-slate-300 bg-slate-50',
-};
-
-/**
- * Data pomiaru dla użytkownika (T8): „DD.MM, GG:MM” po polsku, w czasie Europe/Warsaw.
- * Nieczytelna data = null (wtedy nie zgadujemy, sekcja pokazuje samą informację o braku daty).
- */
-export function formatDatyPomiaru(iso: string): string | null {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleString('pl-PL', {
-    timeZone: 'Europe/Warsaw',
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-const NAZWY_ZRODEL: Record<string, string> = {
-  scrape: 'treść strony',
-  reputation: 'opinie Google',
-};
-
 interface Props {
   ogolny: AuditOgolny;
   email: string;
@@ -61,6 +29,9 @@ interface Props {
   wysylanie: boolean;
   blad: string | null;
 }
+
+const POLE =
+  'mt-1 w-full px-4 py-3 rounded-xl border border-gray-300 focus:border-secondary focus:ring-4 focus:ring-secondary/15 outline-none';
 
 const AuditWynikOgolny: React.FC<Props> = ({
   ogolny,
@@ -77,100 +48,86 @@ const AuditWynikOgolny: React.FC<Props> = ({
   const wynik = ogolny.client.total_score;
   const kolor = kolorWyniku(wynik);
   const braki = (ogolny.client.unavailable ?? []).map((u) => NAZWY_ZRODEL[u] ?? u);
-  // Z8 (MIX-2448): porównanie tylko, gdy serwer dał `mm` (flaga, zasada porównania, wpis w KV).
-  const mm = ogolny.mm && Number.isFinite(ogolny.mm.total_score) ? ogolny.mm : null;
-  const dataMm = mm ? formatDatyPomiaru(mm.zmierzono) : null;
 
   return (
     <motion.div
       key="wynik-ogolny"
+      data-testid="ekran-e3a"
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-      className="max-w-xl w-full mx-auto bg-white rounded-2xl border border-gray-200 p-8 md:p-10"
+      className="w-full max-w-4xl mx-auto bg-white rounded-2xl border border-gray-200 p-6 md:p-10"
     >
-      <h2 className="text-2xl font-bold text-dark mb-4 tracking-tight text-center">
-        Wynik ogólny Twojej strony
-      </h2>
-      {mm && (
-        <p data-testid="wynik-t7" className="mb-4 text-center text-slate-700">
-          Twoja strona obok naszej. Ten sam pomiar, to samo narzędzie.
-        </p>
-      )}
-      <div
-        data-testid="wynik-ogolny"
-        data-kolor={kolor}
-        className={`mx-auto w-40 h-40 rounded-full border-4 grid place-items-center text-5xl font-bold ${KLASY_KOLORU[kolor]}`}
-        aria-label={
-          typeof wynik === 'number' ? `Wynik ogólny ${wynik} na 100` : 'Wynik ogólny nieznany'
-        }
-      >
-        {typeof wynik === 'number' ? wynik : '—'}
-      </div>
-      {mm && (
-        <section data-testid="wynik-mm" aria-label="Wynik mixturemarketing.pl" className="mt-6">
-          <h3 className="text-lg font-bold text-dark text-center">mixturemarketing.pl</h3>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+        <section aria-labelledby="e3a-naglowek" className="text-center">
+          <h2 id="e3a-naglowek" className="text-2xl font-bold text-dark mb-4 tracking-tight">
+            {E3A.naglowek}
+          </h2>
           <div
-            data-testid="wynik-mm-liczba"
-            data-kolor={kolorWyniku(mm.total_score)}
-            data-nieaktualny={mm.nieaktualny ? 'tak' : 'nie'}
-            className={`mx-auto mt-2 w-28 h-28 rounded-full border-4 grid place-items-center text-4xl font-bold ${KLASY_KOLORU[kolorWyniku(mm.total_score)]}`}
-            aria-label={`Wynik mixturemarketing.pl ${mm.total_score} na 100`}
+            data-testid="wynik-ogolny"
+            data-kolor={kolor}
+            role="img"
+            aria-label={etykietaWyniku(wynik)}
+            className={`mx-auto w-40 h-40 rounded-full border-4 grid place-items-center text-5xl font-bold ${KLASY_KOLORU[kolor]}`}
           >
-            {mm.total_score}
+            {typeof wynik === 'number' ? wynik : BRAK_LICZBY}
           </div>
-          <p data-testid="wynik-mm-data" className="mt-2 text-sm text-slate-700 text-center">
-            {dataMm ? `Nasza strona: pomiar z ${dataMm}.` : 'Nasza strona: data pomiaru nieznana.'}
-          </p>
-          {mm.nieaktualny && (
-            <p
-              data-testid="wynik-mm-nieaktualny"
-              role="status"
-              className="mt-1 text-sm font-semibold text-amber-800 text-center"
-            >
-              Nieaktualny pomiar: ostatni udany pomiar naszej strony jest starszy niż 26 godzin.
+          {braki.length > 0 && (
+            <p data-testid="e3a-t10" role="status" className="mt-4 text-sm text-slate-700">
+              {czesciowy(braki)}
             </p>
           )}
+          <p data-testid="e3a-t16" className="mt-6 text-slate-700">
+            {E3A.zacheta}
+          </p>
         </section>
-      )}
-      {braki.length > 0 && (
-        <p role="status" className="mt-4 text-sm text-slate-700 text-center">
-          Część pomiaru się nie udała: {braki.join(', ')}. Reszta jest prawdziwa.
-        </p>
-      )}
-      <p className="mt-6 text-gray-600 text-center">
-        Zobacz, z czego wynika Twój wynik: 4 kategorie i 3 najważniejsze poprawki. Wystarczy e-mail.
-      </p>
 
-      <form onSubmit={onSubmit} className="mt-8 space-y-4">
-        <h3 className="text-lg font-bold text-dark">
-          Zobacz szczegóły teraz, a pełny raport wyślemy w 1 dzień roboczy.
-        </h3>
-        <label className="block text-sm font-semibold text-slate-800">
-          E-mail
-          <input
-            type="email"
-            name="email"
-            autoComplete="email"
-            placeholder="twoj@email.pl"
-            className="mt-1 w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-secondary focus:ring-4 focus:ring-secondary/15 outline-none"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-          />
-        </label>
-        <label className="block text-sm font-semibold text-slate-800">
-          Telefon (opcjonalnie)
-          <input
-            type="tel"
-            name="phone"
-            autoComplete="tel"
-            maxLength={40}
-            className="mt-1 w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-secondary focus:ring-4 focus:ring-secondary/15 outline-none"
-            value={telefon}
-            onChange={(e) => setTelefon(e.target.value)}
-          />
-        </label>
+        <aside
+          data-testid="e3a-t9"
+          aria-labelledby="e3a-t9-naglowek"
+          className="rounded-xl bg-slate-50 border border-slate-200 p-5 text-left"
+        >
+          <h3 id="e3a-t9-naglowek" className="text-lg font-bold text-dark">
+            {E3A.czegoNieNaglowek}
+          </h3>
+          <ul className="mt-3 space-y-2 text-sm text-slate-700 list-disc pl-5">
+            {E3A.czegoNie.map((z) => (
+              <li key={z}>{z}</li>
+            ))}
+          </ul>
+          <p className="mt-3 text-sm font-semibold text-slate-800">{E3A.czegoNiePelny}</p>
+        </aside>
+      </div>
+
+      <form data-testid="ekran-e4" onSubmit={onSubmit} className="mt-10 space-y-4">
+        <h3 className="text-lg font-bold text-dark">{E4.naglowek}</h3>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <label className="block text-sm font-semibold text-slate-800">
+            {E4.etykietaEmail}
+            <input
+              type="email"
+              name="email"
+              autoComplete="email"
+              placeholder={E4.placeholderEmail}
+              className={POLE}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
+          </label>
+          <label className="block text-sm font-semibold text-slate-800">
+            {E4.etykietaTelefonu}
+            <input
+              type="tel"
+              name="phone"
+              autoComplete="tel"
+              maxLength={40}
+              className={POLE}
+              value={telefon}
+              onChange={(e) => setTelefon(e.target.value)}
+            />
+          </label>
+        </div>
         <label className="flex items-start gap-3 text-sm text-slate-800">
           <input
             type="checkbox"
@@ -179,12 +136,9 @@ const AuditWynikOgolny: React.FC<Props> = ({
             checked={zgoda}
             onChange={(e) => setZgoda(e.target.checked)}
           />
-          <span>{TRESC_ZGODY_MARKETINGOWEJ}</span>
+          <span>{E4.zgoda}</span>
         </label>
-        <p className="text-xs text-gray-500">
-          Napiszemy tylko w sprawie tego raportu, chyba że zaznaczysz zgodę wyżej. Dane trzymamy 12
-          miesięcy od ostatniego kontaktu.
-        </p>
+        <p className="text-xs text-slate-600">{E4.informacja}</p>
         {blad && (
           <p role="alert" className="text-sm font-semibold text-red-700">
             {blad}
@@ -194,8 +148,7 @@ const AuditWynikOgolny: React.FC<Props> = ({
           disabled={wysylanie}
           className="w-full min-h-12 text-lg justify-center rounded-xl active:scale-[0.98] transition-transform"
         >
-          Pokaż szczegóły i wyślij raport{' '}
-          <ArrowRight className="ml-2" size={20} aria-hidden="true" />
+          {E4.przycisk} <ArrowRight className="ml-2" size={20} aria-hidden="true" />
         </Button>
       </form>
     </motion.div>

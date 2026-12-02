@@ -10,6 +10,7 @@ import {
   type AuditOgolny,
   type KrokAudytu,
 } from '@/services/auditService';
+import { ETYKIETY_KROKOW } from '@/components/features/audit/audytTeksty';
 
 /**
  * MIX-2449 (Z7, spec MIX-1315 E2) za flagą VITE_MM_AUDYT_NA_ZYWO: kreator czyta strumień postępu
@@ -199,7 +200,7 @@ describe('AuditWizard E2 za flagą — kroki ze strumienia w kolejności ukończ
       within(screen.getByTestId('kroki-w-toku'))
         .getAllByRole('listitem')
         .map((li) => li.textContent),
-    ).toEqual([expect.stringContaining('Liczę wynik ogólny')]);
+    ).toEqual([expect.stringContaining(ETYKIETY_KROKOW.score)]);
 
     await act(async () => zakoncz(OGOLNY));
     await screen.findByTestId('wynik-ogolny');
@@ -220,9 +221,16 @@ describe('AuditWizard E2 za flagą — kroki ze strumienia w kolejności ukończ
 describe('E2 bez animacji na czas (dowód grep)', () => {
   const zrodlo = (p: string) => readFileSync(resolve(__dirname, '../..', p), 'utf8');
 
-  it('AuditPostep nie ma zegarów ani animacji postępu', () => {
+  // MIX-2553 (Z9): spec E2 wymaga licznika sekund i T6 po 25 s — jedyny zegar to licznik
+  // w useSekundyOdStartu; kroki i pasek dalej wyłącznie ze strumienia (test kolejności wyżej:
+  // bez nowej linii nic nie przybywa).
+  it('AuditPostep: jeden zegar (licznik sekund), bez animacji postępu na czas', () => {
     const kod = zrodlo('components/features/audit/steps/AuditPostep.tsx');
-    expect(kod).not.toMatch(/setInterval|setTimeout|requestAnimationFrame|useEffect|useState/);
+    expect(kod).not.toMatch(/setTimeout|requestAnimationFrame/);
+    expect(kod.match(/setInterval\(/g) ?? []).toHaveLength(1);
+    expect(kod.match(/useState\(/g) ?? []).toHaveLength(1);
+    // licznik nie wpływa na pasek ani listę kroków
+    expect(kod).toMatch(/const procent = Math\.round\(\(ukonczone\.length \/ KOLEJNOSC\.length\)/);
   });
 
   it('AuditWizard: dawna animacja AuditProgress renderowana tylko przy fladze wyłączonej', () => {
