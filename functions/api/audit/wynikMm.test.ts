@@ -9,6 +9,8 @@ import {
   ZASADA_POROWNANIA,
   czytajWynikMm,
   interpretujWpis,
+  porownanieWlaczone,
+  wynikMmDlaOdpowiedzi,
   zastosujZasade,
   zbudujWpis,
   type WynikMm,
@@ -128,8 +130,12 @@ describe('_wynikMm — zasada porównania A/B/C (P6)', () => {
   const swiezy: WynikMm = { total_score: 88, kategorie: KAT, zmierzono: 'x', nieaktualny: false };
   const stary: WynikMm = { ...swiezy, nieaktualny: true };
 
-  it('domyślna zasada to A', () => {
-    expect(ZASADA_POROWNANIA).toBe('A');
+  it('obowiązuje C (decyzja MIX-2509 11C, MIX-2514): porównanie wyłączone', () => {
+    expect(ZASADA_POROWNANIA).toBe('C');
+    expect(porownanieWlaczone(ZASADA_POROWNANIA)).toBe(false);
+    expect(porownanieWlaczone('A')).toBe(true);
+    expect(porownanieWlaczone('B')).toBe(true);
+    expect(porownanieWlaczone('X' as never)).toBe(false);
   });
 
   it('A: pokazuje zawsze, także nieaktualny (z oznaczeniem) i gdy odwiedzający jest lepszy', () => {
@@ -139,20 +145,49 @@ describe('_wynikMm — zasada porównania A/B/C (P6)', () => {
     expect(zastosujZasade('A', null, 50)).toBeNull();
   });
 
-  it('B: ukrywa nieaktualny, świeży jak A', () => {
-    expect(zastosujZasade('B', swiezy, 99)).toBe(swiezy);
-    expect(zastosujZasade('B', stary, 10)).toBeNull();
+  it('B: pokazuje tylko, gdy nasz wynik ≥ wyniku odwiedzającego (remis pokazany)', () => {
+    expect(zastosujZasade('B', swiezy, 87)).toBe(swiezy);
+    expect(zastosujZasade('B', swiezy, 88)).toBe(swiezy);
+    expect(zastosujZasade('B', swiezy, 89)).toBeNull();
+    expect(zastosujZasade('B', swiezy, null)).toBeNull();
+    expect(zastosujZasade('B', swiezy, Number.NaN)).toBeNull();
     expect(zastosujZasade('B', null, 10)).toBeNull();
+    expect(zastosujZasade('B', stary, 10)).toBe(stary);
   });
 
-  it('C: pokazuje tylko, gdy nasz wynik ≥ wyniku odwiedzającego (remis pokazany)', () => {
-    expect(zastosujZasade('C', swiezy, 87)).toBe(swiezy);
-    expect(zastosujZasade('C', swiezy, 88)).toBe(swiezy);
-    expect(zastosujZasade('C', swiezy, 89)).toBeNull();
+  it('C: nie pokazuje nigdy (świeży, nieaktualny, nasz lepszy, brak liczby odwiedzającego)', () => {
+    expect(zastosujZasade('C', swiezy, 0)).toBeNull();
+    expect(zastosujZasade('C', swiezy, 88)).toBeNull();
+    expect(zastosujZasade('C', stary, 10)).toBeNull();
     expect(zastosujZasade('C', swiezy, null)).toBeNull();
-    expect(zastosujZasade('C', swiezy, Number.NaN)).toBeNull();
-    expect(zastosujZasade('C', null, 10)).toBeNull();
-    expect(zastosujZasade('C', stary, 10)).toBe(stary);
+  });
+
+  it('wynikMmDlaOdpowiedzi: A czyta wpis z KV i go pokazuje (przełącznik działa)', async () => {
+    const kv = createFakeKV();
+    kv.store.set(KLUCZ_WYNIKU_MM, JSON.stringify(wpisZ(GODZINA)));
+    const odczyty: string[] = [];
+    const { get } = kv;
+    kv.get = async (k: string, t?: 'json' | 'text') => {
+      odczyty.push(k);
+      return get(k, t);
+    };
+    const mm = await wynikMmDlaOdpowiedzi('A', jakoKv(kv), 99, TERAZ);
+    expect(mm?.total_score).toBe(88);
+    expect(mm?.nieaktualny).toBe(false);
+    expect(odczyty).toEqual([KLUCZ_WYNIKU_MM]);
+  });
+
+  it('wynikMmDlaOdpowiedzi: C = null i ZERO odczytów KV mimo świeżego wpisu', async () => {
+    const kv = createFakeKV();
+    kv.store.set(KLUCZ_WYNIKU_MM, JSON.stringify(wpisZ(GODZINA)));
+    const odczyty: string[] = [];
+    const { get } = kv;
+    kv.get = async (k: string, t?: 'json' | 'text') => {
+      odczyty.push(k);
+      return get(k, t);
+    };
+    expect(await wynikMmDlaOdpowiedzi('C', jakoKv(kv), 10, TERAZ)).toBeNull();
+    expect(odczyty).toEqual([]);
   });
 
   it('(−) nieznana zasada = ukryj (fail-closed)', () => {
@@ -257,7 +292,7 @@ async function wywolaj(kv: KV, flagi: Record<string, unknown> = {}) {
   return { res, tekst, cialo: JSON.parse(tekst) as Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
-describe('run_audit — nasz wynik (data.mm) przy fladze AUDIT_NA_ZYWO=1 (MIX-2448)', () => {
+describe('run_audit — nasz wynik (data.mm) przy fladze AUDIT_NA_ZYWO=1 (MIX-2448, zasada C: MIX-2514)', () => {
   beforeEach(() => {
     vi.stubGlobal(
       'fetch',
@@ -296,23 +331,35 @@ describe('run_audit — nasz wynik (data.mm) przy fladze AUDIT_NA_ZYWO=1 (MIX-24
     return kv;
   };
 
-  it('świeży wpis (< 26 h): data.mm z wynikiem i datą, bez nieaktualności', async () => {
-    const { res, cialo } = await wywolaj(wpisTeraz(3 * GODZINA), FLAGA);
+  const liczOdczyty = (kv: KV) => {
+    const odczyty: string[] = [];
+    const { get } = kv;
+    kv.get = async (k: string, t?: 'json' | 'text') => {
+      odczyty.push(k);
+      return get(k, t);
+    };
+    return odczyty;
+  };
+
+  it('zasada C, świeży wpis (< 26 h): brak data.mm, zero odczytów klucza mm, wynik odwiedzającego bez zmian', async () => {
+    const kv = wpisTeraz(3 * GODZINA);
+    const odczyty = liczOdczyty(kv);
+    const { res, cialo, tekst } = await wywolaj(kv, FLAGA);
     expect(res.status).toBe(200);
-    expect(cialo.data.mm.total_score).toBe(92);
-    expect(cialo.data.mm.kategorie).toEqual(KAT);
-    expect(cialo.data.mm.nieaktualny).toBe(false);
-    // m3: data pomiaru jest w odpowiedzi
-    expect(Date.parse(cialo.data.mm.zmierzono)).toBeGreaterThan(Date.now() - 4 * GODZINA);
-    expect(Object.keys(cialo.data).sort()).toEqual(['client', 'mm']);
+    expect(cialo.data.mm).toBeUndefined();
+    expect(Object.keys(cialo.data)).toEqual(['client']);
     expect(cialo.data.client.total_score).toBe(77);
+    expect(odczyty.filter((k) => k === KLUCZ_WYNIKU_MM)).toHaveLength(0);
+    // żadnej liczby ani daty naszego pomiaru w całej odpowiedzi
+    expect(tekst).not.toMatch(/"mm"|zmierzono|nieaktualny|"total_score":92/);
   });
 
-  it('wpis starszy niż 26 h: wynik z datą i nieaktualny=true (zasada A pokazuje)', async () => {
-    const { cialo } = await wywolaj(wpisTeraz(27 * GODZINA), FLAGA);
-    expect(cialo.data.mm.nieaktualny).toBe(true);
-    expect(cialo.data.mm.total_score).toBe(92);
-    expect(typeof cialo.data.mm.zmierzono).toBe('string');
+  it('zasada C, wpis starszy niż 26 h: też brak mm i zero odczytów', async () => {
+    const kv = wpisTeraz(27 * GODZINA);
+    const odczyty = liczOdczyty(kv);
+    const { cialo } = await wywolaj(kv, FLAGA);
+    expect(cialo.data.mm).toBeUndefined();
+    expect(odczyty).not.toContain(KLUCZ_WYNIKU_MM);
   });
 
   it('brak wpisu → brak mm, status 200 i wynik odwiedzającego bez zmian', async () => {

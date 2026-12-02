@@ -83,7 +83,7 @@ import {
   scrapePage,
   type ScrapeResult,
 } from './_pomiar';
-import { ZASADA_POROWNANIA, czytajWynikMm, zastosujZasade } from './_wynikMm';
+import { ZASADA_POROWNANIA, wynikMmDlaOdpowiedzi } from './_wynikMm';
 import {
   audytNaZywoWlaczony,
   nowyIdAudytu,
@@ -343,12 +343,9 @@ async function cialoWyniku(
   // MIX-2448 (Z8): nasz wynik z dobowego pomiaru (KV, zapis: workers/wynik-mm) obok wyniku
   // odwiedzającego. Tylko przy fladze (wołane wyłącznie po jej sprawdzeniu: JSON i strumień).
   // Brak wpisu, zepsuty JSON albo błąd KV = brak `mm`, bez błędu i bez zmiany statusu.
-  // Zasada: ZASADA_POROWNANIA (_wynikMm.ts).
-  const mm = zastosujZasade(
-    ZASADA_POROWNANIA,
-    await czytajWynikMm(env.CACHE),
-    ogolny.client.total_score,
-  );
+  // Zasada: ZASADA_POROWNANIA (_wynikMm.ts). MIX-2514: obowiązuje C (nie pokazujemy), więc
+  // wpisu w KV tu w ogóle nie czytamy — ani dla JSON, ani dla linii końcowej strumienia (Z7).
+  const mm = await wynikMmDlaOdpowiedzi(ZASADA_POROWNANIA, env.CACHE, ogolny.client.total_score);
   return { status: 'success', ...extra, audit_id: auditId, data: mm ? { ...ogolny, mm } : ogolny };
 }
 

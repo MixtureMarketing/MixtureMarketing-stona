@@ -106,15 +106,23 @@ export async function czytajWynikMm(
 }
 
 /**
- * Zasada porównania (P6) w JEDNYM przełączalnym miejscu. Zmiana zasady = zmiana tej stałej.
- *  - 'A' (domyślna): pokazuj zawsze, uczciwie. Świeży: wynik + data. Nieaktualny: wynik + data
- *    + etykieta „nieaktualny”.
- *  - 'B': ukryj nieaktualny; świeży jak A.
- *  - 'C': pokazuj tylko, gdy nasz wynik ogólny ≥ wyniku odwiedzającego (remis = pokazujemy);
+ * Zasada porównania (P6, MIX-2408) w JEDNYM przełączalnym miejscu. Zmiana zasady = zmiana tej
+ * stałej. Litery = opcje pytania P6 do właściciela:
+ *  - 'A': pokazuj zawsze, uczciwie. Świeży: wynik + data. Nieaktualny: wynik + data + etykieta
+ *    „nieaktualny”.
+ *  - 'B': pokazuj tylko, gdy nasz wynik ogólny ≥ wyniku odwiedzającego (remis = pokazujemy);
  *    brak liczby odwiedzającego = ukryj. Wpis nieaktualny oznaczony jak w A.
+ *  - 'C': nie pokazuj nigdy. Wpisu w KV wtedy w ogóle nie czytamy (`wynikMmDlaOdpowiedzi`).
+ * Obowiązuje C: decyzja właściciela MIX-2509 11C (1.12), karta MIX-2514. Stała jest ta sama
+ * dla każdego środowiska (Preview i produkcja), bez nadpisania zmienną środowiska.
  */
 export type ZasadaPorownania = 'A' | 'B' | 'C';
-export const ZASADA_POROWNANIA: ZasadaPorownania = 'A';
+export const ZASADA_POROWNANIA: ZasadaPorownania = 'C';
+
+/** Czy zasada w ogóle dopuszcza porównanie (nieznana wartość = nie, fail-closed). */
+export function porownanieWlaczone(zasada: ZasadaPorownania): boolean {
+  return zasada === 'A' || zasada === 'B';
+}
 
 /** Co z wyniku `mm` wolno pokazać odwiedzającemu wg zasady; null = brak porównania. */
 export function zastosujZasade(
@@ -127,14 +135,27 @@ export function zastosujZasade(
     case 'A':
       return mm;
     case 'B':
-      return mm.nieaktualny ? null : mm;
-    case 'C':
       return typeof wynikOdwiedzajacego === 'number' &&
         Number.isFinite(wynikOdwiedzajacego) &&
         mm.total_score >= wynikOdwiedzajacego
         ? mm
         : null;
+    case 'C':
     default:
       return null;
   }
+}
+
+/**
+ * `data.mm` dla odpowiedzi `run_audit`: przy zasadzie bez porównania (C) zwraca null BEZ odczytu
+ * KV (MIX-2514 K2); inaczej czyta wpis i stosuje zasadę. Nigdy nie rzuca.
+ */
+export async function wynikMmDlaOdpowiedzi(
+  zasada: ZasadaPorownania,
+  kv: Pick<KVNamespace, 'get' | 'put' | 'delete'> | undefined,
+  wynikOdwiedzajacego: number | null,
+  teraz: Date = new Date(),
+): Promise<WynikMm | null> {
+  if (!porownanieWlaczone(zasada)) return null;
+  return zastosujZasade(zasada, await czytajWynikMm(kv, teraz), wynikOdwiedzajacego);
 }

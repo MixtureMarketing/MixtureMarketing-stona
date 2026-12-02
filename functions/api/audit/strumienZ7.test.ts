@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { onRequestPost, NDJSON_CONTENT_TYPE, chceStrumienia } from './run_audit';
 import { auditCacheKey } from '../_shared/auditCache';
-import { KLUCZ_WYNIKU_MM, zbudujWpis } from './_wynikMm';
+import { KLUCZ_WYNIKU_MM, ZASADA_POROWNANIA, zbudujWpis } from './_wynikMm';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
 
 /**
@@ -263,18 +263,27 @@ describe('Z7: linia końcowa = wynik ogólny Z2, bez szczegółów', () => {
     expect(wpis?.client?.metrics).toBeDefined();
   });
 
-  it('Z8 po scaleniu: nasz wynik z KV (mm) trafia też do linii końcowej strumienia', async () => {
+  it('Z8 zasada C (MIX-2514): linia końcowa bez naszego wyniku, 0 odczytów KV', async () => {
+    expect(ZASADA_POROWNANIA).toBe('C');
     const kv = createFakeKV();
     const kat = { szybkosc: 91, dostepnosc: 80, seo: 100, bezpieczenstwo: 86 };
     kv.store.set(KLUCZ_WYNIKU_MM, JSON.stringify(zbudujWpis(88, kat, new Date())));
-    const linie = await wszystkieLinie(await start(kv).p);
+    const odczyty: string[] = [];
+    const { get } = kv;
+    kv.get = async (klucz: string, t?: 'json' | 'text') => {
+      odczyty.push(klucz);
+      return get(klucz, t);
+    };
+    // Zmienna zasady w env nie zmienia C ze stałej (kod nie czyta zasady ze środowiska).
+    const linie = await wszystkieLinie(await start(kv, { env: { ZASADA_POROWNANIA: 'A' } }).p);
     const k = linie[linie.length - 1] as {
       type: string;
-      data: { client: { total_score: number }; mm?: { total_score: number } };
+      data: { client: { total_score: number }; mm?: unknown };
     };
     expect(k.type).toBe('result');
-    expect(Object.keys(k.data).sort()).toEqual(['client', 'mm']);
-    expect(k.data.mm?.total_score).toBe(88);
+    expect(Object.keys(k.data)).toEqual(['client']);
+    expect(JSON.stringify(k)).not.toMatch(/"mm"|zmierzono|nieaktualny|"total_score":88/);
+    expect(odczyty.filter((x) => x === KLUCZ_WYNIKU_MM)).toHaveLength(0);
     expect(typeof k.data.client.total_score).toBe('number');
   });
 
