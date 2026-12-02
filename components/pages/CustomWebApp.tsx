@@ -23,6 +23,7 @@ import WebAppTechStack from '../features/web-development/WebAppTechStack';
 import WebAppTrust from '../features/web-development/WebAppTrust';
 import WebAppQaPipeline from '../features/web-development/WebAppQaPipeline';
 import FaqSection from '../sections/FaqSection';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 
 /**
  * Strona „Aplikacje dedykowane" — przebudowa 2026-07-16 (krytyka 16/40, pełna
@@ -107,6 +108,9 @@ const CustomWebApp: React.FC = () => {
 
       <WebAppUseCases />
 
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
+
       {/* MIX-1276: zdanie z linkiem do strony „Systemy AI i aplikacje”, za przełącznikiem VITE_MM_AI_SECTION. */}
       <AiSystemsContextLink />
 
@@ -115,6 +119,8 @@ const CustomWebApp: React.FC = () => {
       <WebAppTechStack />
 
       <WebAppTrust />
+
+      <AudytWejscieSekcja />
 
       <WebAppQaPipeline />
 
@@ -164,6 +170,8 @@ const CustomWebApp: React.FC = () => {
           </div>
         </Container>
       </section>
+
+      <AudytWejscieSekcja />
 
       <FaqSection title="Najczęstsze pytania" items={CONTENT.faqs} bgClassName="bg-white" />
 

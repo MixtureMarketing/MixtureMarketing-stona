@@ -16,6 +16,7 @@ import StandardFaq from '../common/StandardFaq';
 import Container from '../common/Container';
 import PlotterTimeline from '../common/PlotterTimeline';
 import DesignProof from '../features/design/DesignProof';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 import { SITE_CONFIG } from '../../config/site';
 import { ORG_REF } from '../../utils/seo/organizationSchema';
 import { getPathBreadcrumbs } from '@/config/breadcrumbs';
@@ -148,6 +149,9 @@ const DesignBranding: React.FC = () => {
         </Container>
       </section>
 
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
+
       {/* Ekosystem — realna sekwencja 01→03, więc oś plotera. */}
       <section ref={ecosystemRef} className="relative bg-light-gray py-20 md:py-28">
         <Container>
@@ -227,6 +231,8 @@ const DesignBranding: React.FC = () => {
           </div>
         </Container>
       </section>
+
+      <AudytWejscieSekcja />
 
       <LazyHydrate minHeight="600px">
         <RelatedArticles category="design" layout="service" />

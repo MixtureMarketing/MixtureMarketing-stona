@@ -5,6 +5,7 @@ import { NAVBAR_CONTENT as CONTENT } from '@/data/content';
 import { SITE_CONFIG } from '@/config/site';
 import Button from '@/components/common/Button';
 import { MOBILE_MENU_DATA } from './navbarData';
+import { AudytWejscieLink } from '@/components/features/audit/AudytWejscie';
 import { ContactType } from '@/types';
 
 interface MobileMenuProps {
@@ -209,6 +210,12 @@ const MobileMenu: React.FC<MobileMenuProps> = ({
             </a>
           </div>
         </div>
+        {/* MIX-2579 (Z15): T15 → E1 audytu na żywo; za flagą audytu (wyłączona = nic). */}
+        <AudytWejscieLink
+          wariant="white"
+          className="w-full mb-3 py-4 text-base rounded-2xl"
+          onClick={() => setIsOpen(false)}
+        />
         <Button
           variant="primary"
           className="w-full justify-center py-5 text-lg shadow-xl shadow-secondary/20 group rounded-2xl"

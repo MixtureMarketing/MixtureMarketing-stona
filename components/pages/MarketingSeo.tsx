@@ -5,6 +5,7 @@ import LazyHydrate from '../common/LazyHydrate';
 import PricingTable from '../common/PricingTable';
 import SectionHeader from '../common/SectionHeader';
 import AuditTeaser from '../features/audit/AuditTeaser';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 import StandardHero from '../common/StandardHero';
 import HeroTrustLine from '../common/HeroTrustLine';
 import MarketingSpokeFooter from '../common/MarketingSpokeFooter';
@@ -222,6 +223,9 @@ const MarketingSeo: React.FC = () => {
         </Container>
       </section>
 
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
+
       {/* Lokalne SEO — jasny arkusz wraca na ciemnię sygnaturowym grzbietem. */}
       <section
         ref={localRef}
@@ -323,6 +327,8 @@ const MarketingSeo: React.FC = () => {
         </Container>
       </section>
 
+      <AudytWejscieSekcja />
+
       {/* Linki kontekstowe w treści (MIX-1260): oferta lokalna, audyt 360, wycena. */}
       <section className="bg-white pb-16">
         <Container>
@@ -362,6 +368,8 @@ const MarketingSeo: React.FC = () => {
           </div>
         </section>
       </LazyHydrate>
+
+      <AudytWejscieSekcja />
 
       <LazyHydrate minHeight="600px">
         <RelatedArticles currentSlug="seo" category="Marketing" />

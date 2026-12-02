@@ -29,6 +29,7 @@ import BaseCta from '../common/BaseCta';
 import SectionWrapper from '../common/SectionWrapper';
 import CorporateCmsComparison from '../features/web-development/CorporateCmsComparison';
 import CorporateSecurity from '../features/web-development/CorporateSecurity';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 
 const CorporateWebsite: React.FC = () => {
   const navigate = useNavigate();
@@ -146,6 +147,9 @@ const CorporateWebsite: React.FC = () => {
         <CorporateCmsComparison />
       </LazyHydrate>
 
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
+
       {/* --- COMPLIANCE & SECURITY --- */}
       <LazyHydrate whenVisible>
         <CorporateSecurity />
@@ -190,6 +194,8 @@ const CorporateWebsite: React.FC = () => {
           </ol>
         </SectionWrapper>
       </LazyHydrate>
+
+      <AudytWejscieSekcja />
 
       {/* --- PRICING --- */}
       {pricingData && (

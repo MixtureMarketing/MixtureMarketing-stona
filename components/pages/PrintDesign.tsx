@@ -19,6 +19,7 @@ import PrintPaperEngineering from '../features/design/PrintPaperEngineering';
 import PrintPackaging from '../features/design/PrintPackaging';
 import PrintPreflight from '../features/design/PrintPreflight';
 import PrintArsenal from '../features/design/PrintArsenal';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 
 const PrintDesign: React.FC = () => {
   const { openModal } = useModal();
@@ -65,11 +66,16 @@ const PrintDesign: React.FC = () => {
 
       <PrintFinishes />
 
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
+
       <PrintPaperEngineering />
 
       <PrintPackaging />
 
       <PrintPreflight />
+
+      <AudytWejscieSekcja />
 
       <PrintArsenal />
 

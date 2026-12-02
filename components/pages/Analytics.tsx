@@ -24,6 +24,7 @@ import WanderingGlow from '../visuals/WanderingGlow';
 import { SITE_CONFIG } from '../../config/site';
 import FaqSection from '../sections/FaqSection';
 import AuditTeaser from '../features/audit/AuditTeaser';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 
 /**
  * /marketing/analytics/ — przebudowa 2026-07-16 (krytyka 10/40 — najniższa
@@ -189,6 +190,9 @@ const Analytics: React.FC = () => {
           </div>
         </Container>
       </section>
+
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
 
       {/* Fundament techniczny — jasny arkusz wraca sygnaturowym grzbietem;
           6 narzędzi jako zwarte wiersze w dwóch kolumnach. */}

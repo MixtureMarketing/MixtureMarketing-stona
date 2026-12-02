@@ -19,6 +19,7 @@ import UiUxRwdShowcase from '../features/design/UiUxRwdShowcase';
 import UiUxTransformation from '../features/design/UiUxTransformation';
 import UiUxAtomicDesign from '../features/design/UiUxAtomicDesign';
 import UiUxInteractions from '../features/design/UiUxInteractions';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 
 const UiUxDesign: React.FC = () => {
   const { openModal } = useModal();
@@ -70,6 +71,9 @@ const UiUxDesign: React.FC = () => {
         <UiUxRwdShowcase />
       </LazyHydrate>
 
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
+
       <LazyHydrate whenVisible>
         <UiUxTransformation />
       </LazyHydrate>
@@ -81,6 +85,8 @@ const UiUxDesign: React.FC = () => {
       <LazyHydrate whenVisible>
         <UiUxInteractions />
       </LazyHydrate>
+
+      <AudytWejscieSekcja />
 
       {/* --- FAQ SECTION --- */}
       <section className="py-24 bg-light-gray relative z-10">

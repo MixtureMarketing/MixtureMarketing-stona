@@ -15,6 +15,7 @@ import StandardHero from '../common/StandardHero';
 import MarketingSpokeFooter from '../common/MarketingSpokeFooter';
 import StickyMobileBar from '../common/StickyMobileBar';
 import AuditTeaser from '../features/audit/AuditTeaser';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 import Container from '../common/Container';
 import WanderingGlow from '../visuals/WanderingGlow';
 import PlotterTimeline from '../common/PlotterTimeline';
@@ -179,6 +180,9 @@ const MetaAds: React.FC = () => {
           </div>
         </Container>
       </section>
+
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
 
       {/* Strategia — uczciwy przełącznik dwóch modeli setupu (sygnaturowy
           jasny arkusz wraca na ciemnię). */}

@@ -11,6 +11,7 @@ import MarketingPains from '@/components/features/marketing/MarketingPains';
 import MarketingModels from '@/components/features/marketing/MarketingModels';
 import MarketingSynergy from '@/components/features/marketing/MarketingSynergy';
 import MarketingServices from '@/components/features/marketing/MarketingServices';
+import AudytWejscieSekcja from '@/components/features/audit/AudytWejscie';
 import StandardFaq from '@/components/common/StandardFaq';
 import BaseCta from '../common/BaseCta';
 import LazyHydrate from '@/components/common/LazyHydrate';
@@ -93,11 +94,16 @@ const Marketing: React.FC = () => {
 
       <MarketingPains />
 
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
+
       <MarketingModels />
 
       <MarketingSynergy />
 
       <MarketingServices />
+
+      <AudytWejscieSekcja />
 
       <LazyHydrate minHeight="400px">
         <section className="relative z-10 bg-white py-20 md:py-24">

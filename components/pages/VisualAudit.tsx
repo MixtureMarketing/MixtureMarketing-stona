@@ -13,6 +13,7 @@ import FiveSecondTest from '../features/audit/FiveSecondTest';
 import WcagTerminal from '../features/audit/WcagTerminal';
 import HeuristicsGrid from '../features/audit/HeuristicsGrid';
 import FaqSection from '../sections/FaqSection';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 import { SITE_CONFIG } from '../../config/site';
 
 const VisualAudit: React.FC = () => {
@@ -67,6 +68,9 @@ const VisualAudit: React.FC = () => {
         <div className="absolute inset-0 bg-tech-grid opacity-10"></div>
         <WcagTerminal />
       </section>
+
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
 
       {/* --- HEURISTIC ANALYSIS --- */}
       <section className="py-24 bg-white relative z-10">

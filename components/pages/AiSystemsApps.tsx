@@ -13,6 +13,7 @@ import FounderCard from '../common/FounderCard';
 import StickyMobileBar from '../common/StickyMobileBar';
 import FaqSection from '../sections/FaqSection';
 import { SITE_CONFIG } from '../../config/site';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 import {
   AI_SYSTEMS_CONTENT as CONTENT,
   AI_SYSTEMS_PATH,
@@ -161,6 +162,9 @@ const AiSystemsApps: React.FC = () => {
         </Container>
       </section>
 
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
+
       <section className="relative bg-white py-20 md:py-28" aria-labelledby="ai-process">
         <Container>
           <div className="max-w-3xl">
@@ -219,6 +223,8 @@ const AiSystemsApps: React.FC = () => {
           </ul>
         </Container>
       </section>
+
+      <AudytWejscieSekcja />
 
       <FaqSection title="Najczęstsze pytania" items={CONTENT.faqs} bgClassName="bg-white" />
 

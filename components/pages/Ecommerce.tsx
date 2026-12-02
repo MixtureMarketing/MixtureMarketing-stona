@@ -12,6 +12,7 @@ import HeroTrustLine from '../common/HeroTrustLine';
 import WebDevSpokeFooter from '../common/WebDevSpokeFooter';
 import BaseCta from '../common/BaseCta';
 import Container from '../common/Container';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 import { PricingSectionData, PricingTier } from '../../types';
 import EcommerceProof from '../features/ecommerce/EcommerceProof';
 import EcommerceOwnership from '../features/ecommerce/EcommerceOwnership';
@@ -100,6 +101,9 @@ const Ecommerce: React.FC = () => {
 
       <EcommerceOwnership />
 
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
+
       {/* Cennik z CMS + uczciwy empty-state (wymóg DESIGN.md: sekcja zasilana
           z Sanity nigdy nie znika po cichu). */}
       {pricingData && (
@@ -155,9 +159,13 @@ const Ecommerce: React.FC = () => {
           sekcji z ofertą (cennik + utrzymanie), a nie przed stopką. */}
       <LocalRzeszowSection content={LOCAL_RZESZOW_ECOMMERCE} onConsult={openConsult} />
 
+      <AudytWejscieSekcja />
+
       <EcommerceIntegrations />
 
       <EcommerceExisting onConsult={openConsult} />
+
+      <AudytWejscieSekcja />
 
       {/* Link kontekstowy w treści (MIX-1260) */}
       <section className="bg-white pt-4 pb-10">

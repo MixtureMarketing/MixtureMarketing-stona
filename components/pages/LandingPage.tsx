@@ -29,6 +29,7 @@ import HeroTrustLine from '../common/HeroTrustLine';
 import WebDevSpokeFooter from '../common/WebDevSpokeFooter';
 import { PricingSectionData, PricingTier } from '../../types';
 import LandingPagePsychology from '../features/web-development/LandingPagePsychology';
+import AudytWejscieSekcja from '../features/audit/AudytWejscie';
 
 const LandingPage: React.FC = () => {
   const navigate = useNavigate();
@@ -182,6 +183,9 @@ const LandingPage: React.FC = () => {
           />
         </LazyHydrate>
       )}
+
+      {/* MIX-2579 (Z15): wejście do audytu na żywo */}
+      <AudytWejscieSekcja />
 
       {/* --- PSYCHOLOGY --- */}
       <LazyHydrate minHeight="800px">
