@@ -50,7 +50,7 @@ export function requestHeaders(url, baseOrigin, reqHeaders, access) {
   let origin = null;
   try {
     const x = new URL(url);
-    if (x.protocol === "https:") origin = x.origin; // blob:/data: mają origin rodzica, ale nie idą siecią
+    if (x.protocol === 'https:') origin = x.origin; // blob:/data: mają origin rodzica, ale nie idą siecią
   } catch {
     /* data:, blob:, zły adres */
   }
