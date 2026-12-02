@@ -12,8 +12,9 @@
  *
  * Przed zrzutem: baner cookies odrzucony („Odrzuć opcjonalne”, zero zgód), czcionki
  * załadowane (document.fonts.ready + status „loaded”), brak widocznych spinnerów
- * (.animate-spin, [aria-busy=true], role=progressbar). Każdy z tych warunków
- * niespełniony = kod wyjścia 1 (zrzut i tak zapisany do obejrzenia).
+ * (.animate-spin, [aria-busy=true], role=progressbar), pływający przycisk ustawień
+ * cookies (lewy dolny róg, 40×40) ukryty stylem tylko w tej karcie przeglądarki.
+ * Każdy z tych warunków niespełniony = kod wyjścia 1 (zrzut i tak zapisany do obejrzenia).
  * Analityka zablokowana wspólnym modułem prod-safe (UA z dopiskiem MixtureE2E/1, MIX-894).
  * Tylko GET; skrypt niczego nie wysyła ani nie klika poza odrzuceniem zgód.
  */
@@ -37,6 +38,7 @@ const STRONY = [
   ['wycena', '/wycena/'],
 ];
 
+const PRZYCISK_SEL = '[aria-label="Ustawienia plików cookies"], .cookie-floating-btn';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -67,44 +69,58 @@ for (const [nazwa, sciezka] of STRONY) {
     /* baner się nie pojawił albo nie zniknął: sprawdzenie niżej */
   }
 
+  // Pływający przycisk „Ustawienia plików cookies” po odrzuceniu banera: ukryty w zrzucie.
+  await page.addStyleTag({ content: `${PRZYCISK_SEL} { visibility: hidden !important; }` });
+
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
   await page.evaluate(() => window.scrollTo(0, 0));
   await sleep(1500); // animacje wejścia sekcji hero
 
-  const stan = await page.evaluate((sel) => {
-    const widoczny = (el) => {
-      const r = el.getBoundingClientRect();
-      const s = getComputedStyle(el);
-      return (
-        r.width > 0 &&
-        r.height > 0 &&
-        r.top < window.innerHeight &&
-        s.visibility !== 'hidden' &&
-        s.display !== 'none' &&
-        Number(s.opacity) > 0
-      );
-    };
-    const spinnery = [
-      ...document.querySelectorAll('.animate-spin, [aria-busy="true"], [role="progressbar"]'),
-    ].filter(widoczny).length;
-    const baner = [...document.querySelectorAll(sel)].filter(widoczny).length;
-    return {
-      fonts: document.fonts.status,
-      spinnery,
-      baner,
-      h1: (document.querySelector('h1')?.textContent || '').trim().slice(0, 80),
-    };
-  }, banerSel);
+  const stan = await page.evaluate(
+    (sel, przyciskSel) => {
+      const widoczny = (el) => {
+        const r = el.getBoundingClientRect();
+        const s = getComputedStyle(el);
+        return (
+          r.width > 0 &&
+          r.height > 0 &&
+          r.top < window.innerHeight &&
+          s.visibility !== 'hidden' &&
+          s.display !== 'none' &&
+          Number(s.opacity) > 0
+        );
+      };
+      const spinnery = [
+        ...document.querySelectorAll('.animate-spin, [aria-busy="true"], [role="progressbar"]'),
+      ].filter(widoczny).length;
+      const baner = [...document.querySelectorAll(sel)].filter(widoczny).length;
+      const przycisk = [...document.querySelectorAll(przyciskSel)].filter(widoczny).length;
+      return {
+        fonts: document.fonts.status,
+        spinnery,
+        baner,
+        przycisk,
+        h1: (document.querySelector('h1')?.textContent || '').trim().slice(0, 80),
+      };
+    },
+    banerSel,
+    PRZYCISK_SEL,
+  );
 
   const plik = path.join(OUT, `${nazwa}.png`);
   await page.screenshot({ path: plik, clip: { x: 0, y: 0, width: W, height: H } });
-  const ok = status === 200 && stan.fonts === 'loaded' && stan.spinnery === 0 && stan.baner === 0;
+  const ok =
+    status === 200 &&
+    stan.fonts === 'loaded' &&
+    stan.spinnery === 0 &&
+    stan.baner === 0 &&
+    stan.przycisk === 0;
   if (!ok) fail++;
   console.log(
     `ZRZUT ${nazwa}.png ${ok ? 'OK' : 'FAIL'} status=${status} odrzucono_zgody=${odrzucono} ` +
-      `baner_widoczny=${stan.baner} fonts=${stan.fonts} spinnery=${stan.spinnery} ` +
+      `baner_widoczny=${stan.baner} przycisk_cookies=${stan.przycisk} fonts=${stan.fonts} spinnery=${stan.spinnery} ` +
       `bajty=${fs.statSync(plik).size} h1="${stan.h1}"`,
   );
   if (B64) {
