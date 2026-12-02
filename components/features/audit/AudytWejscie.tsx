@@ -50,7 +50,9 @@ export const AudytWejscieLink: React.FC<LinkProps> = ({
 const AudytWejscieSekcja: React.FC = () => {
   if (!isAudytNaZywoEnabled()) return null;
   return (
-    <div data-testid="audyt-wejscie-sekcja" className="py-8 md:py-10">
+    // relative z-20: następna sekcja bywa podciągnięta ujemnym marginesem (np. -mt-12 w
+    // MarketingSeo) i bez tego przykrywała dół przycisku.
+    <div data-testid="audyt-wejscie-sekcja" className="relative z-20 py-8 md:py-10">
       <Container className="flex justify-center">
         <Link
           to={ADRES_E1}

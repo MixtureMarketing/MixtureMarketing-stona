@@ -2,21 +2,18 @@
 // w minutę” w nagłówku (menu desktop, menu mobilne A i B) i co 2–3 sekcje na stronach usług;
 // klik otwiera E1 audytu na żywo. Za flagą VITE_MM_AUDYT_NA_ZYWO.
 //
-// K2 (noga wyłączona): DOM nagłówka = wzorzec `tests/fixtures/naglowek-z15-off.json` zapisany na
-// bazie 0b0905a (przed zmianą). Brak wzorca = test czerwony; zapis tylko jawnie:
-// M2579_ZAPISZ_WZORZEC=1. Strony usług: skan źródła (lista STRONY_USLUG) + test komponentu
-// (wyłączona flaga = pusty kontener, bez pustego pasa).
+// K2 noga wyłączona: DOM nagłówka = wzorzec bazy w audytWejscieZ15Wzorzec.test.tsx; tu komponent
+// (wyłączona flaga = pusty kontener, bez pustego pasa). Strony usług: skan źródła (STRONY_USLUG).
 import fs from 'node:fs';
 import path from 'node:path';
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, fireEvent, screen } from '@testing-library/react';
+import { render, fireEvent, screen, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ModalProvider } from '../../context/ModalContext';
 import Navbar from '../../components/layout/Navbar';
 
 const ROOT = path.resolve(__dirname, '../..');
-const WZORZEC = path.resolve(__dirname, '../fixtures/naglowek-z15-off.json');
 const TEKST = 'Sprawdź swoją stronę w minutę';
 
 /** Strony usług z przyciskiem: plik -> najmniejsza liczba wstawek (raport MIX-2579). */
@@ -53,48 +50,11 @@ function renderNaglowek() {
   );
 }
 
-/** Nagłówek zamknięty i z otwartym menu mobilnym (outerHTML całego <header>). */
-function zrzutNaglowka(): { closed: string; open: string } {
-  const { container } = renderNaglowek();
-  const header = () => container.querySelector('header') as HTMLElement;
-  const closed = header().outerHTML;
-  fireEvent.click(container.querySelector('button[aria-controls="mobile-menu"]') as HTMLElement);
-  return { closed, open: header().outerHTML };
-}
-
-describe('Z15 K2: flaga wyłączona — nagłówek bez przycisku i DOM jak w bazie', () => {
-  for (const menuB of ['', '1']) {
-    for (const raw of [undefined, '', '0', 'true', ' 1']) {
-      it(`menu B=${JSON.stringify(menuB)}, VITE_MM_AUDYT_NA_ZYWO=${JSON.stringify(raw)}: DOM = wzorzec bazy`, () => {
-        vi.stubEnv('VITE_MM_MOBILE_MENU_B', menuB);
-        if (raw !== undefined) vi.stubEnv('VITE_MM_AUDYT_NA_ZYWO', raw);
-        const now = zrzutNaglowka();
-        const klucz = menuB === '1' ? 'menuB' : 'menuA';
-        if (process.env.M2579_ZAPISZ_WZORZEC === '1' && raw === undefined) {
-          const stary = fs.existsSync(WZORZEC)
-            ? (JSON.parse(fs.readFileSync(WZORZEC, 'utf8')) as Record<string, unknown>)
-            : {};
-          fs.mkdirSync(path.dirname(WZORZEC), { recursive: true });
-          fs.writeFileSync(WZORZEC, JSON.stringify({ ...stary, [klucz]: now }, null, 1) + '\n');
-        }
-        expect(fs.existsSync(WZORZEC), `brak wzorca ${WZORZEC}`).toBe(true);
-        const baza = JSON.parse(fs.readFileSync(WZORZEC, 'utf8')) as Record<
-          string,
-          { closed: string; open: string }
-        >;
-        expect(now.closed).toBe(baza[klucz].closed);
-        expect(now.open).toBe(baza[klucz].open);
-        expect(now.open).not.toContain(TEKST);
-        expect(now.open).not.toContain('/audyt-360/');
-      });
-    }
-  }
-
+describe('Z15 K2: flaga wyłączona — komponent nic nie renderuje', () => {
   it('AudytWejscieSekcja i AudytWejscieLink przy wyłączonej fladze nie renderują nic', async () => {
     vi.stubEnv('VITE_MM_AUDYT_NA_ZYWO', '');
-    const { default: Sekcja, AudytWejscieLink } = await import(
-      '@/components/features/audit/AudytWejscie'
-    );
+    const { default: Sekcja, AudytWejscieLink } =
+      await import('@/components/features/audit/AudytWejscie');
     const { container } = render(
       <MemoryRouter>
         <Sekcja />
@@ -109,24 +69,33 @@ describe('Z15 K1: flaga włączona — przycisk w nagłówku i na stronach usłu
   it('menu desktop: jeden link z dokładnym tekstem T15 do /audyt-360/', () => {
     vi.stubEnv('VITE_MM_AUDYT_NA_ZYWO', '1');
     const { container } = renderNaglowek();
-    const linki = container.querySelectorAll('[data-testid="audyt-wejscie"]');
+    // Menu mobilne A jest w DOM także zamknięte, więc liczymy linki poza #mobile-menu.
+    const linki = [...container.querySelectorAll('[data-testid="audyt-wejscie"]')].filter(
+      (a) => !a.closest('#mobile-menu'),
+    );
     expect(linki).toHaveLength(1);
     expect(linki[0].textContent).toBe(TEKST);
     expect(linki[0].getAttribute('href')).toBe('/audyt-360/');
-    // Przycisk stoi w nagłówku strony (landmark banner), przed CTA wyceny.
-    expect(linki[0].closest('header')).not.toBeNull();
-    const wycena = container.querySelector('a[href="/wycena/"]') as HTMLElement;
-    expect(linki[0].compareDocumentPosition(wycena) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Przycisk stoi w nagłówku strony (landmark banner), w menu desktop, przed CTA wyceny.
+    expect(linki[0].closest('header nav')).not.toBeNull();
+    const wycena = container.querySelector('nav a[href="/wycena/"]') as HTMLElement;
+    expect(
+      linki[0].compareDocumentPosition(wycena) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   for (const menuB of ['', '1']) {
-    it(`menu mobilne ${menuB === '1' ? 'B' : 'A'}: po otwarciu drugi link T15 w panelu menu`, () => {
+    it(`menu mobilne ${menuB === '1' ? 'B' : 'A'}: po otwarciu link T15 w panelu menu`, async () => {
       vi.stubEnv('VITE_MM_AUDYT_NA_ZYWO', '1');
       vi.stubEnv('VITE_MM_MOBILE_MENU_B', menuB);
       const { container } = renderNaglowek();
-      fireEvent.click(
-        container.querySelector('button[aria-controls="mobile-menu"]') as HTMLElement,
-      );
+      // Menu B jest leniwe (MobileMenuBSlot).
+      await waitFor(() => expect(container.querySelector('#mobile-menu')).not.toBeNull());
+      await act(async () => {
+        fireEvent.click(
+          container.querySelector('button[aria-controls="mobile-menu"]') as HTMLElement,
+        );
+      });
       const wMenu = container.querySelectorAll('#mobile-menu [data-testid="audyt-wejscie"]');
       expect(wMenu).toHaveLength(1);
       expect(wMenu[0].textContent).toBe(TEKST);

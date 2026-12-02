@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // MIX-2579 (Z15, K1–K4): przycisk T15 „Sprawdź swoją stronę w minutę” w prawdziwej aplikacji
 // (serwer Vite na 127.0.0.1, KAŻDE żądanie poza 127.0.0.1 przerwane: bez CMS, bez analityki, bez
-// produkcji). Dwie nogi:
+// produkcji). Dwie nogi na tych samych stronach i stanach:
 //  - flaga włączona: zrzuty 390 i 1440 px nagłówka (390: otwarte menu mobilne) i strony usługi
-//    /marketing/seo/ (ekran z pierwszym pasem T15), klik T15 -> E1, axe (po przewinięciu całej
-//    strony, pomiar od dołu — CLAUDE.md) bez naruszeń serious/critical, nagłówek bez poziomego
+//    /marketing/seo/ (ekran z pierwszym pasem T15); klik T15 -> E1; nagłówek desktop bez poziomego
 //    przewijania przy 1024/1280/1440 px;
-//  - flaga wyłączona: zero elementów `[data-testid=audyt-wejscie]` i zero tekstu T15 na tych
-//    samych stronach.
+//  - flaga wyłączona: zero elementów `[data-testid^=audyt-wejscie]` i zero tekstu T15.
+// Axe w obu nogach (po przewinięciu całej strony, pomiar od dołu — CLAUDE.md), stany: strona
+// i otwarte menu mobilne (390 px). Wykluczony `#react-scan-root`: nakładka deweloperska ładowana
+// tylko w trybie dev (index.tsx, import.meta.env.DEV), nie ma jej w zbudowanej stronie.
+// Naruszenie serious/critical z nogi włączonej, którego nie ma w nodze wyłączonej (ten sam stan,
+// reguła i element) = NOWE = błąd. Te same w obu nogach = ZASTANE (wypisane, bez błędu).
 // Wynik: PNG i axe.json w tests/__pomiary__/z15/; rc 1 przy jakimkolwiek błędzie.
 // `--base64` dopisuje pliki na stdout między znacznikami (bieg zdalny: pliki nie wracają, log tak).
 // Wymaga Chromium dla playwright-core (jak scripts/zrzuty-z9.mjs). Uruchamiać przez bieg_testow.py.
@@ -45,18 +48,16 @@ async function serwer(flaga) {
     server: { host: '127.0.0.1', port: 0, strictPort: false, proxy: {} },
   });
   await s.listen();
-  return s;
+  return { s, baza: s.resolvedUrls.local[0].replace(/\/$/, '') };
 }
 
-const wyniki = [];
-const pliki = [];
 let zle = 0;
 const blad = (msg) => {
   zle++;
   console.log(`BLAD ${msg}`);
 };
 
-async function strona(browser, baza, adres, w) {
+async function otworz(browser, baza, adres, w) {
   const page = await browser.newPage({ viewport: { width: w, height: 900 }, deviceScaleFactor: 1 });
   const bledy = [];
   page.on('pageerror', (e) => bledy.push(String(e)));
@@ -70,8 +71,18 @@ async function strona(browser, baza, adres, w) {
   return { page, bledy };
 }
 
+async function bezNakladkiDev(page) {
+  await page.evaluate(() => document.getElementById('react-scan-root')?.remove());
+  await page.waitForTimeout(200);
+}
+
+async function otworzMenu(page) {
+  await page.click('button[aria-controls="mobile-menu"]');
+  await page.waitForTimeout(900);
+}
+
 /** Przewinięcie całej strony krokami (LazyHydrate whenVisible), axe bez powrotu na górę. */
-async function axeOdDolu(page) {
+async function przewin(page) {
   await page.evaluate(async () => {
     for (let y = 0; y < document.body.scrollHeight; y += 600) {
       window.scrollTo(0, y);
@@ -80,95 +91,137 @@ async function axeOdDolu(page) {
     window.scrollTo(0, document.body.scrollHeight);
     await new Promise((r) => setTimeout(r, 1200));
   });
+}
+
+async function axe(page) {
   await page.addScriptTag({ content: axeZrodlo });
-  return page.evaluate(async () => {
-    const r = await window.axe.run(document, { resultTypes: ['violations'] });
+  const v = await page.evaluate(async () => {
+    const r = await window.axe.run(
+      { exclude: [['#react-scan-root']] },
+      { resultTypes: ['violations'] },
+    );
     return r.violations.map((x) => ({
       id: x.id,
       impact: x.impact,
-      cele: x.nodes.map((n) => n.target.join(' ')).slice(0, 5),
+      cele: x.nodes.map((n) => n.target.join(' ')),
     }));
   });
+  const powazne = [];
+  for (const x of v)
+    if (x.impact === 'serious' || x.impact === 'critical')
+      for (const c of x.cele) powazne.push(`${x.id} @ ${c}`);
+  return { powazne, inne: v.filter((x) => x.impact !== 'serious' && x.impact !== 'critical') };
 }
 
+/** Stany do pomiaru: każda strona w 390 i 1440 px, plus otwarte menu mobilne na / w 390 px. */
+const STANY = [];
+for (const w of [390, 1440]) for (const adres of STRONY) STANY.push({ adres, w, menu: false });
+STANY.push({ adres: '/', w: 390, menu: true });
+const klucz = (s) => `${s.adres} ${s.w}px${s.menu ? ' menu' : ''}`;
+
+async function noga(browser, baza, wlaczona) {
+  const wyniki = {};
+  for (const st of STANY) {
+    const { page, bledy } = await otworz(browser, baza, st.adres, st.w);
+    if (st.menu) await otworzMenu(page);
+    const wejscia = await page.locator('[data-testid^="audyt-wejscie"]').count();
+    const naglowekWidoczne = await page
+      .locator('header [data-testid="audyt-wejscie"]')
+      .filter({ visible: true })
+      .count();
+    const pasy = await page.locator('[data-testid="audyt-wejscie-sekcja"]').count();
+    const teksty = await page
+      .locator('[data-testid="audyt-wejscie"]')
+      .evaluateAll((els) => els.map((e) => e.textContent));
+    if (!st.menu) await przewin(page);
+    const tekstNaStronie = await page.evaluate((t) => document.body.innerHTML.includes(t), T15);
+    const a = await axe(page);
+    // Przycisk pasa niczym nieprzykryty: punkt tuż nad dolną krawędzią każdego przycisku
+    // (po przewinięciu do niego) należy do przycisku.
+    const przykryte = wlaczona
+      ? await page.evaluate(async () => {
+          const n = [];
+          for (const a of document.querySelectorAll('[data-testid="audyt-wejscie-sekcja"] a')) {
+            a.scrollIntoView({ block: 'center', behavior: 'instant' });
+            await new Promise((r) => setTimeout(r, 300));
+            const r = a.getBoundingClientRect();
+            for (const y of [r.top + 3, r.bottom - 3]) {
+              const el = document.elementFromPoint(r.left + r.width / 2, y);
+              if (!el || !a.contains(el))
+                n.push(
+                  `${Math.round(y)}:${el ? el.tagName + '.' + String(el.className).slice(0, 60) : 'brak'}`,
+                );
+            }
+          }
+          return n;
+        })
+      : [];
+    if (przykryte.length)
+      blad(
+        `${klucz(st)}: przykryte krawedzie przyciskow pasa = ${przykryte.length} :: ${przykryte.slice(0, 3).join(' | ')}`,
+      );
+    if (bledy.length) blad(`${klucz(st)} bledy strony: ${bledy.join(' | ')}`);
+    if (wlaczona) {
+      if (teksty.some((t) => t !== T15)) blad(`${klucz(st)}: tekst przycisku inny niż T15`);
+      const oczekWidoczne = st.adres === '/' && (st.w === 1440 || st.menu) ? 1 : null;
+      if (oczekWidoczne !== null && naglowekWidoczne !== oczekWidoczne)
+        blad(`${klucz(st)}: widocznych T15 w nagłówku = ${naglowekWidoczne}`);
+      if (st.adres !== '/' && pasy < 1) blad(`${klucz(st)}: brak pasa T15`);
+    } else if (wejscia || tekstNaStronie) {
+      blad(`flaga wylaczona, ${klucz(st)}: przycisk obecny`);
+    }
+    wyniki[klucz(st)] = {
+      wejscia,
+      naglowekWidoczne,
+      pasy,
+      przykryte,
+      tekstNaStronie,
+      powazne: a.powazne,
+      inne: a.inne.map((x) => `${x.id} (${x.impact})`),
+      bledy,
+    };
+    await page.close();
+  }
+  return wyniki;
+}
+
+mkdirSync(OUT, { recursive: true });
+const pliki = [];
 const browser = await przegladarka();
+let wl;
+let wy;
 try {
   // ---------- noga: flaga włączona ----------
-  let s = await serwer('1');
-  let baza = s.resolvedUrls.local[0].replace(/\/$/, '');
-  mkdirSync(OUT, { recursive: true });
-  for (const w of [390, 1440]) {
-    for (const adres of STRONY) {
-      const { page, bledy } = await strona(browser, baza, adres, w);
-      const wNaglowku = await page.locator('header [data-testid="audyt-wejscie"]').count();
-      const pasy = await page.locator('[data-testid="audyt-wejscie-sekcja"]').count();
-      const nazwa = adres === '/' ? 'glowna' : adres.replace(/^\/|\/$/g, '').replace(/\//g, '-');
-      if (adres === '/') {
-        // Nagłówek: 1440 = menu desktop; 390 = otwarte menu mobilne.
-        if (w === 390) {
-          await page.click('button[aria-controls="mobile-menu"]');
-          await page.waitForTimeout(900);
-        }
-        const widoczny = await page
-          .locator('header [data-testid="audyt-wejscie"]')
-          .filter({ visible: true })
-          .count();
-        if (widoczny !== 1) blad(`naglowek ${w}px: widocznych T15 = ${widoczny} (oczekiwano 1)`);
-        const plik = path.join(OUT, `naglowek-${w}.png`);
-        await page.screenshot({ path: plik });
-        pliki.push(plik);
-        if (w === 390) {
-          await page.keyboard.press('Escape');
-          await page.click('button[aria-controls="mobile-menu"]').catch(() => {});
-          await page.waitForTimeout(600);
-        }
-      } else {
-        if (pasy < 1) blad(`${adres} ${w}px: brak pasa T15`);
-        if (adres === '/marketing/seo/') {
-          await page.locator('[data-testid="audyt-wejscie-sekcja"]').first().scrollIntoViewIfNeeded();
-          await page.evaluate(() => window.scrollBy(0, -300));
-          await page.waitForTimeout(800);
-          const plik = path.join(OUT, `usluga-marketing-seo-${w}.png`);
-          await page.screenshot({ path: plik });
-          pliki.push(plik);
-        }
-      }
-      const v = await axeOdDolu(page);
-      const powazne = v.filter((x) => x.impact === 'serious' || x.impact === 'critical');
-      if (powazne.length) blad(`${adres} ${w}px axe: ${powazne.map((x) => x.id).join(',')}`);
-      if (bledy.length) blad(`${adres} ${w}px bledy strony: ${bledy.length}`);
-      const tekstyT15 = await page
-        .locator('[data-testid="audyt-wejscie"]')
-        .evaluateAll((els) => els.map((e) => e.textContent));
-      if (tekstyT15.some((t) => t !== 'Sprawdź swoją stronę w minutę'))
-        blad(`${adres} ${w}px: tekst przycisku inny niż T15`);
-      wyniki.push({
-        noga: 'wlaczona',
-        adres,
-        szerokosc: w,
-        naglowek: wNaglowku,
-        pasy,
-        powazne,
-        inne: v.filter((x) => !powazne.includes(x)).map((x) => `${x.id} (${x.impact})`),
-        bledy,
-      });
-      console.log(
-        `POMIAR wlaczona ${adres} ${w}px naglowek=${wNaglowku} pasy=${pasy} serious/critical=${powazne.length} inne=${
-          v
-            .filter((x) => !powazne.includes(x))
-            .map((x) => x.id)
-            .join(',') || 0
-        } bledy=${bledy.length} plik=${nazwa}`,
-      );
-      await page.close();
-    }
+  let { s, baza } = await serwer('1');
+  for (const [w, menu] of [
+    [1440, false],
+    [390, true],
+  ]) {
+    const { page } = await otworz(browser, baza, '/', w);
+    if (menu) await otworzMenu(page);
+    await bezNakladkiDev(page);
+    const plik = path.join(OUT, `naglowek-${w}.png`);
+    await page.screenshot({ path: plik });
+    pliki.push(plik);
+    await page.close();
   }
-  // Klik T15 -> E1 (nagłówek desktop i pas na stronie usługi).
+  for (const w of [390, 1440]) {
+    const { page } = await otworz(browser, baza, '/marketing/seo/', w);
+    await przewin(page);
+    await page.locator('[data-testid="audyt-wejscie-sekcja"]').first().scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollBy(0, -300));
+    await page.waitForTimeout(1000);
+    await bezNakladkiDev(page);
+    const plik = path.join(OUT, `usluga-marketing-seo-${w}.png`);
+    await page.screenshot({ path: plik });
+    pliki.push(plik);
+    await page.close();
+  }
   for (const [adres, sel] of [
     ['/', 'header [data-testid="audyt-wejscie"]'],
     ['/marketing/seo/', '[data-testid="audyt-wejscie-sekcja"] a'],
   ]) {
-    const { page } = await strona(browser, baza, adres, 1440);
+    const { page } = await otworz(browser, baza, adres, 1440);
     await page.locator(sel).first().click();
     const e1 = await page
       .waitForSelector('[data-testid="ekran-e1"]', { timeout: 30_000 })
@@ -178,9 +231,8 @@ try {
     if (!e1) blad(`klik T15 na ${adres} nie otworzyl E1`);
     await page.close();
   }
-  // Nagłówek desktop bez poziomego przewijania i bez zawijania przycisku.
   for (const w of [1024, 1280, 1440]) {
-    const { page } = await strona(browser, baza, '/', w);
+    const { page } = await otworz(browser, baza, '/', w);
     const m = await page.evaluate(() => {
       const a = document.querySelector('header [data-testid="audyt-wejscie"]');
       const r = a ? a.getBoundingClientRect() : null;
@@ -190,44 +242,39 @@ try {
         prawa: r ? Math.round(r.right) : -1,
       };
     });
-    console.log(`SZEROKOSC ${w}px przewijanie=${m.przewijanie} wysokosc_przycisku=${m.wysokosc} prawa=${m.prawa}`);
+    console.log(
+      `SZEROKOSC ${w}px przewijanie=${m.przewijanie} wysokosc_przycisku=${m.wysokosc} prawa=${m.prawa}`,
+    );
     if (m.przewijanie > 0 || m.wysokosc < 0 || m.wysokosc > 60 || m.prawa > w)
       blad(`naglowek ${w}px nie miesci przycisku (${JSON.stringify(m)})`);
     await page.close();
   }
+  wl = await noga(browser, baza, true);
   await s.close();
 
   // ---------- noga: flaga wyłączona ----------
-  s = await serwer('');
-  baza = s.resolvedUrls.local[0].replace(/\/$/, '');
-  for (const w of [390, 1440]) {
-    for (const adres of STRONY) {
-      const { page } = await strona(browser, baza, adres, w);
-      if (w === 390) {
-        await page.click('button[aria-controls="mobile-menu"]');
-        await page.waitForTimeout(600);
-      }
-      await page.evaluate(async () => {
-        for (let y = 0; y < document.body.scrollHeight; y += 600) {
-          window.scrollTo(0, y);
-          await new Promise((r) => setTimeout(r, 80));
-        }
-      });
-      const el = await page.locator('[data-testid^="audyt-wejscie"]').count();
-      const tekst = await page.evaluate((t) => document.body.innerHTML.includes(t), T15);
-      console.log(`POMIAR wylaczona ${adres} ${w}px elementy=${el} tekst_T15=${tekst ? 1 : 0}`);
-      if (el || tekst) blad(`flaga wylaczona, ${adres} ${w}px: przycisk obecny`);
-      wyniki.push({ noga: 'wylaczona', adres, szerokosc: w, elementy: el, tekst });
-      await page.close();
-    }
-  }
+  ({ s, baza } = await serwer(''));
+  wy = await noga(browser, baza, false);
   await s.close();
 } finally {
   await browser.close();
 }
-writeFileSync(path.join(OUT, 'axe.json'), JSON.stringify(wyniki, null, 2) + '\n');
+
+const zestawienie = [];
+for (const st of STANY) {
+  const k = klucz(st);
+  const nowe = wl[k].powazne.filter((x) => !wy[k].powazne.includes(x));
+  const zastane = wl[k].powazne.filter((x) => wy[k].powazne.includes(x));
+  if (nowe.length) blad(`${k} axe NOWE serious/critical: ${nowe.join(' ; ')}`);
+  console.log(
+    `POMIAR ${k} wlaczona: wejscia=${wl[k].wejscia} widoczne_w_naglowku=${wl[k].naglowekWidoczne} pasy=${wl[k].pasy} przykryte=${wl[k].przykryte.length} serious/critical=${wl[k].powazne.length} nowe=${nowe.length} zastane=${zastane.length} | wylaczona: wejscia=${wy[k].wejscia} tekst_T15=${wy[k].tekstNaStronie ? 1 : 0} serious/critical=${wy[k].powazne.length}`,
+  );
+  for (const z of zastane) console.log(`  ZASTANE ${k}: ${z}`);
+  zestawienie.push({ stan: k, wlaczona: wl[k], wylaczona: wy[k], nowe, zastane });
+}
+writeFileSync(path.join(OUT, 'axe.json'), JSON.stringify(zestawienie, null, 2) + '\n');
 pliki.push(path.join(OUT, 'axe.json'));
-console.log(`POMIARY razem=${wyniki.length} zle=${zle}`);
+console.log(`POMIARY stany=${STANY.length} zle=${zle}`);
 if (BASE64) {
   for (const p of pliki) {
     console.log(`=== PLIK ${path.basename(p)} ===`);
