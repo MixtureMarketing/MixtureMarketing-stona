@@ -147,10 +147,13 @@ export async function gateLimits(
   if (!kv) return deny(name, 503, 'licznik: brak magazynu KV', busy);
   const sol = hmacSecret(limits.ipSalt);
   if (sol === null) return deny(name, 503, 'brak soli skrótu IP', busy);
+  // Jeden odczyt `limits.ipHash` (W13 z werdyktu MIX-2591): sprawdzana wartość = wartość w kluczu.
   const podany: unknown = limits.ipHash;
-  if (podany !== undefined && (typeof podany !== 'string' || !IP_HASH.test(podany)))
-    return deny(name, 503, 'nieprawidłowy skrót IP', busy);
-  const ipKey = `gate:${name}:ip:${limits.ipHash ?? (await ipSkrot(sol, clientIp(request)))}`;
+  let skrot: string;
+  if (podany === undefined) skrot = await ipSkrot(sol, clientIp(request));
+  else if (typeof podany === 'string' && IP_HASH.test(podany)) skrot = podany;
+  else return deny(name, 503, 'nieprawidłowy skrót IP', busy);
+  const ipKey = `gate:${name}:ip:${skrot}`;
   const dayKey = `gate:${name}:day:${now.toISOString().slice(0, 10)}`;
   try {
     if (!(await strictBump(kv, ipKey, limits.ipLimit, limits.ipWindowSec))) {

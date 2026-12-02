@@ -79,6 +79,30 @@ describe('gateLimits: ipHash spoza ^[0-9a-f]{64}$ = 503 bez KV (MIX-2591)', () =
     expect(puts).toContain(`gate:t:ip:${await ipSkrot(SOL, IP4)}`);
   });
 
+  it('W13: getter zwracający najpierw 64 hex, potem IP → klucz = sprawdzona wartość, bez IP', async () => {
+    const skrot = await ipSkrot(SOL, IP4);
+    let odczyty = 0;
+    const limits = {
+      ...LIM,
+      get ipHash() {
+        odczyty += 1;
+        return odczyty === 1 ? skrot : IP4;
+      },
+    };
+    const { kv, puts } = sledzonyKv();
+    expect(await gateLimits(kv, req(), limits)).toEqual({ ok: true });
+    expect(odczyty).toBe(1);
+    expect(puts).toContain(`gate:t:ip:${skrot}`);
+    expect(puts.some((k) => k.includes(IP4))).toBe(false);
+  });
+
+  it('kolejne wywołania z tym samym poprawnym skrótem → oba ok (regex bez stanu)', async () => {
+    const skrot = await ipSkrot(SOL, IP4);
+    const { kv } = sledzonyKv();
+    for (let i = 0; i < 3; i++)
+      expect(await gateLimits(kv, req(), { ...LIM, ipHash: skrot })).toEqual({ ok: true });
+  });
+
   it('kolejność: brak soli ma pierwszeństwo przed złym ipHash', async () => {
     const { kv } = sledzonyKv();
     const r = await gateLimits(kv, req(), { ...LIM, ipSalt: undefined, ipHash: IP4 });
