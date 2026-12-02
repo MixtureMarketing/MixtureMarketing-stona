@@ -87,6 +87,8 @@ describe('probe-mix2512: nagłówki Access tylko do Preview (forma ataku: wyciek
     'https://integracja.mixturemarketing-stona.pages.dev:8443/',
     'https://dev.mixturemarketing-stona.pages.dev/',
     'https://user@evil.example/',
+    'https://evilintegracja.mixturemarketing-stona.pages.dev/',
+    'https://x.integracja.mixturemarketing-stona.pages.dev/',
     'data:text/plain,x',
     'blob:https://integracja.mixturemarketing-stona.pages.dev/1',
     'nie-adres',
