@@ -4,6 +4,7 @@ import { auditCacheKey } from '../_shared/auditCache';
 import { KLUCZ_WYNIKU_MM, ZASADA_POROWNANIA, zbudujWpis } from './_wynikMm';
 import { wynikOgolny } from './_szczegolyAudytu';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
+import { d1Sqlite } from '../../../tests/helpers/d1Sqlite';
 
 /**
  * MIX-2449 (Z7, spec MIX-1315 §2 i E2): `run_audit` przy fladze AUDIT_NA_ZYWO=1 i
@@ -141,7 +142,11 @@ function kontekst(
       CACHE: kv,
       // MIX-2578 (O6): wyróżniająca wartość klucza — szukana w KAŻDEJ linii strumienia.
       GOOGLE_BACKEND_KEY: KLUCZ_GOOGLE,
-      DB: {},
+      // MIX-2586 (K1): krok `maps` istnieje na strumieniu tylko przy AUDIT_PLACES=1, a wtedy ocena
+      // firmy zużywa budżet Places w D1 `rate_counters`; przy wyłączonym = brak linii
+      // (strumienZ13.test.ts).
+      AUDIT_PLACES: '1',
+      DB: d1Sqlite(['0010_rate_counters.sql']).DB,
       TURNSTILE_SECRET: 'secret',
       AUDYT_HOSTY_WLASNE_DOD: 'wlasny-przyklad.example',
       AUDIT_NA_ZYWO: '1',

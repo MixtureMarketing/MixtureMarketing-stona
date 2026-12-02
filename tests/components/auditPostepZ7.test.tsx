@@ -230,7 +230,7 @@ describe('E2 bez animacji na czas (dowód grep)', () => {
     expect(kod.match(/setInterval\(/g) ?? []).toHaveLength(1);
     expect(kod.match(/useState\(/g) ?? []).toHaveLength(1);
     // licznik nie wpływa na pasek ani listę kroków
-    expect(kod).toMatch(/const procent = Math\.round\(\(ukonczone\.length \/ KOLEJNOSC\.length\)/);
+    expect(kod).toMatch(/const procent = Math\.round\(\(ukonczone\.length \/ kolejnosc\.length\)/);
   });
 
   it('AuditWizard: dawna animacja AuditProgress renderowana tylko przy fladze wyłączonej', () => {
@@ -239,5 +239,18 @@ describe('E2 bez animacji na czas (dowód grep)', () => {
     expect(uzycia).toHaveLength(1);
     expect(kod).toMatch(/step === 'SCANNING' && !naZywo && \(\s*<AuditProgress\b/);
     expect(kod).toMatch(/step === 'SCANNING' && naZywo && \(\s*<Suspense[^>]*>\s*<AuditPostep\b/);
+  });
+});
+
+describe('MIX-2586 (K1): krok „maps” na liście E2 tylko przy włączonym Places', () => {
+  it('Places wyłączony i brak linii maps → 4 kroki (pasek nie czeka na Mapy)', async () => {
+    const { krokiDoPokazania } = await import('@/components/features/audit/steps/AuditPostep');
+    expect(krokiDoPokazania(false, new Set())).toEqual(['pre_psi', 'html', 'psi', 'score']);
+  });
+  it('Places włączony → 5 kroków; wyłączony, ale linia maps przyszła → 5 kroków', async () => {
+    const { krokiDoPokazania } = await import('@/components/features/audit/steps/AuditPostep');
+    const pelna = ['pre_psi', 'html', 'psi', 'score', 'maps'];
+    expect(krokiDoPokazania(true, new Set())).toEqual(pelna);
+    expect(krokiDoPokazania(false, new Set(['maps'] as const))).toEqual(pelna);
   });
 });

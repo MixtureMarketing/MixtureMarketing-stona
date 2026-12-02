@@ -136,7 +136,12 @@ describe.each<Droga>(['json', 'strumien'])(
       const w = wiersze(b);
       expect(w).toHaveLength(1);
       expect(Object.keys(w[0]).sort()).toEqual(['id', ...KLUCZE_ZDARZENIA].sort());
-      expect(w[0]).toMatchObject({ wynik: 'ok', psi_wywolania: 1, places_wywolania: 1 });
+      // MIX-2586 (K1): strumień przy wyłączonym AUDIT_PLACES nie woła Places (0); JSON jak przed Z13.
+      expect(w[0]).toMatchObject({
+        wynik: 'ok',
+        psi_wywolania: 1,
+        places_wywolania: droga === 'json' ? 1 : 0,
+      });
       expect(typeof w[0].czas_ms).toBe('number');
       const tekst = JSON.stringify(w);
       for (const zakazane of ['firma-z11', IP, 'Firma', '@']) expect(tekst).not.toContain(zakazane);
