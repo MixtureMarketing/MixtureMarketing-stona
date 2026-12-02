@@ -3,12 +3,14 @@
  * MIX-2555 (posty w Profilu Firmy, teksty w MIX-1265): zrzuty górnej części stron
  * /audyt-360/ i /wycena/ jako PNG 1200×900 (viewport desktop 1200 szerokości, skala 1).
  *
- *   node scripts/zrzut-gbp.mjs [baseUrl] [--out=<katalog>] [--b64]
+ *   node scripts/zrzut-gbp.mjs [baseUrl] [--out=<katalog>] [--b64] [--bez-ukrycia]
  *
  *   baseUrl   domyślnie https://mixturemarketing.pl
  *   --out     domyślnie tests/__pomiary__/mix1265
  *   --b64     dodatkowo wypisz PNG jako base64 między liniami B64START/B64END
  *             (bieg w chmurze oddaje tylko log, plik wraca przez dekoder)
+ *   --bez-ukrycia  kontrola strażnika: nie ukrywaj przycisku cookies; oczekiwany kod
+ *             wyjścia 1 (przycisk_cookies=1). Do testu, nie do grafik.
  *
  * Przed zrzutem: baner cookies odrzucony („Odrzuć opcjonalne”, zero zgód), czcionki
  * załadowane (document.fonts.ready + status „loaded”), brak widocznych spinnerów
@@ -31,6 +33,7 @@ const BASE = (argv.find((a) => !a.startsWith('--')) || 'https://mixturemarketing
 );
 const OUT = path.resolve(flag('out')?.split('=')[1] || 'tests/__pomiary__/mix1265');
 const B64 = Boolean(flag('b64'));
+const UKRYJ_PRZYCISK = !flag('bez-ukrycia');
 const W = 1200;
 const H = 900;
 const STRONY = [
@@ -70,7 +73,9 @@ for (const [nazwa, sciezka] of STRONY) {
   }
 
   // Pływający przycisk „Ustawienia plików cookies” po odrzuceniu banera: ukryty w zrzucie.
-  await page.addStyleTag({ content: `${PRZYCISK_SEL} { visibility: hidden !important; }` });
+  if (UKRYJ_PRZYCISK) {
+    await page.addStyleTag({ content: `${PRZYCISK_SEL} { visibility: hidden !important; }` });
+  }
 
   await page.evaluate(async () => {
     await document.fonts.ready;
