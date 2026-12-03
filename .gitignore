@@ -72,3 +72,6 @@ debug.log
 
 # Cloudflare wrangler local state
 .wrangler/
+
+# MIX-2554: Chrome pobrany przez scripts/resolve-chrome.mjs (Lighthouse)
+/.cache/chrome/

@@ -27,7 +27,9 @@ echo "== 0. Access na Preview aktywny (bez logowania brak dostępu)"
 bash scripts/preview-access-check.sh "$BASE/" || exit 2
 
 [ -d node_modules ] || npm ci --no-audit --no-fund >/dev/null || exit 2
-CHROME_PATH="$(node -e "import('puppeteer').then(p=>console.log(p.default.executablePath()))")"
+# MIX-2554 r2 (R2-1): Chrome dla Lighthouse: $CHROME_PATH → puppeteer → @puppeteer/browsers
+# (chrome@stable do .cache/chrome/) → systemowy; brak = jedna linia z listą prób (rc 3), bez stosu.
+CHROME_PATH="$(node scripts/resolve-chrome.mjs)" || { echo "measure-mix1817: Lighthouse bez Chrome — przerwane" >&2; exit 2; }
 export CHROME_PATH
 
 if [ "${POMIN_E2E:-0}" != 1 ]; then

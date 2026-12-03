@@ -46,7 +46,9 @@ import {
   QUOTE_PATH,
   TEST_SUBMIT_ORIGIN,
   accessHeadersFromEnv,
+  evaluateSubmission,
   headersFor,
+  isCalendarRpc,
   isAllowedSubmitPost,
   isTestBase,
   isTurnstileAllowed,
@@ -142,6 +144,11 @@ function verdict(req, mockContact, realSubmit = false) {
   return 'allow';
 }
 
+/** MIX-2554 r2: zablokowane nie-GET („METODA url”) bez RPC kalendarza Google (strona trzecia). */
+function ownAborted(s) {
+  return s.abortedNonGet.filter((e) => !isCalendarRpc(String(e).slice(String(e).indexOf(' ') + 1)));
+}
+
 /** Nagłówki Access tylko dla żądań na alias dev (BASE_ORIGIN); reszta bez zmian. */
 function continueOverrides(req) {
   const headers = headersFor(req.url(), req.headers(), ACCESS_HEADERS);
@@ -160,6 +167,9 @@ async function installSafety(page, session, userAgent) {
     onBlocked: (req) => onAnalyticsBlocked(req, session),
     handler: (req) => {
       const v = verdict(req, session.mockContact, session.realSubmit);
+      // MIX-2554 r2: zapis każdego nie-GET (ocena wysyłki leada: evaluateSubmission).
+      if (!ALLOWED_METHODS.has(req.method()))
+        session.posts.push({ method: req.method(), url: req.url().slice(0, 300), verdict: v });
       if (v === 'allow-post') {
         const p = new URL(req.url()).pathname;
         if (p === QUOTE_PATH) session.quotePosts.push(p);
@@ -457,6 +467,7 @@ async function newSession(browser, vpName, opts = {}) {
     mockContact: !!opts.mockContact,
     realSubmit: !!opts.realSubmit && ON_TEST_HOST,
     quotePosts: [],
+    posts: [],
     mocks: [],
     abortedNonGet: [],
     beacons: [],
@@ -1320,7 +1331,21 @@ async function runFunnel(browser, vpName, name, fn, opts = {}) {
       screenshot: await shot(s, `F-${name}-${vpName}-abort`),
     });
   } finally {
-    if (s.abortedNonGet.length && !opts.expectAborts)
+    // MIX-2554 r2: RPC kalendarza Google (osadzony BookingEmbed) to strona trzecia, nie wysyłka —
+    // liczony osobno (info), nie jako ostrzeżenie „zero wychodzących POST”.
+    const own = ownAborted(s);
+    const cal = s.abortedNonGet.length - own.length;
+    if (cal)
+      record({
+        kind: 'funnel',
+        page: name,
+        viewport: vpName,
+        name: 'POST kalendarza Google (strona trzecia, nie wysyłka)',
+        status: 'pass',
+        expected: 'zablokowane, nie liczone jako wysyłka leada',
+        actual: `zablokowano ${cal}`,
+      });
+    if (own.length && !opts.expectAborts)
       record({
         kind: 'funnel',
         page: name,
@@ -1328,7 +1353,7 @@ async function runFunnel(browser, vpName, name, fn, opts = {}) {
         name: 'zero wychodzących POST',
         status: 'warn',
         expected: 'brak prób POST',
-        actual: `zablokowano: ${s.abortedNonGet.slice(0, 3).join(' | ')}`,
+        actual: `zablokowano: ${own.slice(0, 3).join(' | ')}`,
       });
     await s.close();
   }
@@ -1655,15 +1680,30 @@ async function wycenaFunnel(s, step) {
       const b = await findEl(s, 'button', WYCENA_FINAL_RE);
       if (!b) throw new StepFail('brak „Poznaj widełki” / „Wyślij i umów rozmowę”');
       await realClick(s, b);
-      const t = await expectVisibleText(s, /Uzupełnij, żeby poznać widełki/, { timeout: 3000 });
+      // MIX-2554 r2: komunikat wyrenderowany, ale poza ekranem (telefon: fokus wraca na nagłówek
+      // kroku, alert jest niżej) = ostrzeżenie-ustalenie, nie przerwanie lejka przed wysyłką (K1).
+      const re = /Uzupełnij, żeby poznać widełki/;
+      let t;
+      let poza = '';
+      try {
+        t = await expectVisibleText(s, re, { timeout: 3000 });
+      } catch (e) {
+        if (!(e instanceof StepFail) || !/poza viewportem/.test(e.message)) throw e;
+        poza = e.message.replace(/^.*niewidoczny: /, '');
+      }
       const info = await ev(s, () => ({
         step: (document.body.innerText.match(/Krok (\d+) z (\d+)/) || [])[0],
         focus: window.__e2e.describe(document.activeElement),
       }));
-      if (s.abortedNonGet.length || s.quotePosts.length)
-        throw new StepFail(
-          `walidacja przepuściła żądanie: ${s.abortedNonGet[0] || s.quotePosts[0]}`,
+      const own = ownAborted(s);
+      if (own.length || s.quotePosts.length)
+        throw new StepFail(`walidacja przepuściła żądanie: ${own[0] || s.quotePosts[0]}`);
+      if (poza) {
+        t = await expectVisibleText(s, re, { timeout: 1000, scroll: true });
+        throw warnStep(
+          `komunikat walidacji ${poza} bez przewinięcia; ${t.slice(0, 60)} | ${info.step} | fokus: ${info.focus}`,
         );
+      }
       return `${t.slice(0, 60)} | ${info.step} | fokus: ${info.focus}`;
     },
   );
@@ -1714,10 +1754,9 @@ async function wycenaFunnel(s, step) {
       const b = await findEl(s, 'button', WYCENA_FINAL_RE);
       await realClick(s, b);
       await sleep(500);
-      if (s.abortedNonGet.length || s.quotePosts.length)
-        throw new StepFail(
-          `niepoprawny e-mail przepuszczony do API: ${s.abortedNonGet[0] || s.quotePosts[0]}`,
-        );
+      const own = ownAborted(s);
+      if (own.length || s.quotePosts.length)
+        throw new StepFail(`niepoprawny e-mail przepuszczony do API: ${own[0] || s.quotePosts[0]}`);
       const err = await ev(s, () => {
         const e = document.getElementById('calc-email-err');
         return e && window.__e2e.rendered(e) ? e.innerText : null;
@@ -1771,9 +1810,7 @@ async function wycenaSubmitSteps(s, step) {
       await s.page.tracing.start({ path: tracePath, screenshots: false });
       metrics.trace = path.basename(tracePath);
       const respP = s.page.waitForResponse(
-        (r) =>
-          r.request().method() === 'POST' &&
-          new URL(r.url()).pathname === QUOTE_PATH,
+        (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === QUOTE_PATH,
         { timeout: 45000 },
       );
       await realClick(s, b);
@@ -1787,6 +1824,12 @@ async function wycenaSubmitSteps(s, step) {
       const h = resp.headers();
       metrics.status = resp.status();
       metrics.testHeader = h['x-mm-turnstile-test'] ?? null;
+      // MIX-2554 r2: status i nagłówek do zapisu nie-GET (evaluateSubmission w kroku końcowym).
+      const ru = resp.url().slice(0, 300);
+      const rec = s.posts.find(
+        (p) => p.method === 'POST' && p.url === ru && p.status === undefined,
+      );
+      if (rec) Object.assign(rec, { status: metrics.status, testHeader: metrics.testHeader });
       s.__trace = true;
       if (resp.status() !== 200 || metrics.testHeader !== '1') {
         await s.page.tracing.stop().catch(() => {});
@@ -1855,6 +1898,21 @@ async function wycenaSubmitSteps(s, step) {
       if (metrics.noObserver) throw warnStep(`brak PerformanceObserver longtask; ${msg}`);
       if (metrics.frameMs > 3000 || metrics.longTasksMs > 200) throw warnStep(`próg K3: ${msg}`);
       return msg;
+    },
+  );
+  // MIX-2554 r2 (R2-2): wysyłka leada = nasz POST public-quote 200 z X-MM-Turnstile-Test: 1;
+  // RPC kalendarza Google nie zastępuje wysyłki. Zapis żądań nie-GET: wycena-posty-<vp>.json.
+  await step(
+    'wysyłka leada (nasz POST, nie kalendarz Google)',
+    `POST ${QUOTE_PATH} 200 z X-MM-Turnstile-Test: 1`,
+    async () => {
+      const r = evaluateSubmission(s.posts, BASE);
+      await fs.writeFile(
+        path.join(OUT, `wycena-posty-${s.vpName}.json`),
+        JSON.stringify({ base: BASE, posts: s.posts, ocena: r }, null, 2),
+      );
+      if (!r.ok) throw new StepFail(r.reason);
+      return r.reason;
     },
   );
 }

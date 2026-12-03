@@ -61,3 +61,73 @@ export function headersFor(url, reqHeaders, access) {
   if (!u || u.origin !== TEST_SUBMIT_ORIGIN) return null;
   return { ...reqHeaders, ...access };
 }
+
+// ---- MIX-2554 r2 (R2-2): która prośba jest wysyłką leada.
+// Kod strony (components/features/calculator → functions/api/estimation/public-quote.ts): po
+// „Wyślij i umów rozmowę” lead to POST /api/estimation/public-quote na naszym hoście; na Preview
+// odpowiedź 200 z nagłówkiem X-MM-Turnstile-Test: 1 (MIX-1934). public-preview = widełki na żywo,
+// nie wysyłka. RPC kalendarza Google (osadzony BookingEmbed: calendar-pa.clients6.google.com,
+// calendar.google.com) to strona trzecia: dozwolona w ocenie (nie ostrzeżenie), ale NIE wysyłka.
+
+export const CALENDAR_HOSTS = Object.freeze([
+  'calendar-pa.clients6.google.com',
+  'calendar.google.com',
+]);
+
+/** POST do kalendarza Google (https, dokładny host z listy). */
+export function isCalendarRpc(url) {
+  const u = parse(url);
+  return !!u && u.protocol === 'https:' && CALENDAR_HOSTS.includes(u.hostname);
+}
+
+/** Klasa żądania nie-GET: 'submission' | 'preview' | 'calendar' | 'other'. */
+export function classifyPost(url, base) {
+  const u = parse(url);
+  if (!u) return 'other';
+  if (isTestBase(base) && u.origin === TEST_SUBMIT_ORIGIN && !u.search) {
+    if (u.pathname === QUOTE_PATH) return 'submission';
+    if (u.pathname === '/api/estimation/public-preview') return 'preview';
+  }
+  if (isCalendarRpc(url)) return 'calendar';
+  return 'other';
+}
+
+/**
+ * Ocena wysyłki leada z zapisu żądań nie-GET sesji.
+ * @param {{method:string,url:string,status?:number|null,testHeader?:string|null}[]} posts
+ * @returns {{ok:boolean, reason:string, submission:object|null, calendar:number, other:string[]}}
+ */
+export function evaluateSubmission(posts, base) {
+  const list = Array.isArray(posts) ? posts : [];
+  let calendar = 0;
+  const other = [];
+  const subs = [];
+  for (const p of list) {
+    if (String(p?.method).toUpperCase() !== 'POST') continue;
+    const k = classifyPost(p.url, base);
+    if (k === 'submission') subs.push(p);
+    else if (k === 'calendar') calendar++;
+    else if (k === 'other') other.push(String(p.url).slice(0, 140));
+  }
+  const good = subs.find((p) => p.status === 200 && p.testHeader === '1');
+  const cal = calendar ? ` (kalendarz Google, nie wysyłka: ${calendar})` : '';
+  if (good)
+    return {
+      ok: true,
+      reason: `POST ${QUOTE_PATH} 200, X-MM-Turnstile-Test: 1${cal}`,
+      submission: good,
+      calendar,
+      other,
+    };
+  if (subs.length) {
+    const s = subs[subs.length - 1];
+    return {
+      ok: false,
+      reason: `POST ${QUOTE_PATH}: HTTP ${s.status ?? 'brak'}, X-MM-Turnstile-Test=${s.testHeader ?? 'brak'}`,
+      submission: s,
+      calendar,
+      other,
+    };
+  }
+  return { ok: false, reason: `brak POST ${QUOTE_PATH}${cal}`, submission: null, calendar, other };
+}

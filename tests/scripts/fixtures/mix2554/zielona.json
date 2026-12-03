@@ -1,0 +1,10 @@
+{
+  "zrodlo": "Zapis żądań nie-GET lejka wycena (desktop) z biegu 3.12 14:1x na Preview 5244f78 (POMIAR-MIX-2554-1203.log, wycena-wysylka-desktop.json: status 200, testHeader 1); adresy kalendarza obcięte do 140 zn. jak w logu.",
+  "posts": [
+    { "method": "POST", "url": "https://dev.mixturemarketing-stona.pages.dev/api/estimation/public-preview", "verdict": "allow-post" },
+    { "method": "POST", "url": "https://calendar-pa.clients6.google.com/$rpc/google.internal.calendar.v1.AppointmentBookingService/GetAppointmentServiceDefinition?%24httpHe", "verdict": "abort" },
+    { "method": "POST", "url": "https://calendar-pa.clients6.google.com/$rpc/google.internal.calendar.v1.AppointmentBookingService/ListAvailableSlots?%24httpHeaders=X-Goog-", "verdict": "abort" },
+    { "method": "POST", "url": "https://dev.mixturemarketing-stona.pages.dev/api/estimation/public-quote", "verdict": "allow-post", "status": 200, "testHeader": "1" },
+    { "method": "POST", "url": "https://calendar.google.com/calendar/_/CalendarWebAppSlots/jserror?script=https%3A%2F%2Fcalendar.google.com%2Fcalendar%2Fappointments%2Fsche", "verdict": "abort" }
+  ]
+}
