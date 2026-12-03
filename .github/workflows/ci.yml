@@ -328,6 +328,7 @@ jobs:
         run: node scripts/preview-rollback.mjs wybierz
 
       - name: 📥 Checkout wersji do wycofania
+        id: checkout_wyc
         if: failure() && steps.wybor.outcome == 'success'
         uses: actions/checkout@v7
         with:
@@ -335,6 +336,7 @@ jobs:
           path: wycofanie
 
       - name: 📦 Download dist wersji do wycofania
+        id: pobranie_wyc
         if: failure() && steps.wybor.outcome == 'success'
         uses: actions/download-artifact@v8
         with:
@@ -344,6 +346,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: 🔑 Token check (sekret środowiska preview, wycofanie)
+        id: token_wyc
         if: failure() && steps.wybor.outcome == 'success'
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}
@@ -360,6 +363,7 @@ jobs:
         run: echo "msg=CI rollback $(printf '%s' "$WYBOR_SHA" | cut -c1-7) (dev)" >> "$GITHUB_OUTPUT"
 
       - name: 🛡️ Turnstile guard (Preview, wycofanie)
+        id: straznik_wyc
         if: failure() && steps.wybor.outcome == 'success'
         env:
           CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}
@@ -367,9 +371,15 @@ jobs:
           DIST_DIR: wycofanie/dist
         run: bash scripts/ci-turnstile-deploy.sh preview dev
 
+      # MIX-2726 r2 (B1): wgranie tylko, gdy KAŻDY krok przygotowania ma wynik success (jawnie, krok po
+      # kroku). Czerwony/pominięty checkout, pobranie dist, token, commit message albo strażnik Turnstile
+      # = brak wgrania, bieg czerwony, alarm.
       - name: ⏪ Wycofanie Preview dev (ponowne wgranie ostatniej zielonej wersji)
         id: wycofanie
-        if: failure() && steps.wybor.outcome == 'success'
+        if: >-
+          failure() && steps.wybor.outcome == 'success' && steps.checkout_wyc.outcome == 'success'
+          && steps.pobranie_wyc.outcome == 'success' && steps.token_wyc.outcome == 'success'
+          && steps.commit_wycofanie.outcome == 'success' && steps.straznik_wyc.outcome == 'success'
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}

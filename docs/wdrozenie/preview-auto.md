@@ -37,7 +37,9 @@ CF_ACCESS_CLIENT_ID=… CF_ACCESS_CLIENT_SECRET=… \
   node scripts/preview-smoke.mjs --url https://dev.mixturemarketing-stona.pages.dev [--limit-s 100] [--raport plik.json]
 ```
 
-Adres musi być w domenie `mixturemarketing-stona.pages.dev` (dane Access nie wychodzą nigdzie indziej).
+Adres musi być aliasem `dev.mixturemarketing-stona.pages.dev` albo adresem jednego wgrania
+`<8 znaków hex>.mixturemarketing-stona.pages.dev` (dane Access nie wychodzą nigdzie indziej). Alias
+produkcji `mixturemarketing-stona.pages.dev`, aliasy innych gałęzi i domena `mixturemarketing.pl` = odmowa.
 Dane Access: sekrety środowiska GitHub `preview` o nazwach `CF_ACCESS_CLIENT_ID` i
 `CF_ACCESS_CLIENT_SECRET` (te same nazwy zmiennych co w `scripts/e2e-linear-lead.sh`; wartości z service
 tokenu Access dla Preview). Tylko przez env, nigdy nie są wypisywane.
@@ -50,7 +52,10 @@ tokenu Access dla Preview). Tylko przez env, nigdy nie są wypisywane.
    jest kandydatem. Brak kandydata albo błąd API = brak wycofania, tylko alarm.
 2. Checkout tego SHA (Pages Functions z jego `functions/`), pobranie jego `dist-preview`, sprawdzenie
    tokenu, strażnik Turnstile na tym `dist`, `wrangler pages deploy` na gałąź `dev` (alias wraca do starej
-   wersji).
+   wersji). Wgranie biegnie tylko, gdy każdy z tych kroków (checkout, pobranie, token, commit message,
+   strażnik) ma wynik `success`; czerwony albo pominięty którykolwiek = brak wgrania, bieg czerwony, alarm.
+   Artefakt pobierany jest z biegu wybranej wersji (`run-id` + `github-token`), nigdy z bieżącego.
+   Sekrety Access są tylko w krokach testu dymnego (nie w env joba, nie w kroku wgrania).
 3. Test dymny wycofanej wersji (jej adres wgrania).
 4. Alarm: GitHub Issues tego repo, jedno otwarte zgłoszenie o tytule
    „Alarm: Preview dev — czerwony test dymny po wgraniu” (kolejne alarmy = komentarze), z SHA, linkiem do
@@ -64,13 +69,13 @@ Produkcja: bez zmian (job `deploy-prod` nie ma testu dymnego ani wycofania z tej
 - MIX-2562: `CLOUDFLARE_API_TOKEN_PREVIEW` i `CLOUDFLARE_ACCOUNT_ID` w środowisku `preview` (bez nich job
   `deploy-preview` jest czerwony na kroku „Token check” i test dymny się nie uruchamia).
 - Sekrety `CF_ACCESS_CLIENT_ID` i `CF_ACCESS_CLIENT_SECRET` w środowisku `preview` (service token Access
-  Preview; do dodania w tym samym kroku co MIX-2562). Bez nich test dymny jest czerwony z powodem
+  Preview; krok właściciela MIX-2731). Bez nich test dymny jest czerwony z powodem
   „brak CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET”, więc po pierwszym udanym wgraniu nastąpi
   wycofanie i alarm (fail-closed).
 - Pierwsza zielona wersja: dopóki nie ma żadnego biegu `success` na `dev` z artefaktem, wycofanie nie
   ma dokąd wrócić (alarm z „brak poprzedniej zielonej wersji”).
 
-## Próba generalna (K5, po MIX-2562 i zgodzie lidera)
+## Próba generalna (K5, po MIX-2731 i zgodzie lidera; tokeny MIX-2562 są od 3.12 14:02)
 
 Tymczasowa gałąź z celowo zepsutym commitem (np. usunięty canonical na `/wycena/`), push na `dev` tylko
 po zgodzie lidera; pomiar: push → koniec `deploy-preview`, czas testu dymnego, koniec wycofania (czasy

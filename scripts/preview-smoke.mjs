@@ -17,6 +17,9 @@ import { pathToFileURL } from 'node:url';
 export const UA = 'Mozilla/5.0 (compatible; MixtureE2E/1; preview-smoke)';
 /** Domena projektu Pages: alias dev i adresy pojedynczych wgrań (<hash>.mixturemarketing-stona.pages.dev). */
 export const DOMENA = 'mixturemarketing-stona.pages.dev';
+/** Dozwolone etykiety hosta: alias gałęzi dev albo adres pojedynczego wgrania (8 znaków hex). */
+export const ALIAS_DEV = 'dev';
+export const WZORZEC_WGRANIA = /^[0-9a-f]{8}$/;
 export const KANON = 'https://mixturemarketing.pl';
 export const LIMIT_S_DOMYSLNY = 100;
 export const LIMIT_S_MAX = 115; // całość < 2 min (K2)
@@ -30,7 +33,10 @@ export const API = {
   komunikat: 'Nieobsługiwana akcja',
 };
 
-/** Adres bazowy: tylko https, tylko domena projektu Pages (dane Access nie wyjdą nigdzie indziej). */
+/**
+ * Adres bazowy: tylko https, tylko `dev.` albo `<8 hex>.` w domenie projektu Pages (dane Access nie
+ * wyjdą nigdzie indziej; alias produkcji `mixturemarketing-stona.pages.dev` i domena własna = odmowa).
+ */
 export function sprawdzAdres(url) {
   let u;
   try {
@@ -42,11 +48,11 @@ export function sprawdzAdres(url) {
   if (u.username || u.password) return { ok: false, powod: 'adres z danymi logowania' };
   if (u.port) return { ok: false, powod: 'adres z portem' };
   const h = u.hostname.toLowerCase();
-  if (
-    h !== DOMENA &&
-    !(h.endsWith(`.${DOMENA}`) && /^[a-z0-9-]+$/.test(h.slice(0, -DOMENA.length - 1)))
-  )
-    return { ok: false, powod: `host spoza ${DOMENA}` };
+  if (!h.endsWith(`.${DOMENA}`)) return { ok: false, powod: `host spoza ${DOMENA}` };
+  // MIX-2726 r2: alias produkcji (sama DOMENA), aliasy innych gałęzi i domena własna = odmowa.
+  const etykieta = h.slice(0, -DOMENA.length - 1);
+  if (etykieta !== ALIAS_DEV && !WZORZEC_WGRANIA.test(etykieta))
+    return { ok: false, powod: `host inny niż ${ALIAS_DEV}.${DOMENA} albo <8 hex>.${DOMENA}` };
   if ((u.pathname !== '/' && u.pathname !== '') || u.search || u.hash)
     return { ok: false, powod: 'adres bazowy ze ścieżką, zapytaniem albo kotwicą' };
   return { ok: true, baza: `https://${h}` };
