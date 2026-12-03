@@ -1,0 +1,273 @@
+#!/usr/bin/env node
+// MIX-2726 (K2): test dymny Preview po wgraniu (job smoke-preview w .github/workflows/ci.yml).
+// Ten sam skrypt lokalnie i w CI:
+//
+//   CF_ACCESS_CLIENT_ID=… CF_ACCESS_CLIENT_SECRET=… \
+//     node scripts/preview-smoke.mjs --url https://dev.mixturemarketing-stona.pages.dev [--limit-s 100] [--raport plik.json]
+//
+// Sprawdza każdą trasę z TRASY: HTTP 200 (bez podążania za przekierowaniem), znacznik strony
+// (canonical tej trasy i „Mixture Marketing” w <title>), oraz żywe Pages Functions
+// (GET /api/contact-submit bez akcji = 400 JSON „Nieobsługiwana akcja”; osobnego /api/health nie ma).
+// Fail-closed: każdy błąd (sieć, limit czasu, 403/302 Access, 5xx, brak znacznika, zły adres,
+// brak danych Access) = rc 1 i linie `smoke: CZERWONY …`. rc 0 wyłącznie, gdy WSZYSTKIE kontrole są OK.
+// Dane Access (service token) tylko z env, nigdy nie są wypisywane ani zapisywane do raportu.
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+export const UA = 'Mozilla/5.0 (compatible; MixtureE2E/1; preview-smoke)';
+/** Domena projektu Pages: alias dev i adresy pojedynczych wgrań (<hash>.mixturemarketing-stona.pages.dev). */
+export const DOMENA = 'mixturemarketing-stona.pages.dev';
+export const KANON = 'https://mixturemarketing.pl';
+export const LIMIT_S_DOMYSLNY = 100;
+export const LIMIT_S_MAX = 115; // całość < 2 min (K2)
+export const LIMIT_ZAPYTANIA_MS = 20000;
+
+/** Trasy z routes.js; znacznik strony = canonical tej trasy + marka w <title>. */
+export const TRASY = ['/', '/wycena/', '/audyt-360/', '/privacy-policy/'];
+export const API = {
+  sciezka: '/api/contact-submit',
+  status: 400,
+  komunikat: 'Nieobsługiwana akcja',
+};
+
+/** Adres bazowy: tylko https, tylko domena projektu Pages (dane Access nie wyjdą nigdzie indziej). */
+export function sprawdzAdres(url) {
+  let u;
+  try {
+    u = new URL(String(url ?? ''));
+  } catch {
+    return { ok: false, powod: 'adres nie jest poprawnym URL' };
+  }
+  if (u.protocol !== 'https:') return { ok: false, powod: 'adres musi zaczynać się od https://' };
+  if (u.username || u.password) return { ok: false, powod: 'adres z danymi logowania' };
+  if (u.port) return { ok: false, powod: 'adres z portem' };
+  const h = u.hostname.toLowerCase();
+  if (
+    h !== DOMENA &&
+    !(h.endsWith(`.${DOMENA}`) && /^[a-z0-9-]+$/.test(h.slice(0, -DOMENA.length - 1)))
+  )
+    return { ok: false, powod: `host spoza ${DOMENA}` };
+  if ((u.pathname !== '/' && u.pathname !== '') || u.search || u.hash)
+    return { ok: false, powod: 'adres bazowy ze ścieżką, zapytaniem albo kotwicą' };
+  return { ok: true, baza: `https://${h}` };
+}
+
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Znacznik strony: <link rel="canonical" href="https://mixturemarketing.pl<trasa>"> i <title> z marką. */
+export function sprawdzZnacznik(html, trasa) {
+  const kanon = `${KANON}${trasa}`;
+  const linki = String(html).match(/<link\b[^>]*>/gi) ?? [];
+  const maKanon = linki.some(
+    (l) =>
+      /\brel\s*=\s*["']?canonical["'\s>/]/i.test(l) &&
+      new RegExp(`\\bhref\\s*=\\s*["']${escRe(kanon)}["']`).test(l),
+  );
+  if (!maKanon) return { ok: false, powod: `brak znacznika: canonical ${kanon}` };
+  const t = String(html).match(/<title\b[^>]*>([^<]*)<\/title>/i);
+  if (!t || !t[1].includes('Mixture Marketing'))
+    return { ok: false, powod: 'brak znacznika: „Mixture Marketing” w <title>' };
+  return { ok: true };
+}
+
+/** Czytelny opis odpowiedzi, której nie akceptujemy (403 i przekierowanie = Access albo błąd). */
+function opisStatusu(res) {
+  const s = res.status;
+  if (s === 403) return 'HTTP 403 (Cloudflare Access odmówił albo brak uprawnień)';
+  if (s >= 300 && s < 400) {
+    const loc = res.headers?.get?.('location') ?? '';
+    let host = '';
+    try {
+      host = loc ? new URL(loc, 'https://x.invalid').hostname : '';
+    } catch {
+      host = '?';
+    }
+    return `HTTP ${s} przekierowanie${host ? ` do ${host}` : ''}${/cloudflareaccess\.com$/.test(host) ? ' (logowanie Access)' : ''}`;
+  }
+  return `HTTP ${s}`;
+}
+
+/**
+ * Jedno zapytanie z limitem czasu. Zwraca {status, tekst} albo rzuca (sieć/limit).
+ * `fetchImpl` wstrzykiwany w testach.
+ */
+async function pobierz(fetchImpl, url, naglowki, limitMs) {
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(new Error(`limit czasu ${limitMs} ms`)), limitMs);
+  try {
+    const res = await fetchImpl(url, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: naglowki,
+      signal: ac.signal,
+    });
+    const tekst = res.status === 200 || res.status === API.status ? await res.text() : '';
+    return { res, tekst };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/**
+ * Test dymny. Zwraca {ok, wyniki:[{nazwa, ok, powod?, ms}], ms, powod?}. Nigdy nie rzuca.
+ * ok = true wyłącznie, gdy jest co najmniej jedna kontrola i każda ma ok === true.
+ */
+export async function testDymny({
+  url,
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  limitS = LIMIT_S_DOMYSLNY,
+  teraz = () => Date.now(),
+} = {}) {
+  const start = teraz();
+  const czerwony = (powod) => ({ ok: false, powod, wyniki: [], ms: teraz() - start });
+  const a = sprawdzAdres(url);
+  if (!a.ok) return czerwony(a.powod);
+  const lim = Number(limitS);
+  if (!Number.isFinite(lim) || lim <= 0 || lim > LIMIT_S_MAX)
+    return czerwony(`limit czasu poza 1-${LIMIT_S_MAX} s`);
+  const id = env.CF_ACCESS_CLIENT_ID ?? '';
+  const sekret = env.CF_ACCESS_CLIENT_SECRET ?? '';
+  if (!id || !sekret)
+    return czerwony('brak CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET (service token Access)');
+  if (typeof fetchImpl !== 'function') return czerwony('brak fetch');
+  const naglowki = {
+    'User-Agent': UA,
+    'CF-Access-Client-Id': id,
+    'CF-Access-Client-Secret': sekret,
+  };
+  const koniec = start + lim * 1000;
+  const kontrole = [
+    ...TRASY.map((trasa) => ({
+      nazwa: trasa,
+      ocen: (res, tekst) =>
+        res.status !== 200 ? { ok: false, powod: opisStatusu(res) } : sprawdzZnacznik(tekst, trasa),
+    })),
+    {
+      nazwa: API.sciezka,
+      ocen: (res, tekst) => {
+        if (res.status !== API.status)
+          return {
+            ok: false,
+            powod: `${opisStatusu(res)} (oczekiwano ${API.status} z Pages Functions)`,
+          };
+        let j;
+        try {
+          j = JSON.parse(tekst);
+        } catch {
+          return { ok: false, powod: 'odpowiedź API nie jest JSON (Functions nie działają?)' };
+        }
+        return j && j.message === API.komunikat
+          ? { ok: true }
+          : { ok: false, powod: 'API: nieoczekiwana treść odpowiedzi' };
+      },
+    },
+  ];
+  const wyniki = [];
+  for (const k of kontrole) {
+    const t0 = teraz();
+    const zostalo = koniec - t0;
+    if (zostalo <= 0) {
+      wyniki.push({
+        nazwa: k.nazwa,
+        ok: false,
+        powod: `przekroczony limit całości ${lim} s`,
+        ms: 0,
+      });
+      continue;
+    }
+    let w;
+    try {
+      const { res, tekst } = await pobierz(
+        fetchImpl,
+        `${a.baza}${k.nazwa}`,
+        naglowki,
+        Math.min(LIMIT_ZAPYTANIA_MS, zostalo),
+      );
+      w = k.ocen(res, tekst);
+    } catch (e) {
+      const m = String(e?.message ?? e)
+        .replaceAll(id, '***')
+        .replaceAll(sekret, '***');
+      w = { ok: false, powod: `błąd zapytania: ${m.slice(0, 160)}` };
+    }
+    wyniki.push({
+      nazwa: k.nazwa,
+      ok: w.ok === true,
+      ...(w.ok === true ? {} : { powod: w.powod ?? 'nieznany błąd' }),
+      ms: teraz() - t0,
+    });
+  }
+  const ok = wyniki.length === kontrole.length && wyniki.every((w) => w.ok === true);
+  return { ok, wyniki, ms: teraz() - start };
+}
+
+export function parsujArgi(argv) {
+  const o = { url: '', limitS: LIMIT_S_DOMYSLNY, raport: '' };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const v = argv[i + 1];
+    if (v === undefined) return { blad: `brak wartości po ${a}` };
+    if (a === '--url') o.url = v;
+    else if (a === '--limit-s') o.limitS = Number(v);
+    else if (a === '--raport') o.raport = v;
+    else return { blad: `nieznany argument: ${a}` };
+    i++;
+  }
+  if (!o.url) return { blad: 'brak --url' };
+  return o;
+}
+
+async function main() {
+  const o = parsujArgi(process.argv.slice(2));
+  if (o.blad) {
+    console.error(`smoke: CZERWONY: ${o.blad}`);
+    console.error(
+      'użycie: node scripts/preview-smoke.mjs --url https://dev.mixturemarketing-stona.pages.dev [--limit-s 100] [--raport plik.json]',
+    );
+    process.exit(1);
+  }
+  let r;
+  try {
+    r = await testDymny({ url: o.url, limitS: o.limitS });
+  } catch (e) {
+    r = {
+      ok: false,
+      powod: `błąd wewnętrzny: ${String(e?.message ?? e).slice(0, 160)}`,
+      wyniki: [],
+      ms: 0,
+    };
+  }
+  for (const w of r.wyniki)
+    console.log(
+      `smoke: ${w.ok ? 'OK' : 'CZERWONY'} ${w.nazwa}${w.ok ? '' : `: ${w.powod}`} (${w.ms} ms)`,
+    );
+  if (r.powod) console.error(`smoke: CZERWONY: ${r.powod}`);
+  const sa = sprawdzAdres(o.url);
+  if (o.raport) {
+    try {
+      fs.writeFileSync(
+        o.raport,
+        JSON.stringify(
+          {
+            url: sa.ok ? sa.baza : '(odrzucony)',
+            ok: r.ok === true,
+            powod: r.powod ?? '',
+            ms: r.ms,
+            wyniki: r.wyniki,
+          },
+          null,
+          2,
+        ),
+      );
+    } catch (e) {
+      console.error(`smoke: nie zapisano raportu: ${String(e?.message ?? e).slice(0, 120)}`);
+    }
+  }
+  console.log(
+    `smoke: WYNIK ${r.ok === true ? 'ZIELONY' : 'CZERWONY'} kontrole=${r.wyniki.length} czerwone=${r.wyniki.filter((w) => !w.ok).length} czas=${r.ms} ms`,
+  );
+  process.exit(r.ok === true ? 0 : 1);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

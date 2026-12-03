@@ -228,6 +228,9 @@ jobs:
     permissions:
       contents: read
       deployments: write
+    # MIX-2726: adres TEGO wgrania (<hash>.mixturemarketing-stona.pages.dev) dla testu dymnego w smoke-preview.
+    outputs:
+      url: ${{ steps.deploy.outputs.deployment-url }}
     steps:
       # Pełne drzewo tego samego SHA: wrangler bierze Pages Functions z functions/ i wrangler.toml.
       - name: 📥 Checkout
@@ -267,12 +270,135 @@ jobs:
         run: bash scripts/ci-turnstile-deploy.sh preview dev
 
       - name: 🚀 Deploy to Cloudflare Pages (Preview dev)
+        id: deploy
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: '4'
           command: pages deploy dist --project-name=mixturemarketing-stona --branch=dev --commit-dirty=true --commit-message="${{ steps.commit_dev.outputs.msg }}" --commit-hash=${{ github.sha }}
+
+  # ============================================================
+  # TEST DYMNY PREVIEW + AUTOMATYCZNE WYCOFANIE (MIX-2726, zasada 6b MIX-2724). Tylko Preview (dev);
+  # produkcji nie dotyczy (job deploy-prod bez zmian). Biegnie po udanym deploy-preview:
+  #  1. scripts/preview-smoke.mjs na adresie tego wgrania (200 + znacznik na /, /wycena/, /audyt-360/,
+  #     /privacy-policy/ i żywe Pages Functions), dane Access z sekretów środowiska preview
+  #     CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET (tylko przez env, nigdy nie wypisywane).
+  #  2. Czerwony test = wybór poprzedniej zielonej wersji (ostatni bieg success na dev z żywym
+  #     artefaktem dist-preview), ponowne wgranie jej dist z drzewem functions/ tego SHA na gałąź dev,
+  #     test dymny wycofanej wersji, alarm w GitHub Issues (jedno otwarte zgłoszenie, kolejne = komentarze).
+  #  Bieg z czerwonym testem kończy się czerwono ZAWSZE (także po udanym wycofaniu).
+  #  Procedura i wycofanie tej zmiany: docs/wdrozenie/preview-auto.md.
+  # ============================================================
+  smoke-preview:
+    name: 🩺 Test dymny Preview (dev) + wycofanie
+    needs: [ci, deploy-preview]
+    if: needs.ci.outputs.target == 'preview'
+    runs-on: ubuntu-latest
+    environment: preview
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      deployments: write
+      actions: read # lista biegów i artefakt dist-preview poprzedniej zielonej wersji
+      issues: write # alarm (kanał: GitHub Issues tego repo)
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v7
+
+      - name: 🟢 Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 🩺 Test dymny (nowa wersja)
+        id: smoke
+        env:
+          SMOKE_URL: ${{ needs.deploy-preview.outputs.url }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: node scripts/preview-smoke.mjs --url "$SMOKE_URL" --limit-s 100 --raport "$RUNNER_TEMP/smoke.json"
+
+      # --- Kroki niżej tylko po CZERWONYM teście dymnym (failure() + wynik kroku smoke). ---
+      - name: 🔎 Wybór wersji do wycofania (ostatnia zielona)
+        id: wybor
+        if: failure() && steps.smoke.outcome == 'failure'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/preview-rollback.mjs wybierz
+
+      - name: 📥 Checkout wersji do wycofania
+        if: failure() && steps.wybor.outcome == 'success'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.wybor.outputs.sha }}
+          path: wycofanie
+
+      - name: 📦 Download dist wersji do wycofania
+        if: failure() && steps.wybor.outcome == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-preview
+          path: wycofanie/dist
+          run-id: ${{ steps.wybor.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: 🔑 Token check (sekret środowiska preview, wycofanie)
+        if: failure() && steps.wybor.outcome == 'success'
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}
+        run: |
+          if [ -z "${CF_TOKEN:-}" ]; then echo "ci-token: ODMOWA: brak sekretu środowiska preview CLOUDFLARE_API_TOKEN_PREVIEW" >&2; exit 1; fi
+          case "$CF_TOKEN" in *[[:space:]]*) echo "ci-token: ODMOWA: sekret środowiska preview CLOUDFLARE_API_TOKEN_PREVIEW zawiera biały znak" >&2; exit 1;; esac
+          echo "ci-token: sekret środowiska preview obecny"
+
+      - name: 🧹 Commit message wycofania
+        id: commit_wycofanie
+        if: failure() && steps.wybor.outcome == 'success'
+        env:
+          WYBOR_SHA: ${{ steps.wybor.outputs.sha }}
+        run: echo "msg=CI rollback $(printf '%s' "$WYBOR_SHA" | cut -c1-7) (dev)" >> "$GITHUB_OUTPUT"
+
+      - name: 🛡️ Turnstile guard (Preview, wycofanie)
+        if: failure() && steps.wybor.outcome == 'success'
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DIST_DIR: wycofanie/dist
+        run: bash scripts/ci-turnstile-deploy.sh preview dev
+
+      - name: ⏪ Wycofanie Preview dev (ponowne wgranie ostatniej zielonej wersji)
+        id: wycofanie
+        if: failure() && steps.wybor.outcome == 'success'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4'
+          workingDirectory: wycofanie
+          command: pages deploy dist --project-name=mixturemarketing-stona --branch=dev --commit-dirty=true --commit-message="${{ steps.commit_wycofanie.outputs.msg }}" --commit-hash=${{ steps.wybor.outputs.sha }}
+
+      - name: 🩺 Test dymny (wersja wycofana)
+        id: smoke_po
+        if: failure() && steps.wycofanie.outcome == 'success'
+        env:
+          SMOKE_URL: ${{ steps.wycofanie.outputs.deployment-url }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: node scripts/preview-smoke.mjs --url "$SMOKE_URL" --limit-s 100 --raport "$RUNNER_TEMP/smoke-po.json"
+
+      # Alarm zawsze po czerwonym teście (także gdy wycofanie się nie udało); kończy krok rc ≠ 0.
+      - name: 🚨 Alarm (GitHub Issues)
+        if: failure() && steps.smoke.outcome == 'failure'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SMOKE_RAPORT: ${{ runner.temp }}/smoke.json
+          SMOKE_PO_RAPORT: ${{ runner.temp }}/smoke-po.json
+          WYBOR_OUTCOME: ${{ steps.wybor.outcome }}
+          WYBOR_SHA: ${{ steps.wybor.outputs.sha }}
+          WYCOFANIE_OUTCOME: ${{ steps.wycofanie.outcome }}
+          SMOKE_PO_OUTCOME: ${{ steps.smoke_po.outcome }}
+        run: node scripts/preview-rollback.mjs alarm
 
   # ============================================================
   # WDROŻENIE PRODUKCJI (MIX-1976): tylko po akceptacji w środowisku GitHub `production`
