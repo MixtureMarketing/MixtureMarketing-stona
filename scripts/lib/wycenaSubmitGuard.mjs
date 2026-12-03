@@ -95,7 +95,7 @@ export function classifyPost(url, base) {
 /**
  * Ocena wysyłki leada z zapisu żądań nie-GET sesji.
  * @param {{method:string,url:string,status?:number|null,testHeader?:string|null}[]} posts
- * @returns {{ok:boolean, reason:string, submission:object|null, calendar:number, other:string[]}}
+ * @returns {{ok:boolean, reason:string, submission:{method:string,url:string,status?:number|null,testHeader?:string|null}|null, calendar:number, other:string[]}}
  */
 export function evaluateSubmission(posts, base) {
   const list = Array.isArray(posts) ? posts : [];

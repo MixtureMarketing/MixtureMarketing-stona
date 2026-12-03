@@ -23,7 +23,7 @@ describe('fikstury z biegu 14:1x', () => {
     expect(r.ok).toBe(true);
     expect(r.calendar).toBe(3);
     expect(r.other).toEqual([]);
-    expect(r.submission.url).toBe(`${DEV}/api/estimation/public-quote`);
+    expect(r.submission?.url).toBe(`${DEV}/api/estimation/public-quote`);
     expect(r.reason).toBe(
       'POST /api/estimation/public-quote 200, X-MM-Turnstile-Test: 1 (kalendarz Google, nie wysyłka: 3)',
     );
