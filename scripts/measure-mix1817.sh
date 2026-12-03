@@ -4,6 +4,9 @@
 # bieg testów (`ciezki-bieg`, bo token Access jest tylko na serwerze; nigdy wprost w powłoce).
 # Dane Access czytane z plików konfiguracji w tym skrypcie (bez wypisywania; jak e2e-linear-lead.sh).
 # Wyniki: tests/__pomiary__/mix1817/ (e2e/, lighthouse-{1,2,3}.json, lighthouse.tsv).
+# MIX-2554 r3: surowy JSON Lighthouse (z ciasteczkiem Access w configSettings) tylko w $SUROWE poza
+# repo (chmod 700); do repo trafiają kopie oczyszczone (scripts/measure-mix1817-clean.mjs), a na
+# końcu skan całego $OUT; trafienie = rc 4.
 set -u
 set +x
 export PATH="$HOME/bin:$PATH"
@@ -11,6 +14,7 @@ BASE="https://dev.mixturemarketing-stona.pages.dev"
 URL="$BASE/wycena/"
 OUT="tests/__pomiary__/mix1817"
 LH_VER="${LH_VER:-13.6.0}"
+SUROWE="${MIX1817_SUROWE:-/dane/mixture/karta-tmp/p7/mix1817-surowe}"
 KONF="${LSYS_KONF:-$HOME/.config/lsys}"
 wczytaj() { [ -r "$1" ] && tr -d '\r\n' < "$1" || true; }
 CF_ACCESS_CLIENT_ID="$(wczytaj "$KONF/cf-access-preview-id")"
@@ -52,10 +56,14 @@ if [ "${POMIN_LH:-0}" != 1 ]; then
     echo "measure-mix1817: brak ciasteczka CF_Authorization po tokenie usługi — Lighthouse pominięty" >&2
     exit 3
   fi
+  mkdir -p "$SUROWE" && chmod 700 "$SUROWE" || exit 2
+  case "$(cd "$SUROWE" && pwd -P)/" in
+    "$(pwd -P)/"*) echo "measure-mix1817: ODMOWA: katalog surowy Lighthouse w repo" >&2; exit 2 ;;
+  esac
   BLOK='*/cdn-cgi/zaraz/*,*/cdn-cgi/rum*,*google-analytics.com*,*googletagmanager.com*,*cloudflareinsights.com*,*doubleclick.net*,*facebook.*,*clarity.ms*,*hotjar.*'
   for i in 1 2 3; do
     npx --yes "lighthouse@$LH_VER" "$URL" --quiet --only-categories=performance \
-      --form-factor=mobile --output=json --output-path="$OUT/lighthouse-$i.json" \
+      --form-factor=mobile --output=json --output-path="$SUROWE/lighthouse-$i.json" \
       --chrome-flags="--headless=new --no-sandbox --disable-dev-shm-usage" \
       --blocked-url-patterns="$BLOK" \
       --emulated-user-agent="Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36 MixtureE2E/1" \
@@ -63,7 +71,11 @@ if [ "${POMIN_LH:-0}" != 1 ]; then
     echo "lighthouse $i rc=$?"
     sleep 3
   done
-  node scripts/measure-mix1817-lh.mjs "$OUT"/lighthouse-{1,2,3}.json | tee "$OUT/lighthouse.tsv"
+  jwt=''
+  node scripts/measure-mix1817-lh.mjs "$SUROWE"/lighthouse-{1,2,3}.json | tee "$OUT/lighthouse.tsv"
   [ "${PIPESTATUS[0]}" = 0 ] || rc_all=1
+  node scripts/measure-mix1817-clean.mjs "$SUROWE" "$OUT" lighthouse-1.json lighthouse-2.json lighthouse-3.json || rc_all=4
 fi
+# Skan końcowy całego katalogu wyników (także e2e/ i śladów), niezależnie od kroków wyżej.
+node scripts/measure-mix1817-clean.mjs "$SUROWE" "$OUT" || exit 4
 exit $rc_all

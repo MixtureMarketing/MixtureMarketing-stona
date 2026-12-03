@@ -1,0 +1,5 @@
+plik	wynik	tbt_ms	lcp_ms	fcp_ms	cls	js_kb	hosty	blad
+lighthouse-1.json	100	15	1032	1032	0.009	195	dev.mixturemarketing-stona.pages.dev	https://dev.mixturemarketing-stona.pages.dev/wycena/
+lighthouse-2.json	100	10	1030	1030	0.009	195	dev.mixturemarketing-stona.pages.dev	https://dev.mixturemarketing-stona.pages.dev/wycena/
+lighthouse-3.json	100	9	1017	1017	0.009	195	dev.mixturemarketing-stona.pages.dev	https://dev.mixturemarketing-stona.pages.dev/wycena/
+MEDIANA	100	10	1030	1030	0.009	195		n=3

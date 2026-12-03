@@ -1,0 +1,15 @@
+{
+  "viewport": "desktop",
+  "base": "https://dev.mixturemarketing-stona.pages.dev",
+  "trace": "trace-wycena-desktop.json",
+  "status": 200,
+  "testHeader": "1",
+  "frameMs": 2927,
+  "longTasks": 0,
+  "longTasksMs": 0,
+  "blockingMs": 0,
+  "maxTaskMs": 0,
+  "noObserver": false,
+  "heading": "Twój projekt: 30 000 – 60 000 zł netto",
+  "quotePosts": 1
+}
