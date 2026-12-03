@@ -88,6 +88,39 @@ function atrybut(n: ts.Node): ts.JsxAttribute | null {
   return null;
 }
 
+/**
+ * MIX-2585 r2 (K4, mutanty D5/D7 weryfikatora): literał wstawiony wprost jako dziecko JSX
+ * (`{360}`, `{'Audyt'}`, także w `( )`, gałęzi `? :` i prawej stronie `&& || ??`) jest treścią
+ * widoczną dla użytkownika, nawet bez litery i diakrytyku.
+ */
+function dzieckoJsx(n: ts.Node): boolean {
+  let c: ts.Node = n;
+  for (let p = n.parent; p; c = p, p = p.parent) {
+    if (ts.isParenthesizedExpression(p)) continue;
+    if (ts.isConditionalExpression(p) && p.condition !== c) continue;
+    if (
+      ts.isBinaryExpression(p) &&
+      p.right === c &&
+      [
+        ts.SyntaxKind.AmpersandAmpersandToken,
+        ts.SyntaxKind.BarBarToken,
+        ts.SyntaxKind.QuestionQuestionToken,
+      ].includes(p.operatorToken.kind)
+    )
+      continue;
+    return ts.isJsxExpression(p) && (ts.isJsxElement(p.parent) || ts.isJsxFragment(p.parent));
+  }
+  return false;
+}
+
+/**
+ * Wyjątki: liczby i znaki w JSX, które nie są treścią dla użytkownika (plik + tekst + powód).
+ * MIX-2585 r2: pusta — w plikach ekranów nie ma takich miejsc; każdy nowy wpis wymaga powodu.
+ */
+const DOZWOLONE_ZNAKI_JSX: readonly { plik: string; tekst: string; powod: string }[] = [];
+const dozwolonyZnak = (plik: string, tekst: string) =>
+  DOZWOLONE_ZNAKI_JSX.some((w) => w.plik === plik && w.tekst === tekst);
+
 function literalyTresci(plik: string, kod: string): string[] {
   const sf = ts.createSourceFile(plik, kod, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const out: string[] = [];
@@ -105,7 +138,17 @@ function literalyTresci(plik: string, kod: string): string[] {
   };
   const idz = (n: ts.Node) => {
     if (ts.isJsxText(n)) {
-      if (/\p{L}/u.test(n.text)) out.push(n.text.trim());
+      // MIX-2585 r2: także cyfry (`<span>60</span>`), nie tylko litery.
+      const t = n.text.trim();
+      if (/[\p{L}\p{N}]/u.test(t) && !dozwolonyZnak(plik, t)) out.push(t);
+    } else if (ts.isNumericLiteral(n) || ts.isBigIntLiteral(n)) {
+      if (dzieckoJsx(n) && !dozwolonyZnak(plik, n.text)) out.push(n.text);
+    } else if (
+      (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) &&
+      dzieckoJsx(n) &&
+      /[\p{L}\p{N}]/u.test(n.text)
+    ) {
+      if (!dozwolonyZnak(plik, n.text)) out.push(n.text);
     } else if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) {
       sprawdz(n, n.text);
     } else if (ts.isTemplateExpression(n)) {
@@ -125,6 +168,16 @@ describe('K2: widoczne treści tylko z audytTeksty.ts', () => {
   it('skaner łapie tekst w JSX, w atrybucie aria i w zwykłym napisie (kontrola skanera)', () => {
     const kod = `const A = () => (<div aria-label="Wynik"><p>Sprawdź stronę</p><b>{'Pomiar w toku'}</b><i className="text-sm font-bold">{x}</i></div>);`;
     expect(literalyTresci('x.tsx', kod)).toEqual(['Wynik', 'Sprawdź stronę', 'Pomiar w toku']);
+  });
+
+  it('MIX-2585 r2: skaner łapie liczby i krótkie napisy wstawione w JSX (mutanty D1–D7)', () => {
+    const kod = `const A = () => (<p><span>60</span><small>{360}</small><b>{'Audyt'}</b><i>{'(60 s)'}</i>{x ? 7 : null}{ok && \`2\`}<u>{(5)}</u></p>);`;
+    expect(literalyTresci('x.tsx', kod)).toEqual(['60', '360', 'Audyt', '(60 s)', '7', '2', '5']);
+  });
+
+  it('MIX-2585 r2: liczby i napisy techniczne (atrybuty, warunki, wywołania) nie są treścią', () => {
+    const kod = `const A = () => (<div tabIndex={-1} className="py-8 md:py-10" style={{ zIndex: 20 }} data-x="1">{n > 3 ? <b>{x}</b> : null}{f(2)}{arr[0]}{' '}</div>);`;
+    expect(literalyTresci('x.tsx', kod)).toEqual([]);
   });
 
   it('T1–T6, T9–T16 są w pliku treści (T7, T8 usunięte, P6 = C)', () => {

@@ -1,66 +1,66 @@
 {
- "AiSystemsApps": {
-  "dlugosc": 38378,
-  "sha256": "15c4212dd25d5572030e0d5c54fd8c3b1d25f7ba40bdb81d1990aad53410d9f3"
- },
- "Analytics": {
-  "dlugosc": 42144,
-  "sha256": "332e4d202f9f3d2cb2fe534cb2ecefb779f649d67185a06fe2b1c28633d1b4bf"
- },
- "BrandIdentity": {
-  "dlugosc": 66048,
-  "sha256": "928868e25589a0e39b44ef9ad89f59b9d96ae3cd64cf0664bdf59724bd73de02"
- },
- "CorporateWebsite": {
-  "dlugosc": 41463,
-  "sha256": "8e74332cbf1638aba7fdb6d87c9b375c76e4dd83d221258e9d1dce6b80e3bfab"
- },
- "CustomWebApp": {
-  "dlugosc": 47999,
-  "sha256": "b94203f2aa9c717baff822ec9ff35ad6e1594e86cfa038b3370ffe36cac351a9"
- },
- "DesignBranding": {
-  "dlugosc": 31034,
-  "sha256": "3ab1fe28d521c454a1ee63d5e06eae9efa6d01aefa20b5f5390e954aab77eccc"
- },
- "Ecommerce": {
-  "dlugosc": 44067,
-  "sha256": "2a392fa8c1ffd1260cb0cdb28c331aac443d4e9aa1d8013b47486a050f831b37"
- },
- "GoogleAds": {
-  "dlugosc": 54107,
-  "sha256": "433df01fa389071ecfe59e8b93e46b4be3548edbd76dacf9d8dde411e735b87b"
- },
- "LandingPage": {
-  "dlugosc": 53715,
-  "sha256": "03531f3d95f7887781417e0cd5cba6c87ca4f101af7cc48d67fd00d17c811761"
- },
- "Marketing": {
-  "dlugosc": 39764,
-  "sha256": "e2d191984954b93b5c4a806e44a523b2bd4ec433b3e23c6af88f8cb452c9ee9a"
- },
- "MarketingSeo": {
-  "dlugosc": 50068,
-  "sha256": "4f95463859ed7426b8602f1cd484dfa81f35fc8c6062a9ef413efeadaa2bd3ec"
- },
- "MetaAds": {
-  "dlugosc": 40361,
-  "sha256": "db49fa18ab9a34dbe1d7e32f8306753d7cfebb3a081dfe4b0efc1bbd9e0cf126"
- },
- "PrintDesign": {
-  "dlugosc": 62817,
-  "sha256": "b5f5b264c21efb895dd91c33704a6250830f4de8cb2592c8d4d0c3eb0f8b9927"
- },
- "UiUxDesign": {
-  "dlugosc": 60961,
-  "sha256": "f1d9f6e65671135c055f01d3f990ba0aa2e9b2bdc7c1940b591049902679a119"
- },
- "VisualAudit": {
-  "dlugosc": 41492,
-  "sha256": "1594bfbdedc06d334c0f8448375c40883421c3818a2d0d4f8504709b0ab96c6f"
- },
- "WebDevelopment": {
-  "dlugosc": 75295,
-  "sha256": "d98f09901d4433b1de57900d9c3a9ae195445b3e7643bb836ad90d04d1556806"
- }
+  "AiSystemsApps": {
+    "dlugosc": 38378,
+    "sha256": "15c4212dd25d5572030e0d5c54fd8c3b1d25f7ba40bdb81d1990aad53410d9f3"
+  },
+  "Analytics": {
+    "dlugosc": 42144,
+    "sha256": "332e4d202f9f3d2cb2fe534cb2ecefb779f649d67185a06fe2b1c28633d1b4bf"
+  },
+  "BrandIdentity": {
+    "dlugosc": 66048,
+    "sha256": "928868e25589a0e39b44ef9ad89f59b9d96ae3cd64cf0664bdf59724bd73de02"
+  },
+  "CorporateWebsite": {
+    "dlugosc": 41463,
+    "sha256": "8e74332cbf1638aba7fdb6d87c9b375c76e4dd83d221258e9d1dce6b80e3bfab"
+  },
+  "CustomWebApp": {
+    "dlugosc": 47999,
+    "sha256": "b94203f2aa9c717baff822ec9ff35ad6e1594e86cfa038b3370ffe36cac351a9"
+  },
+  "DesignBranding": {
+    "dlugosc": 31034,
+    "sha256": "3ab1fe28d521c454a1ee63d5e06eae9efa6d01aefa20b5f5390e954aab77eccc"
+  },
+  "Ecommerce": {
+    "dlugosc": 44067,
+    "sha256": "2a392fa8c1ffd1260cb0cdb28c331aac443d4e9aa1d8013b47486a050f831b37"
+  },
+  "GoogleAds": {
+    "dlugosc": 54107,
+    "sha256": "433df01fa389071ecfe59e8b93e46b4be3548edbd76dacf9d8dde411e735b87b"
+  },
+  "LandingPage": {
+    "dlugosc": 53715,
+    "sha256": "03531f3d95f7887781417e0cd5cba6c87ca4f101af7cc48d67fd00d17c811761"
+  },
+  "Marketing": {
+    "dlugosc": 39764,
+    "sha256": "e2d191984954b93b5c4a806e44a523b2bd4ec433b3e23c6af88f8cb452c9ee9a"
+  },
+  "MarketingSeo": {
+    "dlugosc": 50068,
+    "sha256": "4f95463859ed7426b8602f1cd484dfa81f35fc8c6062a9ef413efeadaa2bd3ec"
+  },
+  "MetaAds": {
+    "dlugosc": 40361,
+    "sha256": "db49fa18ab9a34dbe1d7e32f8306753d7cfebb3a081dfe4b0efc1bbd9e0cf126"
+  },
+  "PrintDesign": {
+    "dlugosc": 62817,
+    "sha256": "b5f5b264c21efb895dd91c33704a6250830f4de8cb2592c8d4d0c3eb0f8b9927"
+  },
+  "UiUxDesign": {
+    "dlugosc": 60961,
+    "sha256": "f1d9f6e65671135c055f01d3f990ba0aa2e9b2bdc7c1940b591049902679a119"
+  },
+  "VisualAudit": {
+    "dlugosc": 41492,
+    "sha256": "1594bfbdedc06d334c0f8448375c40883421c3818a2d0d4f8504709b0ab96c6f"
+  },
+  "WebDevelopment": {
+    "dlugosc": 75295,
+    "sha256": "d98f09901d4433b1de57900d9c3a9ae195445b3e7643bb836ad90d04d1556806"
+  }
 }

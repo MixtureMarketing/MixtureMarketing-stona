@@ -152,7 +152,7 @@ describe('Z15 K2/MIX-2585 K3: flaga wyłączona — DOM 16 stron usług = baza s
               .sort()
               .map((k) => [k, nowy[k]]),
           );
-          fs.writeFileSync(WZORZEC, JSON.stringify(posortowany, null, 1) + '\n');
+          fs.writeFileSync(WZORZEC, JSON.stringify(posortowany, null, 2) + '\n');
           process.stdout.write(`M2585WZORZEC ${plik} ${JSON.stringify(odcisk(html))}\n`);
         }
         expect(odcisk(html)).toEqual(wzorzec()[plik]);
