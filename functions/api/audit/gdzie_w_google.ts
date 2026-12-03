@@ -10,9 +10,13 @@
  *    `AUDIT_NA_ZYWO` = „1” też 404 (wynik pokazuje E3a, który istnieje tylko przy tej fladze).
  * 2. Wejście (A15: firma ≤ 80, miasto ≤ 40, 1–3 hasła po ≤ 60) → inaczej 400.
  * 3. Dowód audytu: `audit_id` z run_audit (Turnstile + limity MIX-1324 już przeszły), szczegóły
- *    muszą być w KV; jedno sprawdzenie na audyt (znacznik w KV, 24 h). Brak = 403, drugi raz = 409.
+ *    muszą być w KV. Brak = 403.
  * 4. Brak klucza `GOOGLE_PLACES_KEY` → 503 bez żądań.
- * 5. Cache 24 h, dzienny budżet (fail-closed, 429), zapytania równolegle (≤ 8 s).
+ * 5. MIX-2586 (K3): jedno sprawdzenie na audyt = jedna atomowa instrukcja D1 (drugi raz, także
+ *    równolegle, = 409). Brak D1 albo błąd = 503 bez żądań.
+ * 6. Cache 24 h, dzienny budżet w D1 (całość albo nic, fail-closed, 429; przy 429 sprawdzenie
+ *    wraca, bo nic nie wysłano), zapytania równolegle (≤ 8 s).
+ * 7. MIX-2586 (K2): liczba wysłanych zapytań trafia do zdrowia Z11 (koszt Places), fail-open.
  */
 import {
   PLACES_DZIENNY_BUDZET,
@@ -20,9 +24,14 @@ import {
   gdzieWGoogle,
   placesWlaczone,
   walidujWejscie,
+  zajmijSprawdzenie,
+  zwolnijSprawdzenie,
 } from './_gdzieWGoogle';
 import { audytNaZywoWlaczony, kluczSzczegolow, poprawnyIdAudytu } from './_szczegolyAudytu';
 import { envInt } from '../_shared/publicGate';
+import { zapiszZapytaniaPlaces } from './_zdrowie';
+
+export { PREFIKS_UZYCIA } from './_gdzieWGoogle';
 
 interface Env {
   /** Przełącznik serwera Z13: wyłącznie „1” włącza. Wyłączony wszędzie do czasu klucza Places. */
@@ -33,10 +42,9 @@ interface Env {
   /** A15: dzienny budżet zapytań Places (domyślnie PLACES_DZIENNY_BUDZET). */
   AUDIT_PLACES_DAILY_BUDGET?: string;
   CACHE: KVNamespace;
+  /** D1: `rate_counters` (budżet, jedno sprawdzenie) i `audyt_zdrowie_places` (koszt Z11). */
+  DB: D1Database;
 }
-
-export const PREFIKS_UZYCIA = 'audyt:places:';
-const TTL_UZYCIA_S = 86_400;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -68,35 +76,41 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const kv = env.CACHE;
     if (!kv) return blad(503, 'magazyn', 'Usługa chwilowo niedostępna. Spróbuj później.');
     let szczegoly: string | null;
-    let uzyte: string | null;
     try {
       szczegoly = await kv.get(kluczSzczegolow(auditId));
-      uzyte = await kv.get(`${PREFIKS_UZYCIA}${auditId}`);
     } catch {
       return blad(503, 'magazyn', 'Usługa chwilowo niedostępna. Spróbuj później.');
     }
     if (szczegoly === null) return blad(403, 'audyt', 'Najpierw zrób audyt strony.');
-    if (uzyte !== null)
-      return blad(409, 'uzyte', 'Ten audyt ma już wynik „Gdzie jesteś w Google”.');
 
     const klucz = env.GOOGLE_PLACES_KEY;
     if (!klucz) {
       console.error('[places] brak klucza GOOGLE_PLACES_KEY');
       return blad(503, 'klucz', 'Usługa chwilowo niedostępna. Spróbuj później.');
     }
-    try {
-      await kv.put(`${PREFIKS_UZYCIA}${auditId}`, '1', { expirationTtl: TTL_UZYCIA_S });
-    } catch {
+    const db = env.DB;
+    const zajete = await zajmijSprawdzenie(db, auditId);
+    if (zajete === 'blad')
       return blad(503, 'magazyn', 'Usługa chwilowo niedostępna. Spróbuj później.');
-    }
+    if (zajete === 'uzyte')
+      return blad(409, 'uzyte', 'Ten audyt ma już wynik „Gdzie jesteś w Google”.');
 
     const wynik = await gdzieWGoogle(wejscie, {
       kv,
+      db,
       klucz,
       budzet: envInt(env.AUDIT_PLACES_DAILY_BUDGET, PLACES_DZIENNY_BUDZET),
       fetchImpl: (u, i) => fetch(u, i),
     });
-    if (!wynik.ok) return blad(429, 'budzet', 'Dzienny limit wyczerpany. Spróbuj jutro.');
+    if (!wynik.ok) {
+      await zwolnijSprawdzenie(db, auditId);
+      return blad(429, 'budzet', 'Dzienny limit wyczerpany. Spróbuj jutro.');
+    }
+    if (wynik.zapytania > 0) {
+      const zapis = zapiszZapytaniaPlaces(db, Date.now(), wynik.zapytania);
+      if (typeof context.waitUntil === 'function') context.waitUntil(zapis);
+      else await zapis;
+    }
     return json({
       status: 'success',
       zrodlo: ZRODLO_PLACES,

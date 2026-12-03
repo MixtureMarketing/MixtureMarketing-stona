@@ -12,6 +12,9 @@
  * - Retencja: zdarzenia `RETENCJA_ZDARZEN_DNI` (30 dni), zwinięcia `RETENCJA_DNI_DNI` (365 dni).
  * - Raport tygodniowy: `/api/admin/zdrowie_audytu` (ostatnie 7 zwinięć + `psiErrorAbove5pct`).
  * Próg 5 % błędów PSI = sygnał do opcji B z sekcji 3 spec (ściśle powyżej 5,00 %).
+ * - MIX-2586 (K2): zapytania Z13 („Gdzie jesteś w Google”, osobny endpoint po audycie) zapisują
+ *   się w `audyt_zdrowie_places` (migracja 0013: czas + liczba zapytań) i zwinięcie doby dodaje je
+ *   do `places_wywolania` i `koszt_usd`. Nie są przebiegiem (nie zmieniają przebiegów ani p95).
  */
 
 export const WYNIKI_ZDROWIA = ['ok', 'psi_error', 'timeout', 'refused'] as const;
@@ -109,6 +112,30 @@ export async function zapiszZdarzenie(
   }
 }
 
+/**
+ * K2: zapis liczby zapytań Z13 jednego sprawdzenia. Fail-open (wynik dla odwiedzającego bez
+ * zmian), ale głośno: błąd = linia w logu, bo brak zapisu zaniża koszt.
+ */
+export async function zapiszZapytaniaPlaces(
+  db: D1Like | undefined,
+  ts: number,
+  zapytania: number,
+): Promise<boolean> {
+  const n = calkowita(zapytania);
+  if (n < 1) return false;
+  try {
+    if (!db) throw new Error('brak DB');
+    await db
+      .prepare('INSERT INTO audyt_zdrowie_places (ts, zapytania) VALUES (?, ?)')
+      .bind(calkowita(ts), n)
+      .run();
+    return true;
+  } catch {
+    console.error('[audyt:zdrowie] koszt Z13: zapis nieudany');
+    return false;
+  }
+}
+
 /** p95 metodą najbliższej rangi: element nr ceil(0,95·n) (licząc od 1) listy posortowanej. */
 export function p95(czasy: readonly number[]): number | null {
   if (czasy.length === 0) return null;
@@ -150,11 +177,13 @@ export function policzDzien(
     ZdarzenieZdrowia,
     'wynik' | 'czas_ms' | 'psi_wywolania' | 'places_wywolania'
   >[],
+  /** K2: zapytania Z13 tej doby (audyt_zdrowie_places); nie są przebiegami. */
+  placesZ13 = 0,
 ): ZwiniecieDnia {
   let zPsi = 0;
   let bledy = 0;
   let psi = 0;
-  let places = 0;
+  let places = calkowita(placesZ13);
   for (const z of zdarzenia) {
     psi += z.psi_wywolania;
     places += z.places_wywolania;
@@ -178,6 +207,25 @@ export function policzDzien(
 
 export const dzienUtc = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
+/**
+ * Suma zapytań Z13 w [od, do). Brak tabeli (migracja 0013 niewgrana) albo błąd = 0 i linia
+ * w logu: zwinięcie PSI/p95 dalej działa; Places nie wolno włączyć bez 0013 (RAPORT-MIX-2586).
+ */
+async function sumaZ13(db: D1Like, od: number, doMs: number): Promise<number> {
+  try {
+    const w = await db
+      .prepare(
+        'SELECT COALESCE(SUM(zapytania), 0) AS n FROM audyt_zdrowie_places WHERE ts >= ? AND ts < ?',
+      )
+      .bind(od, doMs)
+      .first<{ n: number }>();
+    return calkowita(w?.n);
+  } catch {
+    console.error('[audyt:zdrowie] koszt Z13: odczyt nieudany (migracja 0013?)');
+    return 0;
+  }
+}
+
 /** Przelicza jedną dobę UTC z D1 i zapisuje (INSERT OR REPLACE, więc powtórka jest bezpieczna). */
 export async function zwinDzien(db: D1Like, dzien: string, teraz: number): Promise<ZwiniecieDnia> {
   const od = Date.parse(`${dzien}T00:00:00.000Z`);
@@ -187,7 +235,7 @@ export async function zwinDzien(db: D1Like, dzien: string, teraz: number): Promi
     )
     .bind(od, od + DOBA_MS)
     .all<Pick<ZdarzenieZdrowia, 'wynik' | 'czas_ms' | 'psi_wywolania' | 'places_wywolania'>>();
-  const z = policzDzien(dzien, results ?? []);
+  const z = policzDzien(dzien, results ?? [], await sumaZ13(db, od, od + DOBA_MS));
   await db
     .prepare(
       `INSERT OR REPLACE INTO audyt_zdrowie_dzien
@@ -219,6 +267,14 @@ export async function retencjaZdrowia(
     .prepare('DELETE FROM audyt_zdrowie WHERE ts < ?')
     .bind(teraz - RETENCJA_ZDARZEN_DNI * DOBA_MS)
     .run();
+  try {
+    await db
+      .prepare('DELETE FROM audyt_zdrowie_places WHERE ts < ?')
+      .bind(teraz - RETENCJA_ZDARZEN_DNI * DOBA_MS)
+      .run();
+  } catch {
+    console.error('[audyt:zdrowie] koszt Z13: retencja nieudana (migracja 0013?)');
+  }
   const dd = await db
     .prepare('DELETE FROM audyt_zdrowie_dzien WHERE dzien < ?')
     .bind(dzienUtc(teraz - RETENCJA_DNI_DNI * DOBA_MS))

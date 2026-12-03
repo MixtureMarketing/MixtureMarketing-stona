@@ -10,12 +10,26 @@
  *   czasu PLACES_TIMEOUT_MS, więc całość ≤ 8 s.
  * - K3: jedyny dozwolony adres wychodzący to PLACES_TEXT_SEARCH_URL (allowlista w `placesFetch`).
  * - A15: dzienny budżet zapytań Places (PLACES_DZIENNY_BUDZET, zmiana bez wdrożenia:
- *   `AUDIT_PLACES_DAILY_BUDGET`), licznik w KV, fail-closed (błąd licznika = brak zapytania).
- * - Zasada buforowania Places (spec sekcja 7: „nasz cache 24 h”): w KV trzymamy najwyżej 24 h
- *   (TTL w KV i sprawdzenie wieku przy odczycie) i tylko pola potrzebne do wyniku: id miejsca,
- *   nazwa, ocena, liczba opinii (PLACES_POLA_CACHE). Bez adresów, zdjęć, treści opinii, współrzędnych.
+ *   `AUDIT_PLACES_DAILY_BUDGET`). MIX-2586 (K3): licznik w D1 `rate_counters` (migracja 0010),
+ *   rezerwacja JEDNĄ atomową instrukcją (BUDZET_SQL) „całość albo nic”: 299/300 + 3 hasła = odmowa
+ *   i licznik bez zmian (wcześniej KV: odczyt-zapis bez atomowości, jednostka zużyta bez zapytania).
+ *   Fail-closed: brak D1, błąd, timeout albo wynik spoza kształtu = brak zapytania.
+ * - MIX-2586 (K3): „jedno sprawdzenie na audyt” też jedną instrukcją D1 (UZYCIE_SQL, ON CONFLICT
+ *   DO NOTHING): z dwóch równoległych żądań z tym samym audit_id przechodzi dokładnie jedno.
+ * - ZASADY CACHE PLACES (MIX-2586 K4, obowiązują przed włączeniem; egzekwuje kod niżej i testy):
+ *   1. TTL 24 h (spec sekcja 7): `expirationTtl` w KV = PLACES_CACHE_TTL_S i sprawdzenie wieku
+ *      przy odczycie (starszy, z przyszłości albo uszkodzony wpis = pudło).
+ *   2. Klucz = PREFIKS_CACHE + SHA-256 z znormalizowanych (normalizujNazwe: małe litery, bez
+ *      diakrytyków i interpunkcji) miasta i hasła, rozdzielonych znakiem spoza normalizacji, więc
+ *      „a b”+„c” ≠ „a”+„b c”. W kluczu jest tylko skrót hex: żadnego tekstu z formularza.
+ *   3. Nazwy firmy NIE ma w kluczu ani w wartości: lista Google dla „hasło + miasto” nie zależy od
+ *      firmy (pozycję firmy liczymy po odczycie), a nazwa firmy bywa imieniem i nazwiskiem (dane
+ *      osobowe). Brak też audit_id, IP, adresu strony.
+ *   4. Wartość: tylko pola PLACES_POLA_CACHE (id miejsca, nazwa, ocena, liczba opinii) i czas
+ *      zapisu. Bez adresów, zdjęć, treści opinii, współrzędnych.
+ *   5. Trafienie w cache = 0 zapytań i 0 jednostek budżetu.
  */
-import { strictBump, type GateStore } from '../_shared/publicGate';
+import { COUNTER_TIMEOUT_MS, RETENTION_SEC, type CounterDb } from '../_shared/gateCounter';
 
 /** Jedyny adres, do którego ten moduł wysyła żądania (K3). */
 export const PLACES_TEXT_SEARCH_URL = 'https://places.googleapis.com/v1/places:searchText';
@@ -40,8 +54,14 @@ export const MAKS_DL_HASLA = 60;
 export const MAKS_DL_FIRMY = 80;
 export const MAKS_DL_MIASTA = 40;
 
-export const PREFIKS_CACHE = 'places:ts:v1:';
-export const PREFIKS_BUDZETU = 'gate:places:day:';
+/** v2 (MIX-2586): klucz z miasta i hasła rozdzielonych SEPARATOR_CACHE (v1 sklejał spacją). */
+export const PREFIKS_CACHE = 'places:ts:v2:';
+/** Znak spoza wyniku normalizujNazwe ([a-z0-9 ]), więc nie występuje w żadnej części klucza. */
+export const SEPARATOR_CACHE = '|';
+/** Klucz dziennego budżetu w D1 `rate_counters` (+ doba UTC). */
+export const PREFIKS_BUDZETU = 'places:day:';
+/** Klucz „jedno sprawdzenie na audyt” w D1 `rate_counters` (+ audit_id, 64 znaki hex). */
+export const PREFIKS_UZYCIA = 'places:audyt:';
 
 export interface Miejsce {
   id: string;
@@ -227,26 +247,65 @@ export async function szukajMiejsc(
   }
 }
 
-// ---------- A15: dzienny budżet ----------
+// ---------- A15 + K3: dzienny budżet i jedno sprawdzenie (D1, atomowo) ----------
 
 export const kluczBudzetu = (now: Date) => `${PREFIKS_BUDZETU}${now.toISOString().slice(0, 10)}`;
 
 /**
+ * Rezerwacja „całość albo nic” jedną instrukcją: nowy wiersz = `ile`; istniejący rośnie o `ile`
+ * TYLKO gdy zapisana wartość jest nieujemną liczbą całkowitą i wynik ≤ limit (WHERE przy
+ * DO UPDATE; uszkodzony wiersz = odmowa, nie „0”). Brak zwróconego wiersza = odmowa, licznik bez
+ * zmian. Parametry: k, ile, win, exp, limit. D1 wykonuje instrukcje po kolei, więc dwa
+ * równoległe żądania nie przekroczą limitu razem.
+ */
+export const BUDZET_SQL = `INSERT INTO rate_counters (k, n, win, exp) VALUES (?, ?, ?, ?)
+ON CONFLICT(k) DO UPDATE SET n = rate_counters.n + excluded.n
+WHERE typeof(rate_counters.n) = 'integer' AND rate_counters.n >= 0
+  AND rate_counters.n + excluded.n <= ?
+RETURNING n`;
+
+/** Pierwsze użycie audit_id wstawia wiersz i zwraca go; każde następne = brak wiersza. */
+export const UZYCIE_SQL = `INSERT INTO rate_counters (k, n, win, exp) VALUES (?, 1, ?, ?)
+ON CONFLICT(k) DO NOTHING
+RETURNING n`;
+
+export const ZWOLNIJ_SQL = 'DELETE FROM rate_counters WHERE k = ?';
+
+function zLimitemCzasu<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const t = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timeout licznika')), ms);
+  });
+  return Promise.race([p, t]).finally(() => clearTimeout(timer));
+}
+
+const dobaSek = (now: Date) => Math.floor(now.getTime() / 86_400_000) * 86_400;
+
+/**
  * Rezerwuje `ile` zapytań z dziennego budżetu (doba UTC). true = wolno wysłać wszystkie;
- * false = budżet wyczerpany albo licznik nieczytelny (fail-closed: wtedy 0 zapytań).
- * Licznik jest ścisły (strictBump): wartość spoza kształtu albo błąd KV = odmowa.
+ * false = brak miejsca na CAŁOŚĆ albo licznik nieczytelny (fail-closed: wtedy 0 zapytań).
  */
 export async function zarezerwujBudzet(
-  kv: GateStore | undefined,
+  db: CounterDb | undefined,
   ile: number,
   limit: number,
   now: Date = new Date(),
 ): Promise<boolean> {
-  if (!kv) return false;
-  const klucz = kluczBudzetu(now);
+  if (!db) return false;
+  if (!Number.isInteger(ile) || ile < 1 || !Number.isInteger(limit) || ile > limit) return false;
+  const win = dobaSek(now);
   try {
-    for (let i = 0; i < ile; i++) {
-      if (!(await strictBump(kv, klucz, limit, 2 * 86400))) return false;
+    const row = await zLimitemCzasu(
+      db
+        .prepare(BUDZET_SQL)
+        .bind(kluczBudzetu(now), ile, win, win + RETENTION_SEC, limit)
+        .first<Record<string, unknown>>(),
+      COUNTER_TIMEOUT_MS,
+    );
+    if (row === null) return false;
+    const n = row?.n;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < ile || n > limit) {
+      throw new Error('uszkodzony licznik');
     }
     return true;
   } catch (e) {
@@ -257,6 +316,48 @@ export async function zarezerwujBudzet(
   }
 }
 
+/**
+ * K3: zajmuje jedyne sprawdzenie audytu. 'pierwsze' = wolno pytać; 'uzyte' = ktoś już zajął
+ * (także równolegle); 'blad' = D1 niedostępne (wołający odmawia 503, bez zapytań).
+ */
+export async function zajmijSprawdzenie(
+  db: CounterDb | undefined,
+  auditId: string,
+  now: Date = new Date(),
+): Promise<'pierwsze' | 'uzyte' | 'blad'> {
+  if (!db) return 'blad';
+  const sek = Math.floor(now.getTime() / 1000);
+  try {
+    const row = await zLimitemCzasu(
+      db
+        .prepare(UZYCIE_SQL)
+        .bind(`${PREFIKS_UZYCIA}${auditId}`, sek, sek + RETENTION_SEC)
+        .first<Record<string, unknown>>(),
+      COUNTER_TIMEOUT_MS,
+    );
+    if (row === null) return 'uzyte';
+    return row?.n === 1 ? 'pierwsze' : 'blad';
+  } catch {
+    console.error('[places] jedno sprawdzenie: licznik nieczytelny');
+    return 'blad';
+  }
+}
+
+/**
+ * Zwalnia sprawdzenie, gdy nie wysłano żadnego zapytania (odmowa budżetu): 429 nie zjada jedynego
+ * sprawdzenia audytu. Błąd = sprawdzenie zostaje zajęte (kierunek bezpieczny: mniej zapytań).
+ */
+export async function zwolnijSprawdzenie(db: CounterDb, auditId: string): Promise<void> {
+  try {
+    await zLimitemCzasu(
+      db.prepare(ZWOLNIJ_SQL).bind(`${PREFIKS_UZYCIA}${auditId}`).run(),
+      COUNTER_TIMEOUT_MS,
+    );
+  } catch {
+    console.error('[places] jedno sprawdzenie: zwolnienie nieudane');
+  }
+}
+
 // ---------- K4: cache ----------
 
 interface WpisCache {
@@ -264,8 +365,11 @@ interface WpisCache {
   miejsca: Miejsce[];
 }
 
-export async function kluczCache(zapytanie: string): Promise<string> {
-  const dane = new TextEncoder().encode(normalizujNazwe(zapytanie));
+/** K4 zasada 2: skrót znormalizowanego miasta i hasła; firma, audit_id i IP nie wchodzą. */
+export async function kluczCache(miasto: string, haslo: string): Promise<string> {
+  const dane = new TextEncoder().encode(
+    `${normalizujNazwe(miasto)}${SEPARATOR_CACHE}${normalizujNazwe(haslo)}`,
+  );
   const hash = await crypto.subtle.digest('SHA-256', dane);
   const hex = Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
   return `${PREFIKS_CACHE}${hex}`;
@@ -321,14 +425,19 @@ export async function zapiszCache(
 // ---------- całość ----------
 
 export interface ZaleznosciGdzie {
-  kv: (GateStore & KvCache) | undefined;
+  /** Cache list (KV, 24 h). */
+  kv: KvCache | undefined;
+  /** D1 z tabelą `rate_counters`: dzienny budżet (atomowo). */
+  db: CounterDb | undefined;
   klucz: string;
   budzet: number;
   fetchImpl: FetchLike;
   now?: Date;
 }
 
-export type WynikGdzie = { ok: true; hasla: WynikHasla[] } | { ok: false; powod: 'budzet' };
+/** `zapytania` = liczba żądań wysłanych do Google (koszt Z11); trafienia w cache się nie liczą. */
+export type WynikGdzie =
+  { ok: true; hasla: WynikHasla[]; zapytania: number } | { ok: false; powod: 'budzet' };
 
 /**
  * Wynik dla wszystkich haseł: najpierw cache (≤ 24 h), potem budżet dla brakujących (całość albo
@@ -340,17 +449,19 @@ export async function gdzieWGoogle(wejscie: WejscieGdzie, z: ZaleznosciGdzie): P
   const pozycje = await Promise.all(
     wejscie.hasla.map(async (haslo) => {
       const zapytanie = `${haslo} ${wejscie.miasto}`;
-      const klucz = await kluczCache(zapytanie);
+      const klucz = await kluczCache(wejscie.miasto, haslo);
       return { haslo, zapytanie, klucz, zCache: await czytajCache(z.kv, klucz, nowMs) };
     }),
   );
   const doPobrania = pozycje.filter((p) => p.zCache === null);
-  if (doPobrania.length > 0 && !(await zarezerwujBudzet(z.kv, doPobrania.length, z.budzet, now))) {
+  if (doPobrania.length > 0 && !(await zarezerwujBudzet(z.db, doPobrania.length, z.budzet, now))) {
     return { ok: false, powod: 'budzet' };
   }
+  let zapytania = 0;
   const wyniki = await Promise.allSettled(
     pozycje.map(async (p) => {
       if (p.zCache) return p.zCache;
+      zapytania++;
       const miejsca = await szukajMiejsc(p.zapytanie, z.klucz, z.fetchImpl);
       await zapiszCache(z.kv, p.klucz, miejsca, nowMs);
       return miejsca;
@@ -358,6 +469,7 @@ export async function gdzieWGoogle(wejscie: WejscieGdzie, z: ZaleznosciGdzie): P
   );
   return {
     ok: true,
+    zapytania,
     hasla: wyniki.map((w, i) => {
       const haslo = pozycje[i].haslo;
       if (w.status === 'fulfilled') return wynikHasla(haslo, w.value, wejscie.firma);

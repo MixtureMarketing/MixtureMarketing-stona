@@ -19,11 +19,15 @@ import {
   walidujWejscie,
   zapiszCache,
   zarezerwujBudzet,
+  zajmijSprawdzenie,
+  PREFIKS_CACHE,
   type Miejsce,
 } from './_gdzieWGoogle';
 import { onRequestPost, PREFIKS_UZYCIA } from './gdzie_w_google';
 import { reputacjaWBudzecie } from './run_audit';
 import { kluczSzczegolow } from './_szczegolyAudytu';
+import { CENA_PLACES_USD, dzienUtc, zwinDzien } from './_zdrowie';
+import { d1Sqlite } from '../../../tests/helpers/d1Sqlite';
 
 /**
  * MIX-2532 (Z13, spec MIX-1315 sekcja 7, A15): „Gdzie jesteś w Google” na Places Text Search,
@@ -75,8 +79,31 @@ function odpowiedzPlaces(places = LISTA) {
   });
 }
 
+/** MIX-2586: D1 jak w produkcji (rate_counters = budżet i jedno sprawdzenie; koszt Z11 Z13). */
+const MIGRACJE = [
+  '0010_rate_counters.sql',
+  '0012_audyt_zdrowie.sql',
+  '0013_audyt_zdrowie_places.sql',
+];
+let B: ReturnType<typeof d1Sqlite>;
+const licznik = (k: string): unknown =>
+  (B.db.prepare('SELECT n FROM rate_counters WHERE k = ?').get(k) as { n: unknown } | undefined)
+    ?.n ?? null;
+const ustawLicznik = (k: string, n: unknown) =>
+  B.db
+    .prepare('INSERT OR REPLACE INTO rate_counters (k, n, win, exp) VALUES (?, ?, 0, 9999999999)')
+    .run(k, n as never);
+const DZIS = () => kluczBudzetu(new Date());
+const wierszeLicznikow = () =>
+  (B.db.prepare('SELECT COUNT(*) AS c FROM rate_counters').get() as { c: number }).c;
+const kosztyZ13 = () =>
+  B.db.prepare('SELECT zapytania FROM audyt_zdrowie_places ORDER BY id').all() as Array<{
+    zapytania: number;
+  }>;
+
 let fetchSpy: ReturnType<typeof vi.fn>;
 beforeEach(() => {
+  B = d1Sqlite(MIGRACJE);
   fetchSpy = vi.fn(async () => odpowiedzPlaces());
   vi.stubGlobal('fetch', fetchSpy);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -92,6 +119,7 @@ const ENV_ON = (kv: ReturnType<typeof kvPamiec>, extra: Record<string, unknown> 
   AUDIT_NA_ZYWO: '1',
   GOOGLE_PLACES_KEY: KLUCZ,
   CACHE: kv,
+  DB: B.DB,
   ...extra,
 });
 
@@ -138,6 +166,8 @@ describe('K5: przełącznik wyłączony = 404, 0 żądań, 0 KV', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(kv.get).not.toHaveBeenCalled();
     expect(kv.put).not.toHaveBeenCalled();
+    expect(wierszeLicznikow()).toBe(0);
+    expect(kosztyZ13()).toEqual([]);
     await bezKlucza(res);
   });
 });
@@ -226,11 +256,12 @@ describe('K1: 3 hasła równolegle, pozycja firmy i 3 konkurentów, „dane: Goo
     const odp = [
       await wywolaj(ENV_ON(kvZAudytem()), { ...CIALO, hasla: [] }),
       await wywolaj(ENV_ON(kvPamiec())),
-      await wywolaj(ENV_ON(kvZAudytem({ [`${PREFIKS_UZYCIA}${ID}`]: '1' }))),
-      await wywolaj(
-        ENV_ON(kvZAudytem({ [kluczBudzetu(new Date())]: String(PLACES_DZIENNY_BUDZET) })),
-      ),
     ];
+    ustawLicznik(`${PREFIKS_UZYCIA}${ID}`, 1);
+    odp.push(await wywolaj(ENV_ON(kvZAudytem())));
+    B.db.exec('DELETE FROM rate_counters');
+    ustawLicznik(DZIS(), PLACES_DZIENNY_BUDZET);
+    odp.push(await wywolaj(ENV_ON(kvZAudytem())));
     expect(odp.map((r) => r.status)).toEqual([400, 403, 409, 429]);
     for (const r of odp) await bezKlucza(r);
   });
@@ -320,6 +351,12 @@ describe('A15: wejście, dowód audytu, jedno sprawdzenie na audyt', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 
+  it('D1 bez tabeli liczników albo brak D1 → 503, 0 żądań (fail-closed)', async () => {
+    expect((await wywolaj(ENV_ON(kvZAudytem(), { DB: d1Sqlite([]).DB }))).status).toBe(503);
+    expect((await wywolaj(ENV_ON(kvZAudytem(), { DB: undefined }))).status).toBe(503);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('błąd KV przy dowodzie audytu → 503, 0 żądań', async () => {
     const kv = kvZAudytem();
     kv.get.mockRejectedValue(new Error('kv down'));
@@ -329,78 +366,205 @@ describe('A15: wejście, dowód audytu, jedno sprawdzenie na audyt', () => {
   });
 });
 
-describe('K2: dzienny budżet Places (fail-closed)', () => {
+describe('A15 + MIX-2586 K3: dzienny budżet Places w D1 (całość albo nic, fail-closed)', () => {
   const LIMIT = 5;
   const T = new Date('2026-12-01T12:00:00Z');
 
-  it('limit-1 zużyte → zapytanie dozwolone; limit zużyty → odmowa', async () => {
-    const kv = kvPamiec({ [kluczBudzetu(T)]: String(LIMIT - 1) });
-    expect(await zarezerwujBudzet(kv, 1, LIMIT, T)).toBe(true);
-    expect(kv.m.get(kluczBudzetu(T))).toBe(String(LIMIT));
-    expect(await zarezerwujBudzet(kv, 1, LIMIT, T)).toBe(false);
-    expect(kv.m.get(kluczBudzetu(T))).toBe(String(LIMIT));
+  it('limit-1 zużyte → zapytanie dozwolone; limit zużyty → odmowa, licznik bez zmian', async () => {
+    ustawLicznik(kluczBudzetu(T), LIMIT - 1);
+    expect(await zarezerwujBudzet(B.DB, 1, LIMIT, T)).toBe(true);
+    expect(licznik(kluczBudzetu(T))).toBe(LIMIT);
+    expect(await zarezerwujBudzet(B.DB, 1, LIMIT, T)).toBe(false);
+    expect(licznik(kluczBudzetu(T))).toBe(LIMIT);
   });
 
-  it('błąd odczytu licznika → odmowa; uszkodzony licznik → odmowa; brak KV → odmowa', async () => {
-    const kv = kvPamiec();
-    kv.get.mockRejectedValue(new Error('kv down'));
-    expect(await zarezerwujBudzet(kv, 1, LIMIT, T)).toBe(false);
-    expect(await zarezerwujBudzet(kvPamiec({ [kluczBudzetu(T)]: '5abc' }), 1, LIMIT, T)).toBe(
-      false,
-    );
+  it.each([
+    ['tekst', 'abc'],
+    ['ujemny', -3],
+    ['ułamek', 1.5],
+  ])('uszkodzony licznik (%s) → odmowa, wartość bez zmian', async (_n, v) => {
+    ustawLicznik(kluczBudzetu(T), v);
+    expect(await zarezerwujBudzet(B.DB, 1, LIMIT, T)).toBe(false);
+    expect(licznik(kluczBudzetu(T))).toBe(v);
+  });
+
+  it('błąd D1, brak tabeli, brak D1, zła liczba zapytań → odmowa', async () => {
+    const zepsuta = {
+      prepare: () => {
+        throw new Error('d1 down');
+      },
+    } as never;
+    expect(await zarezerwujBudzet(zepsuta, 1, LIMIT, T)).toBe(false);
+    expect(await zarezerwujBudzet(d1Sqlite([]).DB, 1, LIMIT, T)).toBe(false);
     expect(await zarezerwujBudzet(undefined, 1, LIMIT, T)).toBe(false);
+    for (const ile of [0, -1, 1.5, LIMIT + 1]) {
+      expect(await zarezerwujBudzet(B.DB, ile, LIMIT, T)).toBe(false);
+    }
+    expect(licznik(kluczBudzetu(T))).toBeNull();
+  });
+
+  it('wiersz spoza kształtu (n > limit z RETURNING) → odmowa', async () => {
+    const dziwna = {
+      prepare: () => ({
+        bind: () => ({ first: async () => ({ n: LIMIT + 7 }), run: async () => ({}) }),
+      }),
+    } as never;
+    expect(await zarezerwujBudzet(dziwna, 1, LIMIT, T)).toBe(false);
   });
 
   it('następna doba (UTC) = nowy licznik', async () => {
-    const kv = kvPamiec({ [kluczBudzetu(T)]: String(LIMIT) });
-    expect(await zarezerwujBudzet(kv, 1, LIMIT, T)).toBe(false);
+    ustawLicznik(kluczBudzetu(T), LIMIT);
+    expect(await zarezerwujBudzet(B.DB, 1, LIMIT, T)).toBe(false);
     const jutro = new Date('2026-12-02T00:00:01Z');
     expect(kluczBudzetu(jutro)).not.toBe(kluczBudzetu(T));
-    expect(await zarezerwujBudzet(kv, 1, LIMIT, jutro)).toBe(true);
+    expect(await zarezerwujBudzet(B.DB, 1, LIMIT, jutro)).toBe(true);
   });
 
-  it('endpoint: budżet na 2 zapytania, 3 hasła → 429 i 0 żądań', async () => {
+  it('K3: licznik 299/300 i 3 hasła → 429, 0 żądań, licznik dalej 299, sprawdzenie audytu wraca', async () => {
+    ustawLicznik(DZIS(), PLACES_DZIENNY_BUDZET - 1);
     const kv = kvZAudytem();
-    const res = await wywolaj(ENV_ON(kv, { AUDIT_PLACES_DAILY_BUDGET: '2' }));
+    const res = await wywolaj(ENV_ON(kv));
     expect(res.status).toBe(429);
     expect(fetchSpy).not.toHaveBeenCalled();
+    expect(licznik(DZIS())).toBe(PLACES_DZIENNY_BUDZET - 1);
+    expect(licznik(`${PREFIKS_UZYCIA}${ID}`)).toBeNull();
+    expect(kosztyZ13()).toEqual([]);
+    // Po zwolnieniu budżetu (np. następna doba) ten sam audyt dostaje swoje jedyne sprawdzenie.
+    ustawLicznik(DZIS(), PLACES_DZIENNY_BUDZET - 3);
+    expect((await wywolaj(ENV_ON(kv))).status).toBe(200);
+    expect(licznik(DZIS())).toBe(PLACES_DZIENNY_BUDZET);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    [PLACES_DZIENNY_BUDZET - 3, 200, PLACES_DZIENNY_BUDZET, 3],
+    [PLACES_DZIENNY_BUDZET - 2, 429, PLACES_DZIENNY_BUDZET - 2, 0],
+    [PLACES_DZIENNY_BUDZET, 429, PLACES_DZIENNY_BUDZET, 0],
+  ])('K3: licznik %i/300 i 3 hasła → %i, licznik po = %i, żądań %i', async (przed, st, po, zad) => {
+    ustawLicznik(DZIS(), przed);
+    const res = await wywolaj(ENV_ON(kvZAudytem()));
+    expect(res.status).toBe(st);
+    expect(licznik(DZIS())).toBe(po);
+    expect(fetchSpy).toHaveBeenCalledTimes(zad);
+  });
+
+  it('K3: 6 audytów równolegle, budżet 7, po 3 hasła → dokładnie 2 × 200, licznik 6, 6 żądań', async () => {
+    const ids = Array.from({ length: 6 }, (_, i) => String(i).repeat(64).slice(0, 64));
+    const kv = kvPamiec(
+      Object.fromEntries(ids.map((id) => [kluczSzczegolow(id), JSON.stringify({ client: {} })])),
+    );
+    const env = ENV_ON(kv, { AUDIT_PLACES_DAILY_BUDGET: '7' });
+    // Różne miasta: bez wspólnego cache, każdy audyt potrzebuje 3 jednostek budżetu.
+    const st = await Promise.all(
+      ids.map((audit_id, i) => wywolaj(env, { ...CIALO, audit_id, miasto: `Miasto ${i}` })),
+    );
+    const statusy = st.map((r) => r.status).sort();
+    expect(statusy).toEqual([200, 200, 429, 429, 429, 429]);
+    expect(licznik(DZIS())).toBe(6);
+    expect(fetchSpy.mock.calls.length).toBeLessThanOrEqual(6);
+  });
+
+  it('endpoint: budżet na 2 zapytania, 3 hasła → 429 i 0 żądań, licznik nietknięty', async () => {
+    const res = await wywolaj(ENV_ON(kvZAudytem(), { AUDIT_PLACES_DAILY_BUDGET: '2' }));
+    expect(res.status).toBe(429);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(licznik(DZIS())).toBeNull();
   });
 
   it('endpoint: licznik nieczytelny → 429 (odmowa) i 0 żądań', async () => {
-    const kv = kvZAudytem({ [kluczBudzetu(new Date())]: 'zepsuty' });
-    const res = await wywolaj(ENV_ON(kv));
+    ustawLicznik(DZIS(), 'zepsuty');
+    const res = await wywolaj(ENV_ON(kvZAudytem()));
     expect(res.status).toBe(429);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('endpoint: budżet dokładnie na 3 zapytania → 200, licznik = 3', async () => {
-    const kv = kvZAudytem();
-    const res = await wywolaj(ENV_ON(kv, { AUDIT_PLACES_DAILY_BUDGET: '3' }));
+    const res = await wywolaj(ENV_ON(kvZAudytem(), { AUDIT_PLACES_DAILY_BUDGET: '3' }));
     expect(res.status).toBe(200);
-    expect(kv.m.get(kluczBudzetu(new Date()))).toBe('3');
+    expect(licznik(DZIS())).toBe(3);
   });
 
   it('run_audit (ocena firmy) przy włączonym AUDIT_PLACES liczy się do budżetu; wyczerpany = 0 żądań Places', async () => {
-    const pelny = kvPamiec({ [kluczBudzetu(new Date())]: String(PLACES_DZIENNY_BUDZET) });
-    const env = { AUDIT_PLACES: '1', GOOGLE_BACKEND_KEY: 'k', CACHE: pelny } as never;
+    ustawLicznik(DZIS(), PLACES_DZIENNY_BUDZET);
+    const env = { AUDIT_PLACES: '1', GOOGLE_BACKEND_KEY: 'k', DB: B.DB } as never;
     await expect(reputacjaWBudzecie(env, undefined, 'Mixture')).rejects.toThrow(/budżet/);
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    const pusty = kvPamiec();
-    await reputacjaWBudzecie(
-      { AUDIT_PLACES: '1', GOOGLE_BACKEND_KEY: 'k', CACHE: pusty } as never,
-      undefined,
-      'Mixture',
-    );
+    B.db.exec('DELETE FROM rate_counters');
+    await reputacjaWBudzecie(env, undefined, 'Mixture');
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(pusty.m.get(kluczBudzetu(new Date()))).toBe('1');
+    expect(licznik(DZIS())).toBe(1);
   });
 
   it('run_audit przy wyłączonym AUDIT_PLACES: bez licznika (zachowanie sprzed Z13)', async () => {
-    const kv = kvPamiec({ [kluczBudzetu(new Date())]: String(PLACES_DZIENNY_BUDZET) });
-    await reputacjaWBudzecie({ GOOGLE_BACKEND_KEY: 'k', CACHE: kv } as never, undefined, 'Mixture');
+    ustawLicznik(DZIS(), PLACES_DZIENNY_BUDZET);
+    await reputacjaWBudzecie({ GOOGLE_BACKEND_KEY: 'k', DB: B.DB } as never, undefined, 'Mixture');
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(kv.get).not.toHaveBeenCalled();
+    expect(licznik(DZIS())).toBe(PLACES_DZIENNY_BUDZET);
+  });
+});
+
+describe('MIX-2586 K3: jedno sprawdzenie na audyt jest atomowe (D1)', () => {
+  it('2 równoległe żądania z tym samym audit_id → dokładnie jedno 200 i jedno 409, 3 żądania', async () => {
+    const kv = kvZAudytem();
+    const [a, b] = await Promise.all([wywolaj(ENV_ON(kv)), wywolaj(ENV_ON(kv))]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(licznik(DZIS())).toBe(3);
+  });
+
+  it('5 równoległych → jedno 200, cztery 409', async () => {
+    const kv = kvZAudytem();
+    const r = await Promise.all(Array.from({ length: 5 }, () => wywolaj(ENV_ON(kv))));
+    expect(r.map((x) => x.status).sort()).toEqual([200, 409, 409, 409, 409]);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('zajmijSprawdzenie: pierwsze, potem użyte; błąd D1 = blad', async () => {
+    expect(await zajmijSprawdzenie(B.DB, ID)).toBe('pierwsze');
+    expect(await zajmijSprawdzenie(B.DB, ID)).toBe('uzyte');
+    expect(await zajmijSprawdzenie(d1Sqlite([]).DB, ID)).toBe('blad');
+    expect(await zajmijSprawdzenie(undefined, ID)).toBe('blad');
+  });
+});
+
+describe('MIX-2586 K2: zapytania Z13 w koszcie zdrowia Z11', () => {
+  it('Places włączony: 3 zapytania → wiersz kosztu 3, zwinięcie doby: places 3, koszt 3 × cena', async () => {
+    const res = await wywolaj(ENV_ON(kvZAudytem()));
+    expect(res.status).toBe(200);
+    expect(kosztyZ13()).toEqual([{ zapytania: 3 }]);
+    const z = await zwinDzien(B.DB, dzienUtc(Date.now()), Date.now());
+    expect(z.places_wywolania).toBe(3);
+    expect(z.koszt_usd).toBeCloseTo(3 * CENA_PLACES_USD, 6);
+    expect(z.koszt_usd).toBeGreaterThan(0);
+    // Z13 nie jest przebiegiem audytu: liczba przebiegów i p95 bez zmian.
+    expect(z.przebiegi).toBe(0);
+    expect(z.p95_ms).toBeNull();
+  });
+
+  it('Places wyłączony: 404, brak wiersza kosztu, zwinięcie: places 0, koszt 0', async () => {
+    const res = await wywolaj(ENV_ON(kvZAudytem(), { AUDIT_PLACES: undefined }));
+    expect(res.status).toBe(404);
+    expect(kosztyZ13()).toEqual([]);
+    const z = await zwinDzien(B.DB, dzienUtc(Date.now()), Date.now());
+    expect(z.places_wywolania).toBe(0);
+    expect(z.koszt_usd).toBe(0);
+  });
+
+  it('trafienia w cache nie są kosztem: drugi audyt z tymi samymi hasłami → 0 nowych zapytań, brak wiersza', async () => {
+    const kv = kvZAudytem();
+    expect((await wywolaj(ENV_ON(kv))).status).toBe(200);
+    const ID2 = 'ab'.repeat(32);
+    kv.m.set(kluczSzczegolow(ID2), JSON.stringify({ client: {} }));
+    expect((await wywolaj(ENV_ON(kv), { ...CIALO, audit_id: ID2 })).status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(kosztyZ13()).toEqual([{ zapytania: 3 }]);
+  });
+
+  it('nieudane zapytania (błąd Google) też są kosztem: wysłane = policzone', async () => {
+    fetchSpy.mockImplementation(async () => new Response('x', { status: 500 }));
+    expect((await wywolaj(ENV_ON(kvZAudytem()))).status).toBe(200);
+    expect(kosztyZ13()).toEqual([{ zapytania: 3 }]);
   });
 });
 
@@ -449,21 +613,22 @@ describe('K4: cache Places ≤ 24 h, tylko dozwolone pola', () => {
 
   it('wpis sprzed 23 h = trafienie (0 żądań, 0 budżetu); sprzed 25 h = pudło (żądanie)', async () => {
     const kv = kvPamiec();
-    const klucz = await kluczCache('hydraulik Rzeszów');
+    const klucz = await kluczCache('Rzeszów', 'hydraulik');
     const lista: Miejsce[] = [{ id: 'p1', nazwa: 'Hydro', ocena: 4.5, opinie: 12 }];
     await zapiszCache(kv, klucz, lista, T0);
     expect(await czytajCache(kv, klucz, T0 + 23 * H)).toEqual(lista);
     expect(await czytajCache(kv, klucz, T0 + 25 * H)).toBeNull();
 
-    const z = { kv, klucz: KLUCZ, budzet: 10, fetchImpl: fetchSpy as never };
+    const z = { kv, db: B.DB, klucz: KLUCZ, budzet: 10, fetchImpl: fetchSpy as never };
     const wej = { firma: 'Hydro', miasto: 'Rzeszów', hasla: ['hydraulik'] };
     const hit = await gdzieWGoogle(wej, { ...z, now: new Date(T0 + 23 * H) });
     expect(hit).toEqual({
       ok: true,
+      zapytania: 0,
       hasla: [{ haslo: 'hydraulik', pozycja: 1, konkurenci: [] }],
     });
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(kv.m.has(kluczBudzetu(new Date(T0 + 23 * H)))).toBe(false);
+    expect(licznik(kluczBudzetu(new Date(T0 + 23 * H)))).toBeNull();
 
     await gdzieWGoogle(wej, { ...z, now: new Date(T0 + 25 * H) });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -471,10 +636,67 @@ describe('K4: cache Places ≤ 24 h, tylko dozwolone pola', () => {
 
   it('wpis z przyszłości albo uszkodzony = pudło', async () => {
     const kv = kvPamiec();
-    const klucz = await kluczCache('x');
+    const klucz = await kluczCache('x', 'y');
     await zapiszCache(kv, klucz, [], T0 + H);
     expect(await czytajCache(kv, klucz, T0)).toBeNull();
     kv.m.set(klucz, JSON.stringify({ zapisano: 'wczoraj', miejsca: [] }));
     expect(await czytajCache(kv, klucz, T0)).toBeNull();
+  });
+});
+
+describe('MIX-2586 K4: zasady cache Places (klucz, TTL, bez danych osobowych)', () => {
+  it('klucz = prefiks v2 + 64 znaki hex; bez tekstu z formularza (firma, miasto, hasło, audit_id)', async () => {
+    const kv = kvZAudytem();
+    await wywolaj(ENV_ON(kv));
+    const klucze = kv.puts.map((p) => p.k).filter((k) => k.startsWith('places:'));
+    expect(klucze).toHaveLength(3);
+    for (const k of klucze) {
+      expect(k).toMatch(/^places:ts:v2:[0-9a-f]{64}$/);
+      for (const t of ['Mixture', 'mixture', 'Rzesz', 'rzesz', 'agencja', 'strony', ID]) {
+        expect(k).not.toContain(t);
+      }
+    }
+    expect(PREFIKS_CACHE).toBe('places:ts:v2:');
+  });
+
+  it('normalizacja: wielkość liter, diakrytyki, interpunkcja i spacje dają ten sam klucz', async () => {
+    expect(await kluczCache('Rzeszów', 'Hydraulik!')).toBe(
+      await kluczCache('  rzeszow ', 'hydraulik'),
+    );
+  });
+
+  it('miasto i hasło rozdzielone: „a b”+„c” ≠ „a”+„b c”; inne miasto = inny klucz', async () => {
+    expect(await kluczCache('nowy sacz', 'hydraulik')).not.toBe(
+      await kluczCache('nowy', 'sacz hydraulik'),
+    );
+    expect(await kluczCache('Rzeszów', 'hydraulik')).not.toBe(
+      await kluczCache('Kraków', 'hydraulik'),
+    );
+  });
+
+  it('nazwa firmy nie zmienia klucza: dwie firmy, te same hasła i miasto → wspólny wpis, 0 nowych zapytań', async () => {
+    const kv = kvZAudytem();
+    expect((await wywolaj(ENV_ON(kv))).status).toBe(200);
+    const ID2 = 'ef'.repeat(32);
+    kv.m.set(kluczSzczegolow(ID2), JSON.stringify({ client: {} }));
+    const r = await wywolaj(ENV_ON(kv), { ...CIALO, audit_id: ID2, firma: 'Hydro-Max' });
+    expect(r.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    const b = (await r.json()) as { hasla: Array<{ pozycja: number | null }> };
+    // Pozycja liczona po odczycie dla nowej firmy (Hydro-Max = 1. na liście atrapy).
+    expect(b.hasla.every((h) => h.pozycja === 1)).toBe(true);
+    // Wartość wpisu bez nazwy firmy z formularza (tylko nazwy z listy Google).
+    for (const p of kv.puts.filter((x) => x.k.startsWith('places:ts:'))) {
+      expect(JSON.parse(p.v)).not.toHaveProperty('firma');
+    }
+  });
+
+  it('TTL zapisu = dokładnie 24 h', async () => {
+    const kv = kvZAudytem();
+    await wywolaj(ENV_ON(kv));
+    for (const p of kv.puts.filter((x) => x.k.startsWith('places:ts:'))) {
+      expect(p.ttl).toBe(PLACES_CACHE_TTL_S);
+    }
+    expect(PLACES_CACHE_TTL_S).toBe(86_400);
   });
 });
