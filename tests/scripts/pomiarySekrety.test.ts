@@ -111,15 +111,24 @@ describe('CLI measure-mix1817-clean.mjs', () => {
   it('sam skan czystego katalogu → rc 0', () => {
     expect(cli(tmp(), tmp()).status).toBe(0);
   });
-  it('brak pliku surowego / nazwa ze ścieżką → rc 1, nic nie zapisane', () => {
-    const s = tmp();
-    const r = tmp();
+  it('brak pliku surowego / nazwa ze ścieżką / nie .json → rc 1, nic nie zapisane', () => {
+    const d = tmp();
+    const s = path.join(d, 'surowe');
+    const r = path.join(d, 'repo', 'mix');
+    fs.mkdirSync(s);
+    fs.mkdirSync(r, { recursive: true });
+    // poprawny raport leży piętro wyżej niż katalog surowy: nazwa z „../” nie może go wziąć
+    fs.writeFileSync(path.join(d, 'lighthouse-1.json'), JSON.stringify(lhrBrudny()));
+    fs.writeFileSync(path.join(s, 'lighthouse-1.txt'), JSON.stringify(lhrBrudny()));
     expect(cli(s, r, 'lighthouse-9.json').status).toBe(1);
     expect(cli(s, r, '../lighthouse-1.json').status).toBe(1);
+    expect(cli(s, r, 'lighthouse-1.txt').status).toBe(1);
     expect(fs.readdirSync(r)).toEqual([]);
+    expect(fs.readdirSync(path.join(d, 'repo'))).toEqual(['mix']);
   });
-  it('brak argumentów → rc 2', () => {
+  it('brak argumentów albo tylko jeden → rc 2', () => {
     expect(cli().status).toBe(2);
+    expect(cli(tmp()).status).toBe(2);
   });
 });
 
@@ -133,5 +142,9 @@ describe('measure-mix1817.sh: Lighthouse zapisuje surowy JSON poza repo', () => 
     expect(sh).toMatch(/SUROWE="\$\{MIX1817_SUROWE:-\/dane\//);
     expect(sh).toMatch(/measure-mix1817-clean\.mjs "\$SUROWE" "\$OUT" lighthouse-1\.json/);
     expect(sh).toMatch(/measure-mix1817-clean\.mjs "\$SUROWE" "\$OUT" \|\| exit 4/);
+  });
+  it('odmowa, gdy katalog surowy leży w repo (exit 2)', () => {
+    expect(sh).toMatch(/"\$\(pwd -P\)\/"\*\) echo "measure-mix1817: ODMOWA: katalog surowy Lighthouse w repo" >&2; exit 2 ;;/);
+    expect(sh).toMatch(/chmod 700 "\$SUROWE" \|\| exit 2/);
   });
 });
