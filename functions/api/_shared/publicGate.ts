@@ -31,6 +31,8 @@ export interface GateLimits {
   /**
    * Opcjonalny skrót IP policzony wcześniej przez wołającego (`ipSkrot` z tą samą solą), żeby
    * HMAC nie zjadał limitu czasu kroków przed PSI. Sól i tak musi być poprawna (wyżej).
+   * MIX-2591 (A12, A13): przyjmowany tylko jako 64 małe znaki hex (wynik ipSkrot); każda inna
+   * wartość (pusta, IP wprost, wielkie litery, 63/65 znaków, nie-string) = 503 przed zapisem.
    */
   ipHash?: string;
   /** Ile przepuszczonych żądań na dobę (UTC) łącznie, ze wszystkich IP. */
@@ -105,6 +107,9 @@ export async function gateCaptchaStrict(
   return { ok: false, status: 403, reason: 'captcha', message: 'Weryfikacja captcha nieudana' };
 }
 
+// MIX-2591: jedyna dopuszczona postać skrótu IP podanego przez wołającego (HMAC-SHA-256 hex).
+const IP_HASH = /^[0-9a-f]{64}$/;
+
 // Wartość licznika, którą sami zapisujemy: liczba dziesiętna bez znaku i zer wiodących.
 const COUNTER_VALUE = /^(?:0|[1-9][0-9]{0,14})$/;
 
@@ -142,7 +147,13 @@ export async function gateLimits(
   if (!kv) return deny(name, 503, 'licznik: brak magazynu KV', busy);
   const sol = hmacSecret(limits.ipSalt);
   if (sol === null) return deny(name, 503, 'brak soli skrótu IP', busy);
-  const ipKey = `gate:${name}:ip:${limits.ipHash ?? (await ipSkrot(sol, clientIp(request)))}`;
+  // Jeden odczyt `limits.ipHash` (W13 z werdyktu MIX-2591): sprawdzana wartość = wartość w kluczu.
+  const podany: unknown = limits.ipHash;
+  let skrot: string;
+  if (podany === undefined) skrot = await ipSkrot(sol, clientIp(request));
+  else if (typeof podany === 'string' && IP_HASH.test(podany)) skrot = podany;
+  else return deny(name, 503, 'nieprawidłowy skrót IP', busy);
+  const ipKey = `gate:${name}:ip:${skrot}`;
   const dayKey = `gate:${name}:day:${now.toISOString().slice(0, 10)}`;
   try {
     if (!(await strictBump(kv, ipKey, limits.ipLimit, limits.ipWindowSec))) {
