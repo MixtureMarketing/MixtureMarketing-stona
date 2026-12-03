@@ -3,6 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   CENA_PLACES_USD,
+  zapiszZapytaniaPlaces,
   DOBA_MS,
   KLUCZE_ZDARZENIA,
   cyklZdrowia,
@@ -191,6 +192,48 @@ describe('Z11 — retencja', () => {
       dzien: string;
     }[];
     expect(zostaly.map((r) => r.dzien)).toEqual([d11]);
+  });
+});
+
+describe('MIX-2586 K2 — koszt zapytań Z13 (audyt_zdrowie_places)', () => {
+  const bazaZ13 = () => d1Sqlite(['0012_audyt_zdrowie.sql', '0013_audyt_zdrowie_places.sql']);
+
+  it('zwinięcie doby: Z13 dodaje się do places_wywolania i kosztu, bez zmiany przebiegów i p95', async () => {
+    const b = bazaZ13();
+    const db = D1(b);
+    const dzien = dzienUtc(TERAZ - DOBA_MS);
+    const od = Date.parse(`${dzien}T00:00:00.000Z`);
+    await zapiszZdarzenie(
+      db,
+      zd({ ts: od + 10, czas_ms: 900, psi_wywolania: 1, places_wywolania: 1 }),
+    );
+    expect(await zapiszZapytaniaPlaces(db, od + 20, 3)).toBe(true);
+    expect(await zapiszZapytaniaPlaces(db, od + DOBA_MS + 5, 2)).toBe(true); // następna doba
+    expect(await zapiszZapytaniaPlaces(db, od + 30, 0)).toBe(false); // 0 zapytań = brak wiersza
+    const z = await zwinDzien(db, dzien, TERAZ);
+    expect(z.places_wywolania).toBe(4);
+    expect(z.koszt_usd).toBeCloseTo(4 * CENA_PLACES_USD, 6);
+    expect(z.przebiegi).toBe(1);
+    expect(z.p95_ms).toBe(900);
+  });
+
+  it('retencja: wiersz Z13 sprzed 31 dni znika, sprzed 29 zostaje', async () => {
+    const b = bazaZ13();
+    const db = D1(b);
+    await zapiszZapytaniaPlaces(db, TERAZ - 29 * DOBA_MS, 1);
+    await zapiszZapytaniaPlaces(db, TERAZ - 31 * DOBA_MS, 2);
+    await retencjaZdrowia(db, TERAZ);
+    const zostaly = b.db.prepare('SELECT zapytania FROM audyt_zdrowie_places').all();
+    expect(zostaly).toEqual([{ zapytania: 1 }]);
+  });
+
+  it('bez migracji 0013: zwinięcie i retencja działają (Z13 = 0), zapis zwraca false', async () => {
+    const b = baza();
+    const db = D1(b);
+    expect(await zapiszZapytaniaPlaces(db, TERAZ, 3)).toBe(false);
+    const z = await zwinDzien(db, dzienUtc(TERAZ - DOBA_MS), TERAZ);
+    expect(z.places_wywolania).toBe(0);
+    await expect(retencjaZdrowia(db, TERAZ)).resolves.toBeTruthy();
   });
 });
 

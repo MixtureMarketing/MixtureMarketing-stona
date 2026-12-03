@@ -13,6 +13,10 @@
 // reguła i element) = NOWE = błąd. Te same w obu nogach = ZASTANE (wypisane, bez błędu).
 // Wynik: PNG i axe.json w tests/__pomiary__/z15/; rc 1 przy jakimkolwiek błędzie.
 // `--base64` dopisuje pliki na stdout między znacznikami (bieg zdalny: pliki nie wracają, log tak).
+// MIX-2585 (K5, uwaga 4 weryfikatora MIX-2579): axe na WSZYSTKICH 16 stronach z pasem T15 (było 4
+// z 16); przy włączonej fladze 0 serious/critical na każdej z nich (390 i 1440 px), nie tylko
+// „0 nowych”. Nakładka react-scan nie istnieje: moduł podmieniony atrapą
+// (scripts/react-scan-atrapa.mjs), a obecność `#react-scan-root` w którymkolwiek stanie = błąd.
 // Wymaga Chromium dla playwright-core (jak scripts/zrzuty-z9.mjs). Uruchamiać przez bieg_testow.py.
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
@@ -24,7 +28,26 @@ const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const OUT = path.join(ROOT, 'tests/__pomiary__/z15');
 const T15 = 'Sprawdź swoją stronę w minutę';
-const STRONY = ['/', '/marketing/seo/', '/web-development/', '/design/branding/'];
+/** 16 stron usług z pasem T15 (MIX-2579, ta sama lista co tests/components/audytWejscieZ15Strony). */
+const STRONY_USLUG = [
+  '/web-development/',
+  '/web-development/ecommerce/',
+  '/web-development/landing-page/',
+  '/web-development/corporate/',
+  '/web-development/custom-app/',
+  '/web-development/systemy-ai-aplikacje/',
+  '/marketing/',
+  '/marketing/google-ads/',
+  '/marketing/meta-ads/',
+  '/marketing/seo/',
+  '/marketing/analytics/',
+  '/design/',
+  '/design/branding/',
+  '/design/ui-ux/',
+  '/design/print/',
+  '/design/visual-audit/',
+];
+const STRONY = ['/', ...STRONY_USLUG];
 const BASE64 = process.argv.includes('--base64');
 const axeZrodlo = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 
@@ -46,6 +69,7 @@ async function serwer(flaga) {
     configFile: path.join(ROOT, 'vite.config.ts'),
     logLevel: 'error',
     server: { host: '127.0.0.1', port: 0, strictPort: false, proxy: {} },
+    resolve: { alias: { 'react-scan': path.join(ROOT, 'scripts/react-scan-atrapa.mjs') } },
   });
   await s.listen();
   return { s, baza: s.resolvedUrls.local[0].replace(/\/$/, '') };
@@ -68,17 +92,41 @@ async function otworz(browser, baza, adres, w) {
   await page.goto(`${baza}${adres}`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('header nav', { timeout: 60_000 });
   await page.waitForTimeout(1500);
+  if (await nakladkaDev(page)) blad(`${adres} ${w}px: nakladka react-scan obecna`);
   return { page, bledy };
 }
 
+/** Nakładka deweloperska react-scan w DOM (powinno być false: moduł podmieniony atrapą). */
+async function nakladkaDev(page) {
+  return page.evaluate(() =>
+    Boolean(document.querySelector('#react-scan-root, [id^="react-scan"]')),
+  );
+}
+
+/** Zrzut tylko bez nakładki react-scan (MIX-2585 K5): jest = błąd, plik i tak powstaje do wglądu. */
 async function bezNakladkiDev(page) {
-  await page.evaluate(() => document.getElementById('react-scan-root')?.remove());
-  await page.waitForTimeout(200);
+  if (await nakladkaDev(page)) blad('nakladka react-scan obecna przed zrzutem');
 }
 
 async function otworzMenu(page) {
   await page.click('button[aria-controls="mobile-menu"]');
   await page.waitForTimeout(900);
+  // MIX-2585: pomiar dopiero po końcu animacji wejścia (pozycje menu mają transitionDelay do
+  // kilkuset ms; axe w trakcie przejścia opacity raz widział kontrast, raz nie — obie nogi różne).
+  // Tylko animacje skończone (pulsowanie itp. ma iterations = Infinity i nigdy się nie kończy),
+  // z limitem 5 s na wszelki wypadek.
+  await page.evaluate(() =>
+    Promise.race([
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+          .map((a) => a.finished.catch(() => undefined)),
+      ),
+      new Promise((r) => setTimeout(r, 5000)),
+    ]),
+  );
+  await page.waitForTimeout(300);
 }
 
 /** Przewinięcie całej strony krokami (LazyHydrate whenVisible), axe bez powrotu na górę. */
@@ -167,6 +215,9 @@ async function noga(browser, baza, wlaczona) {
       if (oczekWidoczne !== null && naglowekWidoczne !== oczekWidoczne)
         blad(`${klucz(st)}: widocznych T15 w nagłówku = ${naglowekWidoczne}`);
       if (st.adres !== '/' && pasy < 1) blad(`${klucz(st)}: brak pasa T15`);
+      // MIX-2585 (K5): strony usług z pasem — zero serious/critical (zastane też liczą się tu).
+      if (STRONY_USLUG.includes(st.adres) && a.powazne.length)
+        blad(`${klucz(st)}: axe serious/critical przy wlaczonej fladze = ${a.powazne.join(' ; ')}`);
     } else if (wejscia || tekstNaStronie) {
       blad(`flaga wylaczona, ${klucz(st)}: przycisk obecny`);
     }
@@ -274,6 +325,11 @@ for (const st of STANY) {
 }
 writeFileSync(path.join(OUT, 'axe.json'), JSON.stringify(zestawienie, null, 2) + '\n');
 pliki.push(path.join(OUT, 'axe.json'));
+const uslugiWl = STANY.filter((st) => STRONY_USLUG.includes(st.adres));
+const powazneUslugi = uslugiWl.reduce((n, st) => n + wl[klucz(st)].powazne.length, 0);
+console.log(
+  `AXE16 strony=${new Set(uslugiWl.map((st) => st.adres)).size} stany=${uslugiWl.length} serious_critical_wlaczona=${powazneUslugi}`,
+);
 console.log(`POMIARY stany=${STANY.length} zle=${zle}`);
 if (BASE64) {
   for (const p of pliki) {

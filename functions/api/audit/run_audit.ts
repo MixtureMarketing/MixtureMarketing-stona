@@ -458,6 +458,9 @@ async function zmierz(a: PomiarArgs, krok?: Krok): Promise<Pomiar> {
   const psiFail: PsiFail = {};
   const psiStart = Date.now();
   const mapySzukane = !!(placeId || (companyName && companyName.trim()));
+  // MIX-2586 (K1, R1 dosłownie): strumień Z7 przy wyłączonym AUDIT_PLACES = bez kroku `maps`
+  // (brak linii) i 0 żądań do Places. Droga JSON (stary kreator) bez zmian.
+  const mapy = !krok || placesWlaczone(env);
   const [scrapeRes, psiRes, placesRes] = await Promise.allSettled([
     sledzKrok(
       krok,
@@ -472,9 +475,11 @@ async function zmierz(a: PomiarArgs, krok?: Krok): Promise<Pomiar> {
       }),
       (v) => (v?.lighthouseResult ? 'ok' : 'error'),
     ),
-    sledzKrok(krok, 'maps', reputacjaWBudzecie(env, placeId, companyName, stan), () =>
-      mapySzukane ? 'ok' : 'skipped',
-    ),
+    mapy
+      ? sledzKrok(krok, 'maps', reputacjaWBudzecie(env, placeId, companyName, stan), () =>
+          mapySzukane ? 'ok' : 'skipped',
+        )
+      : Promise.resolve(null),
   ]);
   // Z11: wynik przebiegu z PSI (cache przy awarii PSI nie zmienia błędu PSI).
   stan.psi = psiFail.proby ?? 0;
@@ -669,7 +674,9 @@ const errText = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` 
  * MIX-2532 (Z13, A15): przy włączonym `AUDIT_PLACES` zapytanie o ocenę badanej firmy zużywa
  * 1 z dziennego budżetu Places (wspólnego z „Gdzie jesteś w Google”, spec sekcja 7). Budżet
  * wyczerpany albo licznik nieczytelny = brak zapytania i reputacja „niedostępna” (wynik częściowy).
- * Przełącznik wyłączony = zachowanie sprzed Z13 (bez licznika).
+ * Przełącznik wyłączony = zachowanie sprzed Z13 (bez licznika). MIX-2586: licznik w D1
+ * (`rate_counters`, atomowo); na strumieniu przy wyłączonym przełączniku `zmierz` w ogóle tu
+ * nie wchodzi (K1).
  * MIX-2532 r2: jedna droga dla JSON i strumienia Z7 (`zmierz`, krok `maps`); odmowa budżetu =
  * linia kroku `maps` ze statusem `error` i 0 żądań do Places. `stan` = licznik Z11.
  */
@@ -682,7 +689,7 @@ export async function reputacjaWBudzecie(
   const zapyta = !!env.GOOGLE_BACKEND_KEY && (!!placeId || !!companyName?.trim());
   if (placesWlaczone(env) && zapyta) {
     const budzet = envInt(env.AUDIT_PLACES_DAILY_BUDGET, PLACES_DZIENNY_BUDZET);
-    if (!(await zarezerwujBudzet(env.CACHE, 1, budzet))) {
+    if (!(await zarezerwujBudzet(env.DB, 1, budzet))) {
       throw new Error('places: dzienny budżet');
     }
   }
