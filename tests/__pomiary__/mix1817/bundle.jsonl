@@ -1,0 +1,4 @@
+{"label":"int-off","entry_js":4,"entry_gzip":147866,"entry_raw":450614,"page_js":8,"page_gzip":24949,"page_raw":65853,"page_load_gzip":172815,"calc_js":234,"calc_gzip":1137027,"calc_raw":3417267,"total_gzip":1284893,"total_raw":3867881}
+{"label":"int-on","entry_js":4,"entry_gzip":147860,"entry_raw":450614,"page_js":8,"page_gzip":24951,"page_raw":65821,"page_load_gzip":172811,"calc_js":234,"calc_gzip":1137137,"calc_raw":3417235,"total_gzip":1284997,"total_raw":3867849}
+{"label":"main-off","entry_js":4,"entry_gzip":147748,"entry_raw":450411,"page_js":8,"page_gzip":24906,"page_raw":65741,"page_load_gzip":172654,"calc_js":232,"calc_gzip":1129987,"calc_raw":3397049,"total_gzip":1277735,"total_raw":3847460}
+{"label":"main-on","entry_js":4,"entry_gzip":147757,"entry_raw":450411,"page_js":8,"page_gzip":24903,"page_raw":65709,"page_load_gzip":172660,"calc_js":232,"calc_gzip":1129718,"calc_raw":3397017,"total_gzip":1277475,"total_raw":3847428}

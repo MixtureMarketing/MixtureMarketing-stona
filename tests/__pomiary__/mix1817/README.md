@@ -1,0 +1,22 @@
+# MIX-2554 — pomiary przygotowania odbioru MIX-1817 (konfigurator wyceny Z12)
+
+Pomiar na Preview: `https://dev.mixturemarketing-stona.pages.dev`, 3.12 16:12 (kod Preview 5244f78, przyrząd b3b6d19),
+bieg L-SYS `bash scripts/measure-mix1817.sh` przez `ciezki-bieg` (etykieta mix-2554-pomiar-r2, rc 0).
+
+- `bundle.jsonl` — K2, rozmiar JS (gzip -9, bajty) z manifestu Vite (`scripts/measure-mix1817-bundle.sh`):
+  `main-*` = b932d92, `int-*` = integracja + zmiany tej karty (bez zmian w kodzie strony). `-off` = przełączniki
+  VITE_MM_* niezdefiniowane, `-on` = 8 przełączników konfiguratora = 1. `page_load_gzip` = wejście + statyczne
+  domknięcie `components/pages/WycenaCalculator.tsx`; `total_gzip` = z importami dynamicznymi.
+  Para porównania K2: **int-on vs main-off** (konfigurator włączony wobec `main` bez niego) — najgorsza para:
+  `total_gzip` 1284997 − 1277475 = +7522 B; `page_load_gzip` 172811 − 172654 = +157 B (próg ≤ 10 kB).
+- `lighthouse.tsv` — K2, Lighthouse 13.6.0 ×3 mobile na `/wycena/`: wynik, TBT, LCP, FCP, CLS, JS na bieg + mediana.
+- `e2e/` — K1 i K3, lejek `wycena` (komputer + telefon) z `--wyslij-testowo`:
+  `report.md` i `results.json` (18 sprawdzeń), `wycena-wysylka-{desktop,mobile}.json` (status POST public-quote,
+  nagłówek testowy Turnstile, nagłówek wyniku, `frameMs` i długie zadania po kliknięciu „Wyślij i umów rozmowę”),
+  `wycena-posty-{desktop,mobile}.json`, `shots/` (zrzut ostrzeżenia telefonu, krok 03).
+- Poza repo (rozmiar albo dane logowania): ślady wydajności `trace-wycena-*.json` (25 MB) i surowe raporty
+  Lighthouse z 16:12 — `/dane/mixture/karta-tmp/p7/mix2554-pomiar-1203-r2/` na serwerze. Surowe raporty Lighthouse
+  zawierały ciasteczko sesji Access, dlatego od r3 skrypt zapisuje je tylko poza repo (`$MIX1817_SUROWE`), a do
+  tego katalogu trafiają kopie oczyszczone `lighthouse-{1,2,3}.json` (`scripts/measure-mix1817-clean.mjs`).
+- Strażnik: `tests/scripts/pomiarySekrety.test.ts` — każdy plik w `tests/__pomiary__/` bez ciasteczka i nagłówków
+  Access oraz bez napisu w kształcie JWT.

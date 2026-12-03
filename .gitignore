@@ -72,3 +72,9 @@ debug.log
 
 # Cloudflare wrangler local state
 .wrangler/
+
+# MIX-2554: Chrome pobrany przez scripts/resolve-chrome.mjs (Lighthouse)
+/.cache/chrome/
+
+# MIX-2554 r3: ślady wydajności e2e (dziesiątki MB) nie trafiają do repo
+tests/__pomiary__/**/trace-*.json

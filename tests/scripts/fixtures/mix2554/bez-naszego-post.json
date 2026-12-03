@@ -1,0 +1,9 @@
+{
+  "zrodlo": "Jak zielona.json, bez POST public-quote (wysyłka leada nie poszła).",
+  "posts": [
+    { "method": "POST", "url": "https://dev.mixturemarketing-stona.pages.dev/api/estimation/public-preview", "verdict": "allow-post" },
+    { "method": "POST", "url": "https://calendar-pa.clients6.google.com/$rpc/google.internal.calendar.v1.AppointmentBookingService/GetAppointmentServiceDefinition?%24httpHe", "verdict": "abort" },
+    { "method": "POST", "url": "https://calendar-pa.clients6.google.com/$rpc/google.internal.calendar.v1.AppointmentBookingService/ListAvailableSlots?%24httpHeaders=X-Goog-", "verdict": "abort" },
+    { "method": "POST", "url": "https://calendar.google.com/calendar/_/CalendarWebAppSlots/jserror?script=https%3A%2F%2Fcalendar.google.com%2Fcalendar%2Fappointments%2Fsche", "verdict": "abort" }
+  ]
+}
