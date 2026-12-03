@@ -137,3 +137,21 @@ describe('isCalendarRpc / classifyPost', () => {
     ['::', DEV, 'other'],
   ])('%s (baza %s) → %s', (u, b, exp) => expect(classifyPost(u, b)).toBe(exp));
 });
+
+// Klej w scripts/e2e-cta-prod.mjs (bieg na żywo tylko na Preview przez L-SYS): kontrakt źródła.
+describe('e2e-cta-prod.mjs: użycie oceny wysyłki', () => {
+  const src = fs.readFileSync(path.resolve(__dirname, '../../scripts/e2e-cta-prod.mjs'), 'utf8');
+  it('ownAborted odfiltrowuje kalendarz Google i jest używany w walidacjach i ostrzeżeniu', () => {
+    expect(src).toContain('return s.abortedNonGet.filter((e) => !isCalendarRpc(');
+    expect(src.match(/const own = ownAborted\(s\);/g)).toHaveLength(3);
+    expect(src).toContain('if (own.length && !opts.expectAborts)');
+    expect(src).not.toContain('if (s.abortedNonGet.length || s.quotePosts.length)');
+  });
+  it('krok końcowy: ocena z zapisu żądań, czerwony gdy nie ok', () => {
+    expect(src).toContain('const r = evaluateSubmission(s.posts, BASE);');
+    expect(src).toContain('if (!r.ok) throw new StepFail(r.reason);');
+    expect(src).toContain(
+      'session.posts.push({ method: req.method(), url: req.url().slice(0, 300), verdict: v });',
+    );
+  });
+});
