@@ -25,6 +25,231 @@
     "zastane": []
   },
   {
+    "stan": "/web-development/ 390px",
+    "wlaczona": {
+      "wejscia": 8,
+      "naglowekWidoczne": 0,
+      "pasy": 3,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/web-development/ecommerce/ 390px",
+    "wlaczona": {
+      "wejscia": 8,
+      "naglowekWidoczne": 0,
+      "pasy": 3,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/web-development/landing-page/ 390px",
+    "wlaczona": {
+      "wejscia": 4,
+      "naglowekWidoczne": 0,
+      "pasy": 1,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/web-development/corporate/ 390px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 0,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/web-development/custom-app/ 390px",
+    "wlaczona": {
+      "wejscia": 8,
+      "naglowekWidoczne": 0,
+      "pasy": 3,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/web-development/systemy-ai-aplikacje/ 390px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 0,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/marketing/ 390px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 0,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/marketing/google-ads/ 390px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 0,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/marketing/meta-ads/ 390px",
+    "wlaczona": {
+      "wejscia": 4,
+      "naglowekWidoczne": 0,
+      "pasy": 1,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
     "stan": "/marketing/seo/ 390px",
     "wlaczona": {
       "wejscia": 8,
@@ -50,11 +275,36 @@
     "zastane": []
   },
   {
-    "stan": "/web-development/ 390px",
+    "stan": "/marketing/analytics/ 390px",
     "wlaczona": {
-      "wejscia": 8,
+      "wejscia": 4,
       "naglowekWidoczne": 0,
-      "pasy": 3,
+      "pasy": 1,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/design/ 390px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 0,
+      "pasy": 2,
       "przykryte": [],
       "tekstNaStronie": true,
       "powazne": [],
@@ -100,11 +350,11 @@
     "zastane": []
   },
   {
-    "stan": "/ 1440px",
+    "stan": "/design/ui-ux/ 390px",
     "wlaczona": {
-      "wejscia": 2,
-      "naglowekWidoczne": 1,
-      "pasy": 0,
+      "wejscia": 6,
+      "naglowekWidoczne": 0,
+      "pasy": 2,
       "przykryte": [],
       "tekstNaStronie": true,
       "powazne": [],
@@ -125,11 +375,61 @@
     "zastane": []
   },
   {
-    "stan": "/marketing/seo/ 1440px",
+    "stan": "/design/print/ 390px",
     "wlaczona": {
-      "wejscia": 8,
+      "wejscia": 6,
+      "naglowekWidoczne": 0,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/design/visual-audit/ 390px",
+    "wlaczona": {
+      "wejscia": 4,
+      "naglowekWidoczne": 0,
+      "pasy": 1,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/ 1440px",
+    "wlaczona": {
+      "wejscia": 2,
       "naglowekWidoczne": 1,
-      "pasy": 3,
+      "pasy": 0,
       "przykryte": [],
       "tekstNaStronie": true,
       "powazne": [],
@@ -175,11 +475,361 @@
     "zastane": []
   },
   {
+    "stan": "/web-development/ecommerce/ 1440px",
+    "wlaczona": {
+      "wejscia": 8,
+      "naglowekWidoczne": 1,
+      "pasy": 3,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/web-development/landing-page/ 1440px",
+    "wlaczona": {
+      "wejscia": 4,
+      "naglowekWidoczne": 1,
+      "pasy": 1,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/web-development/corporate/ 1440px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 1,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/web-development/custom-app/ 1440px",
+    "wlaczona": {
+      "wejscia": 8,
+      "naglowekWidoczne": 1,
+      "pasy": 3,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/web-development/systemy-ai-aplikacje/ 1440px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 1,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/marketing/ 1440px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 1,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/marketing/google-ads/ 1440px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 1,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/marketing/meta-ads/ 1440px",
+    "wlaczona": {
+      "wejscia": 4,
+      "naglowekWidoczne": 1,
+      "pasy": 1,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/marketing/seo/ 1440px",
+    "wlaczona": {
+      "wejscia": 8,
+      "naglowekWidoczne": 1,
+      "pasy": 3,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/marketing/analytics/ 1440px",
+    "wlaczona": {
+      "wejscia": 4,
+      "naglowekWidoczne": 1,
+      "pasy": 1,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/design/ 1440px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 1,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
     "stan": "/design/branding/ 1440px",
     "wlaczona": {
       "wejscia": 6,
       "naglowekWidoczne": 1,
       "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/design/ui-ux/ 1440px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 1,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/design/print/ 1440px",
+    "wlaczona": {
+      "wejscia": 6,
+      "naglowekWidoczne": 1,
+      "pasy": 2,
+      "przykryte": [],
+      "tekstNaStronie": true,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "wylaczona": {
+      "wejscia": 0,
+      "naglowekWidoczne": 0,
+      "pasy": 0,
+      "przykryte": [],
+      "tekstNaStronie": false,
+      "powazne": [],
+      "inne": [],
+      "bledy": []
+    },
+    "nowe": [],
+    "zastane": []
+  },
+  {
+    "stan": "/design/visual-audit/ 1440px",
+    "wlaczona": {
+      "wejscia": 4,
+      "naglowekWidoczne": 1,
+      "pasy": 1,
       "przykryte": [],
       "tekstNaStronie": true,
       "powazne": [],

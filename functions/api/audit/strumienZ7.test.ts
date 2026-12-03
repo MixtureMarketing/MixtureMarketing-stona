@@ -499,6 +499,9 @@ describe('Z7: porażka w strumieniu = linia błędu, bez zmyślonych liczb', () 
       stale: true,
     });
     expect(String(k.notice)).toContain('pomiar na żywo nie zdążył');
+    // MIX-2585 (K2, uwaga 2 weryfikatora MIX-2578): dokładny tekst notice na ścieżce strumienia
+    // (generated_at 10:00Z = 11:00 czasu Warszawy).
+    expect(k.notice).toBe('Wynik z 29.11.2026, 11:00, pomiar na żywo nie zdążył.');
     expect((k.data as { client: { total_score: number } }).client.total_score).toBe(66);
     // MIX-2578: dokładne pola linii cache_stale (uwaga 2 weryfikatora MIX-2550 r1).
     expect(Object.keys(k).sort()).toEqual(KLUCZE_WYNIKU_STALE);
@@ -559,9 +562,16 @@ describe('Z7: porażka w strumieniu = linia błędu, bez zmyślonych liczb', () 
     const kv = createFakeKV();
     // Zapis szczegółów rzuca synchronicznie poza obsługą fail-open (symulacja błędu kodu).
     const crypto0 = globalThis.crypto;
+    // MIX-2585 (K1, uwaga 1 weryfikatora MIX-2578): generator zwraca stały wartownik, więc
+    // request_id musi być DOKŁADNIE nim (nie tylko „wyglądać jak UUID”) — zabija V1/V8/W5*.
+    const WARTOWNIK = '3f2a9c1e-7b4d-4e8a-9f06-5c1d2e3a4b5c';
+    let wywolaniaUuid = 0;
     vi.stubGlobal('crypto', {
       subtle: crypto0.subtle,
-      randomUUID: () => crypto0.randomUUID(),
+      randomUUID: () => {
+        wywolaniaUuid++;
+        return WARTOWNIK;
+      },
       getRandomValues: () => {
         throw new Error(`awaria CSPRNG ${MARKER}`);
       },
@@ -581,10 +591,10 @@ describe('Z7: porażka w strumieniu = linia błędu, bez zmyślonych liczb', () 
     // MIX-2578 (W5): wartość request_id w formacie generatora (UUID v4), nie zakodowany tekst
     // wyjątku; kod w komunikacie = początek tego samego identyfikatora.
     expect(k.request_id).toMatch(REQUEST_ID_RE);
+    expect(wywolaniaUuid).toBe(1);
+    expect(k.request_id).toBe(WARTOWNIK);
     expect(k.error).toBe('server_error');
-    expect(k.message).toBe(
-      `${KOMUNIKAT_WYJATKU} (kod błędu: ${(k.request_id as string).slice(0, 8)})`,
-    );
+    expect(k.message).toBe(`${KOMUNIKAT_WYJATKU} (kod błędu: ${WARTOWNIK.slice(0, 8)})`);
     for (const kodowanie of [btoa(`awaria CSPRNG ${MARKER}`), btoa(MARKER).slice(0, 12)]) {
       expect(cialo).not.toContain(kodowanie);
     }
