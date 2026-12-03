@@ -72,6 +72,19 @@ describe('resolveChrome: kolejność', () => {
       '@puppeteer/browsers install chrome@stable (Could not find Chrome (ver. 1))',
     );
   });
+  it('instalacja zwraca ścieżkę bez pliku wykonywalnego → systemowy', async () => {
+    const r = await resolveChrome({
+      env: { PATH: '/usr/bin' },
+      isExec: (p: string) => p === '/usr/bin/google-chrome',
+      puppeteerPath: nic,
+      install: () => '/repo/.cache/chrome/zepsuty/chrome',
+    });
+    expect(r.path).toBe('/usr/bin/google-chrome');
+    expect(r.source).toBe('system');
+    expect(r.tried[2]).toBe(
+      '@puppeteer/browsers install chrome@stable (/repo/.cache/chrome/zepsuty/chrome)',
+    );
+  });
   it('nic nie znalezione → path null i pełna lista prób', async () => {
     const r = await resolveChrome({
       env: { CHROME_PATH: ' ', PATH: '/usr/bin' },

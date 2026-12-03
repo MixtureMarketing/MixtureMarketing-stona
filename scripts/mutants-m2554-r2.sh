@@ -2,6 +2,7 @@
 # MIX-2554 r2: mutanty przyrządu (wybór Chrome R2-1, ocena wysyłki leada R2-2).
 # Każdy mutant zmienia JEDEN plik, puszcza testy celowane i przywraca dokładnie ten plik.
 #   bash scripts/mutants-m2554-r2.sh <katalog-wynikow>
+# measure-mix1817.sh celowo poza listą (odwołanie do $HOME/bin wymusza serwer; kontrakt w chromeResolver.test.ts).
 # Wynik: <katalog>/mutanty.tsv. rc 0 = każdy mutant zabity. Bez sieci (testy CLI z CHROME_RESOLVE_ZRODLA).
 set -u
 OUT="${1:?katalog wynikow}"
@@ -20,7 +21,6 @@ R=scripts/lib/chromeResolver.mjs
 C=scripts/resolve-chrome.mjs
 G=scripts/lib/wycenaSubmitGuard.mjs
 E=scripts/e2e-cta-prod.mjs
-M=scripts/measure-mix1817.sh
 
 while IFS='~' read -r id file from to; do
   [ -z "$id" ] && continue
@@ -60,7 +60,6 @@ G10-pierwsza-proba~$G~subs[subs.length - 1]~subs[0]
 E1-ostrzezenie-z-kalendarzem~$E~if (own.length && !opts.expectAborts)~if (s.abortedNonGet.length && !opts.expectAborts)
 E2-krok-zawsze-zielony~$E~if (!r.ok) throw new StepFail(r.reason);~
 E3-filtr-odwrocony~$E~return s.abortedNonGet.filter((e) => !isCalendarRpc(~return s.abortedNonGet.filter((e) => isCalendarRpc(
-M1-bez-przerwania~$M~CHROME_PATH="\$(node scripts/resolve-chrome.mjs)" || {~CHROME_PATH="\$(node scripts/resolve-chrome.mjs)" || true || {
 EOF
 
 echo "PRZEZYLO=$survivors" | tee -a "$OUT/mutanty.tsv"
