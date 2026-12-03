@@ -13,6 +13,9 @@
 //      nie liczy sie do minimum pliku Chrome). Mniej = czerwono z nazwa pliku i obiema liczbami. Plik z allowlisty
 //      bez minimum w tabeli = czerwono (fail-closed). Lapie plik straznika okrojony do 1 trywialnego testu,
 //      skasowana polowe testow i testy zamienione na it.todo.
+//   7. (MIX-2727, uwaga 3 werdyktu MIX-2453) bez cichego zapasu: wiecej niz minimum + ZAPAS_MINIMUM zaliczonych
+//      testow w pliku = czerwono z linia "podnies minimum". Dopisane testy straznika trzeba przypiac w tabeli,
+//      inaczej powstaje zapas, ktory pozwala je potem po cichu skasowac.
 // Czyste funkcje; CLI: scripts/vitest-prog.mjs. Testy: tests/scripts/vitestProg.test.ts.
 
 /** Tytul testu prawdziwego Chrome (pelna nazwa = opis describe + tytul it). */
@@ -34,9 +37,12 @@ export const WYMAGANE_PLIKI = Object.freeze([
  */
 export const MIN_TESTOW = Object.freeze({
   'tests/scripts/testyZawsze.test.ts': 33,
-  'tests/scripts/vitestProg.test.ts': 43,
+  'tests/scripts/vitestProg.test.ts': 50,
   [CHROME_TEST_FILE]: 76,
 });
+
+/** MIX-2727: najwiekszy dozwolony nadmiar zaliczonych testow ponad minimum pliku (wiecej = "podnies minimum"). */
+export const ZAPAS_MINIMUM = 5;
 
 /**
  * Bledy wymaganych plikow (pusta lista = dobrze). root: katalog, z ktorego biegl vitest (sciezki w raporcie sa
@@ -79,6 +85,10 @@ export function bledyWymaganychPlikow(report, root, minima = MIN_TESTOW) {
       bledy.push(`WYMAGANY PLIK: ${wym} nie ma minimum testow w MIN_TESTOW (fail-closed)`);
     } else if (doMinimum < min) {
       bledy.push(`MINIMUM TESTOW: ${wym} ma ${doMinimum} zaliczonych testow < minimum ${min}`);
+    } else if (doMinimum > min + ZAPAS_MINIMUM) {
+      bledy.push(
+        `MINIMUM TESTOW: ${wym} ma ${doMinimum} zaliczonych testow > minimum ${min} + ${ZAPAS_MINIMUM}: podnies minimum w MIN_TESTOW do ${doMinimum}`,
+      );
     }
     for (const a of testy) {
       if (a?.status === 'passed') continue;

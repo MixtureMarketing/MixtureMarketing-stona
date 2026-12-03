@@ -91,7 +91,7 @@ import {
   wynikOgolny,
   zapiszSzczegoly,
 } from './_szczegolyAudytu';
-import { PLACES_DZIENNY_BUDZET, placesWlaczone, zarezerwujBudzet } from './_gdzieWGoogle';
+import { budzetPlacesZEnv, placesWlaczone, zarezerwujBudzet } from './_gdzieWGoogle';
 
 export {
   PSI_DIAG_KEY,
@@ -688,7 +688,7 @@ export async function reputacjaWBudzecie(
 ): Promise<any> {
   const zapyta = !!env.GOOGLE_BACKEND_KEY && (!!placeId || !!companyName?.trim());
   if (placesWlaczone(env) && zapyta) {
-    const budzet = envInt(env.AUDIT_PLACES_DAILY_BUDGET, PLACES_DZIENNY_BUDZET);
+    const budzet = budzetPlacesZEnv(env.AUDIT_PLACES_DAILY_BUDGET);
     if (!(await zarezerwujBudzet(env.DB, 1, budzet))) {
       throw new Error('places: dzienny budżet');
     }

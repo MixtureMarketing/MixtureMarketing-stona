@@ -19,7 +19,7 @@
  * 7. MIX-2586 (K2): liczba wysłanych zapytań trafia do zdrowia Z11 (koszt Places), fail-open.
  */
 import {
-  PLACES_DZIENNY_BUDZET,
+  budzetPlacesZEnv,
   ZRODLO_PLACES,
   gdzieWGoogle,
   placesWlaczone,
@@ -28,7 +28,6 @@ import {
   zwolnijSprawdzenie,
 } from './_gdzieWGoogle';
 import { audytNaZywoWlaczony, kluczSzczegolow, poprawnyIdAudytu } from './_szczegolyAudytu';
-import { envInt } from '../_shared/publicGate';
 import { zapiszZapytaniaPlaces } from './_zdrowie';
 
 export { PREFIKS_UZYCIA } from './_gdzieWGoogle';
@@ -39,7 +38,7 @@ interface Env {
   AUDIT_NA_ZYWO?: string;
   /** Sekret CF Pages: klucz Places API (tylko serwer). */
   GOOGLE_PLACES_KEY?: string;
-  /** A15: dzienny budżet zapytań Places (domyślnie PLACES_DZIENNY_BUDZET). */
+  /** A15: dzienny budżet zapytań Places (domyślnie 300; „0” = 0; zła wartość = 0, MIX-2727). */
   AUDIT_PLACES_DAILY_BUDGET?: string;
   CACHE: KVNamespace;
   /** D1: `rate_counters` (budżet, jedno sprawdzenie) i `audyt_zdrowie_places` (koszt Z11). */
@@ -99,7 +98,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       kv,
       db,
       klucz,
-      budzet: envInt(env.AUDIT_PLACES_DAILY_BUDGET, PLACES_DZIENNY_BUDZET),
+      budzet: budzetPlacesZEnv(env.AUDIT_PLACES_DAILY_BUDGET),
       fetchImpl: (u, i) => fetch(u, i),
     });
     if (!wynik.ok) {
