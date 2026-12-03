@@ -5,6 +5,7 @@ import { displayHost } from '../displayHost';
 import type { KrokAudytu, KrokAudytuId } from '../../../../services/auditService';
 import { E2, ETYKIETY_KROKOW, licznikSekund, statusKroku } from '../audytTeksty';
 import { PROG_T6_S } from '../audytNaZywo';
+import { isAudytPlacesEnabled } from '../../../../config/flags';
 
 /**
  * MIX-2449 (Z7) + MIX-2553 (Z9), spec MIX-1315 E2: pomiar na żywo za flagą VITE_MM_AUDYT_NA_ZYWO.
@@ -16,6 +17,17 @@ import { PROG_T6_S } from '../audytNaZywo';
  */
 
 const KOLEJNOSC: readonly KrokAudytuId[] = ['pre_psi', 'html', 'psi', 'score', 'maps'];
+
+/**
+ * MIX-2586 (K1): przy wyłączonym Places serwer nie wysyła kroku `maps` (0 zapytań), więc lista
+ * i pasek go nie czekają; linia `maps` ze strumienia i tak się pokaże (niezgodne przełączniki).
+ */
+export function krokiDoPokazania(
+  placesWlaczone: boolean,
+  gotowe: ReadonlySet<KrokAudytuId>,
+): readonly KrokAudytuId[] {
+  return KOLEJNOSC.filter((id) => id !== 'maps' || placesWlaczone || gotowe.has('maps'));
+}
 
 /** Pełne sekundy od zamontowania ekranu (licznik E2). */
 function useSekundyOdStartu(): number {
@@ -39,8 +51,9 @@ const AuditPostep: React.FC<AuditPostepProps> = ({ targetUrl, kroki }) => {
   // Pierwsza linia danego kroku wygrywa (powtórka ze strumienia nie dubluje wiersza).
   const ukonczone = kroki.filter((k, i) => kroki.findIndex((x) => x.step === k.step) === i);
   const gotowe = new Set(ukonczone.map((k) => k.step));
-  const oczekujace = KOLEJNOSC.filter((id) => !gotowe.has(id));
-  const procent = Math.round((ukonczone.length / KOLEJNOSC.length) * 100);
+  const kolejnosc = krokiDoPokazania(isAudytPlacesEnabled(), gotowe);
+  const oczekujace = kolejnosc.filter((id) => !gotowe.has(id));
+  const procent = Math.round((ukonczone.length / kolejnosc.length) * 100);
 
   return (
     <motion.div

@@ -17,7 +17,8 @@ import {
   PRIVACY_POLICY_CONTENT as CONTENT,
   RODO_KLAUZULA_CONTENT as RODO,
 } from '../../data/content';
-import { isRodoKlauzulaEnabled } from '../../config/flags';
+import { AUDYT_POLITYKA_DOPISEK as AUDYT } from '../../data/audytPolitykaDopisek';
+import { isAudytNaZywoEnabled, isRodoKlauzulaEnabled } from '../../config/flags';
 import { getPathBreadcrumbs } from '@/config/breadcrumbs';
 
 const PrivacyPolicy: React.FC = () => {
@@ -140,6 +141,39 @@ const PrivacyPolicy: React.FC = () => {
                   </li>
                 ))}
               </ol>
+            </section>
+          )}
+
+          {/* MIX-2590 (Z10): dopisek RODO o bezpłatnym audycie, za tym samym przełącznikiem co audyt
+              na żywo. Wyłączony = brak sekcji (DOM strony jak przed zmianą). */}
+          {isAudytNaZywoEnabled() && (
+            <section id={AUDYT.anchorId} data-testid="polityka-audyt-dopisek">
+              <h2 className="text-xl font-bold text-dark mb-4 flex items-center gap-2">
+                <Eye size={24} className="text-primary" /> {AUDYT.tytul}
+              </h2>
+              <p className="mb-6">{AUDYT.wstep}</p>
+              <div className="space-y-6">
+                {AUDYT.punkty.map((punkt) => (
+                  <div key={punkt.tytul}>
+                    <h3 className="text-lg font-bold text-dark mb-2">{punkt.tytul}</h3>
+                    {punkt.pozycje.length > 0 && (
+                      <ul className="list-disc pl-5 space-y-2 text-sm">
+                        {punkt.pozycje.map((poz) => (
+                          <li key={poz.etykieta}>
+                            <strong className="font-bold text-dark">{poz.etykieta}</strong>{' '}
+                            {poz.tekst}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {punkt.akapity.map((akapit) => (
+                      <p key={akapit} className="text-sm">
+                        {akapit}
+                      </p>
+                    ))}
+                  </div>
+                ))}
+              </div>
             </section>
           )}
 

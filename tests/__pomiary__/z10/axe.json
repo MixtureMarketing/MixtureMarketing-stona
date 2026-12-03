@@ -1,0 +1,54 @@
+[
+  {
+    "stan": "/privacy-policy/ 390px flaga=\"1\"",
+    "sekcje": 1,
+    "przewijanie": 0,
+    "szerokosc": 292,
+    "punkty": 6,
+    "pozycje": 27,
+    "tytul": true,
+    "znaczniki": 0,
+    "powazne": [],
+    "inne": [],
+    "bledy": []
+  },
+  {
+    "stan": "/privacy-policy/ 1440px flaga=\"1\"",
+    "sekcje": 1,
+    "przewijanie": 0,
+    "szerokosc": 734,
+    "punkty": 6,
+    "pozycje": 27,
+    "tytul": true,
+    "znaczniki": 0,
+    "powazne": [],
+    "inne": [],
+    "bledy": []
+  },
+  {
+    "stan": "/privacy-policy/ 390px flaga=\"\"",
+    "sekcje": 0,
+    "przewijanie": 0,
+    "szerokosc": -1,
+    "punkty": 0,
+    "pozycje": 0,
+    "tytul": false,
+    "znaczniki": 0,
+    "powazne": [],
+    "inne": [],
+    "bledy": []
+  },
+  {
+    "stan": "/privacy-policy/ 1440px flaga=\"\"",
+    "sekcje": 0,
+    "przewijanie": 0,
+    "szerokosc": -1,
+    "punkty": 0,
+    "pozycje": 0,
+    "tytul": false,
+    "znaczniki": 0,
+    "powazne": [],
+    "inne": [],
+    "bledy": []
+  }
+]

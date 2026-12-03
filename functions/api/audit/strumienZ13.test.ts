@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { onRequestPost } from './run_audit';
-import { PLACES_DZIENNY_BUDZET, PREFIKS_BUDZETU, kluczBudzetu } from './_gdzieWGoogle';
+import { PLACES_DZIENNY_BUDZET, kluczBudzetu } from './_gdzieWGoogle';
 import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
+import { d1Sqlite } from '../../../tests/helpers/d1Sqlite';
+import { kosztUsd } from './_zdrowie';
 
 /**
  * MIX-2532 r2 (R1): Z13 na drodze strumienia Z7 (NDJSON) i JSON. Jedyny ślad Z13 w `run_audit`
@@ -9,6 +11,9 @@ import { createFakeKV, fnContext } from '../../../tests/helpers/fakeD1';
  * Google”). Przełącznik wyłączony: kroki dokładnie jak w Z7, licznik budżetu nietknięty, żadnych
  * żądań poza tymi sprzed Z13 (0 do „Gdzie jesteś w Google”). Włączony: krok `maps` zużywa 1 z
  * budżetu; budżet wyczerpany albo licznik nieczytelny = linia `maps:error` i 0 żądań do Places.
+ * MIX-2586 (K1, R1 dosłownie): przełącznik wyłączony na strumieniu = BRAK linii `maps` i 0 żądań
+ * do Places (liczba wywołań, nie tylko brak pól); droga JSON (stary kreator) bez zmian. Budżet
+ * w D1 `rate_counters` (K3), zdarzenie zdrowia Z11 z liczbą wywołań Places (K2).
  */
 
 type Handler = (ctx: never) => Promise<Response>;
@@ -35,11 +40,30 @@ const PSI_OK = {
   },
 };
 
+let B: ReturnType<typeof d1Sqlite>;
+const licznik = (k: string): unknown =>
+  (B.db.prepare('SELECT n FROM rate_counters WHERE k = ?').get(k) as { n: unknown } | undefined)
+    ?.n ?? null;
+const ustawLicznik = (k: string, n: unknown) =>
+  B.db
+    .prepare('INSERT OR REPLACE INTO rate_counters (k, n, win, exp) VALUES (?, ?, 0, 9999999999)')
+    .run(k, n as never);
+const zdarzenia = () =>
+  B.db.prepare('SELECT psi_wywolania, places_wywolania FROM audyt_zdrowie').all() as Array<{
+    psi_wywolania: number;
+    places_wywolania: number;
+  }>;
+
 let fetchMock: ReturnType<typeof vi.fn>;
 const adresy = () => fetchMock.mock.calls.map((c) => String(c[0]));
 const placesZadania = () => adresy().filter((u) => u.includes('places.googleapis.com'));
 
 beforeEach(() => {
+  B = d1Sqlite([
+    '0010_rate_counters.sql',
+    '0012_audyt_zdrowie.sql',
+    '0013_audyt_zdrowie_places.sql',
+  ]);
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     if (u.includes('challenges.cloudflare.com')) {
@@ -82,7 +106,7 @@ function start(kv: KV, opts: { strumien: boolean; env?: Record<string, unknown> 
     env: {
       CACHE: kv,
       GOOGLE_BACKEND_KEY: 'key',
-      DB: {},
+      DB: B.DB,
       TURNSTILE_SECRET: 'secret',
       AUDYT_HOSTY_WLASNE_DOD: 'wlasny-przyklad.example',
       AUDIT_NA_ZYWO: '1',
@@ -92,7 +116,7 @@ function start(kv: KV, opts: { strumien: boolean; env?: Record<string, unknown> 
     body: { url: 'https://firma.pl', companyName: 'Firma', captcha_token: 'good' },
     headers,
   });
-  return (onRequestPost as unknown as Handler)(ctx as never);
+  return { ctx, p: (onRequestPost as unknown as Handler)(ctx as never) };
 }
 
 async function linie(res: Response): Promise<Record<string, unknown>[]> {
@@ -106,57 +130,83 @@ const kroki = (ls: Record<string, unknown>[]) =>
   ls.filter((l) => l.type === 'step').map((l) => `${l.step}:${l.status}`);
 const koncowa = (ls: Record<string, unknown>[]) =>
   ls[ls.length - 1] as { type: string; data: { client: Record<string, unknown> } };
-const kluczeBudzetu = (kv: KV) => [...kv.store.keys()].filter((k) => k.startsWith(PREFIKS_BUDZETU));
 const DZIS = () => kluczBudzetu(new Date());
+/** Strumień i zapis zdarzenia zdrowia (waitUntil) do końca. */
+async function doKonca(ctx: { _waitUntil?: Promise<unknown>[] }) {
+  await Promise.all(ctx._waitUntil ?? []);
+}
 
-describe('R1: przełącznik AUDIT_PLACES wyłączony — strumień bez śladu Z13', () => {
-  it.each([undefined, '', '0', 'true'])(
-    'AUDIT_PLACES=%j: kroki dokładnie jak w Z7, licznik budżetu nietknięty, 1 żądanie Places (ocena sprzed Z13)',
+describe('MIX-2586 K1: przełącznik AUDIT_PLACES wyłączony — strumień bez kroku maps i 0 żądań Places', () => {
+  it.each([undefined, '', '0', 'true', ' 1', '1 '])(
+    'AUDIT_PLACES=%j: brak linii maps, 0 wywołań Places, licznik budżetu nietknięty, koszt Z11 = 0',
     async (v) => {
       const kv = createFakeKV();
-      // Pełny budżet: gdyby wyłączony przełącznik czytał licznik, ocena firmy by przepadła.
-      kv.store.set(DZIS(), String(PLACES_DZIENNY_BUDZET));
-      const ls = await linie(await start(kv, { strumien: true, env: { AUDIT_PLACES: v } }));
-      expect(kroki(ls).sort()).toEqual(
-        ['html:ok', 'maps:ok', 'pre_psi:ok', 'psi:ok', 'score:ok'].sort(),
-      );
+      const s0 = start(kv, { strumien: true, env: { AUDIT_PLACES: v } });
+      const ls = await linie(await s0.p);
+      await doKonca(s0.ctx as never);
+      expect(kroki(ls).sort()).toEqual(['html:ok', 'pre_psi:ok', 'psi:ok', 'score:ok']);
+      expect(ls.some((l) => l.step === 'maps')).toBe(false);
       expect(koncowa(ls).type).toBe('result');
       expect(koncowa(ls).data.client.partial).toBeUndefined();
-      expect(kv.store.get(DZIS())).toBe(String(PLACES_DZIENNY_BUDZET));
-      expect(kluczeBudzetu(kv)).toEqual([DZIS()]);
-      expect(placesZadania()).toEqual(['https://places.googleapis.com/v1/places:searchText']);
-      // Ani jednego żądania z hasłami „Gdzie jesteś w Google” (to osobny endpoint, wyłączony).
-      for (const c of fetchMock.mock.calls) {
-        expect(String(c[1]?.body ?? '')).not.toMatch(/Rzesz|hydraulik/);
-      }
+      // Liczba wywołań, nie tylko brak pól.
+      expect(placesZadania()).toHaveLength(0);
+      expect(
+        fetchMock.mock.calls.filter((c) => String(c[0]).includes('googleapis.com/v1/places')),
+      ).toHaveLength(0);
+      expect(licznik(DZIS())).toBeNull();
+      // K2: zdarzenie Z11 tego przebiegu: 0 wywołań Places, koszt 0.
+      expect(zdarzenia()).toEqual([{ psi_wywolania: 1, places_wywolania: 0 }]);
+      expect(kosztUsd(1, 0)).toBe(0);
     },
   );
+
+  it('wyłączony, nazwa firmy pusta → też brak linii maps (nie „skipped”)', async () => {
+    const s0 = start(createFakeKV(), { strumien: true });
+    const ls = await linie(await s0.p);
+    expect(ls.some((l) => l.step === 'maps')).toBe(false);
+    expect(placesZadania()).toHaveLength(0);
+  });
+
+  it('droga JSON (stary kreator) przy wyłączonym: ocena firmy jak przed Z13 (1 żądanie, bez licznika)', async () => {
+    const res = await start(createFakeKV(), { strumien: false }).p;
+    expect(res.status).toBe(200);
+    expect(placesZadania()).toHaveLength(1);
+    expect(licznik(DZIS())).toBeNull();
+  });
 });
 
 describe('R1: przełącznik AUDIT_PLACES=1 — krok maps w budżecie A15 (strumień i JSON)', () => {
-  it.each([true, false])('strumień=%s: budżet wolny → maps ok, licznik +1', async (strumien) => {
-    const kv = createFakeKV();
-    const res = await start(kv, { strumien, env: { AUDIT_PLACES: '1' } });
-    expect(res.status).toBe(200);
-    if (strumien) {
-      const ls = await linie(res);
-      expect(kroki(ls)).toContain('maps:ok');
-      expect(koncowa(ls).data.client.partial).toBeUndefined();
-    } else {
-      const j = (await res.json()) as { data: { client: Record<string, unknown> } };
-      expect(j.data.client.partial).toBeUndefined();
-    }
-    expect(kv.store.get(DZIS())).toBe('1');
-    expect(placesZadania()).toHaveLength(1);
-  });
+  it.each([true, false])(
+    'strumień=%s: budżet wolny → maps ok, licznik +1, koszt Z11 = 1 wywołanie',
+    async (strumien) => {
+      const kv = createFakeKV();
+      const s0 = start(kv, { strumien, env: { AUDIT_PLACES: '1' } });
+      const res = await s0.p;
+      expect(res.status).toBe(200);
+      if (strumien) {
+        const ls = await linie(res);
+        expect(kroki(ls)).toContain('maps:ok');
+        expect(koncowa(ls).data.client.partial).toBeUndefined();
+      } else {
+        const j = (await res.json()) as { data: { client: Record<string, unknown> } };
+        expect(j.data.client.partial).toBeUndefined();
+      }
+      await doKonca(s0.ctx as never);
+      expect(licznik(DZIS())).toBe(1);
+      expect(placesZadania()).toHaveLength(1);
+      expect(zdarzenia()).toEqual([{ psi_wywolania: 1, places_wywolania: 1 }]);
+      expect(kosztUsd(0, 1)).toBeGreaterThan(0);
+    },
+  );
 
   it.each([
-    ['budżet wyczerpany (limit)', String(PLACES_DZIENNY_BUDZET)],
+    ['budżet wyczerpany (limit)', PLACES_DZIENNY_BUDZET],
     ['licznik nieczytelny', 'nie-liczba'],
-  ])('%s → strumień: maps:error, wynik częściowy, 0 żądań Places', async (_n, licznik) => {
-    const kv = createFakeKV();
-    kv.store.set(DZIS(), licznik);
-    const ls = await linie(await start(kv, { strumien: true, env: { AUDIT_PLACES: '1' } }));
+  ])('%s → strumień: maps:error, wynik częściowy, 0 żądań Places', async (_n, wartosc) => {
+    ustawLicznik(DZIS(), wartosc);
+    const ls = await linie(
+      await start(createFakeKV(), { strumien: true, env: { AUDIT_PLACES: '1' } }).p,
+    );
     expect(kroki(ls)).toContain('maps:error');
     expect(kroki(ls)).not.toContain('maps:ok');
     const k = koncowa(ls);
@@ -164,22 +214,22 @@ describe('R1: przełącznik AUDIT_PLACES=1 — krok maps w budżecie A15 (strumi
     expect(k.data.client.partial).toBe(true);
     expect(k.data.client.unavailable).toEqual(['reputation']);
     expect(placesZadania()).toEqual([]);
-    expect(kv.store.get(DZIS())).toBe(licznik);
+    expect(licznik(DZIS())).toBe(wartosc);
   });
 
   it('limit−1 zużyte → strumień: maps:ok i licznik = limit', async () => {
-    const kv = createFakeKV();
-    kv.store.set(DZIS(), String(PLACES_DZIENNY_BUDZET - 1));
-    const ls = await linie(await start(kv, { strumien: true, env: { AUDIT_PLACES: '1' } }));
+    ustawLicznik(DZIS(), PLACES_DZIENNY_BUDZET - 1);
+    const ls = await linie(
+      await start(createFakeKV(), { strumien: true, env: { AUDIT_PLACES: '1' } }).p,
+    );
     expect(kroki(ls)).toContain('maps:ok');
-    expect(kv.store.get(DZIS())).toBe(String(PLACES_DZIENNY_BUDZET));
+    expect(licznik(DZIS())).toBe(PLACES_DZIENNY_BUDZET);
     expect(placesZadania()).toHaveLength(1);
   });
 
   it('budżet wyczerpany → JSON: wynik częściowy, 0 żądań Places', async () => {
-    const kv = createFakeKV();
-    kv.store.set(DZIS(), String(PLACES_DZIENNY_BUDZET));
-    const res = await start(kv, { strumien: false, env: { AUDIT_PLACES: '1' } });
+    ustawLicznik(DZIS(), PLACES_DZIENNY_BUDZET);
+    const res = await start(createFakeKV(), { strumien: false, env: { AUDIT_PLACES: '1' } }).p;
     expect(res.status).toBe(200);
     const j = (await res.json()) as { data: { client: Record<string, unknown> } };
     expect(j.data.client.partial).toBe(true);

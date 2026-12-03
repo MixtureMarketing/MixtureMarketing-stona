@@ -9,6 +9,10 @@
 //   5. (MIX-2445) pliki testow strazy (WYMAGANE_PLIKI) musza byc w raporcie pod sciezka root/<plik>, ze statusem
 //      pliku passed, z >= 1 testem zaliczonym i bez testu niezaliczonego (jedyny wyjatek: test Chrome, ktorego status
 //      ocenia regula 2/3). Brak pliku (exclude w configu, --exclude, zmiana nazwy), skip/todo, 0 testow, blad = czerwono.
+//   6. (MIX-2453) kazdy wymagany plik ma MINIMUM zaliczonych testow (MIN_TESTOW, obok allowlisty; test Chrome
+//      nie liczy sie do minimum pliku Chrome). Mniej = czerwono z nazwa pliku i obiema liczbami. Plik z allowlisty
+//      bez minimum w tabeli = czerwono (fail-closed). Lapie plik straznika okrojony do 1 trywialnego testu,
+//      skasowana polowe testow i testy zamienione na it.todo.
 // Czyste funkcje; CLI: scripts/vitest-prog.mjs. Testy: tests/scripts/vitestProg.test.ts.
 
 /** Tytul testu prawdziwego Chrome (pelna nazwa = opis describe + tytul it). */
@@ -24,10 +28,25 @@ export const WYMAGANE_PLIKI = Object.freeze([
 ]);
 
 /**
+ * MIX-2453: minimalna liczba ZALICZONYCH testow w kazdym wymaganym pliku (bez testu Chrome w pliku Chrome).
+ * Liczby = zmierzona liczba testow pliku (marginesu 0). Dopisujesz testy w pliku straznika = podnies liczbe tutaj;
+ * zmniejszenie liczby to swiadoma decyzja w osobnej karcie (test w vitestProg.test.ts pilnuje tych wartosci).
+ */
+export const MIN_TESTOW = Object.freeze({
+  'tests/scripts/testyZawsze.test.ts': 33,
+  'tests/scripts/vitestProg.test.ts': 43,
+  [CHROME_TEST_FILE]: 76,
+});
+
+/**
  * Bledy wymaganych plikow (pusta lista = dobrze). root: katalog, z ktorego biegl vitest (sciezki w raporcie sa
  * bezwzgledne: root/<plik>); bez root = blad (nie zgadujemy po koncowce, kopia pliku w innym katalogu sie nie liczy).
+ * minima: tabela minimow (MIX-2453); CLI i ocenRaport zawsze uzywaja MIN_TESTOW, parametr tylko dla testu fail-closed.
+ * @param {any} report
+ * @param {string | undefined} root
+ * @param {Readonly<Record<string, number>>} [minima]
  */
-export function bledyWymaganychPlikow(report, root) {
+export function bledyWymaganychPlikow(report, root, minima = MIN_TESTOW) {
   const r = String(root ?? '')
     .replace(/\\/g, '/')
     .replace(/\/+$/, '');
@@ -51,6 +70,16 @@ export function bledyWymaganychPlikow(report, root) {
     const zaliczone = testy.filter((a) => a?.status === 'passed').length;
     if (zaliczone === 0)
       bledy.push(`WYMAGANY PLIK: ${wym} ma 0 zaliczonych testow (z ${testy.length})`);
+    const min = Object.prototype.hasOwnProperty.call(minima, wym) ? minima[wym] : undefined;
+    const doMinimum = testy.filter(
+      (a) =>
+        a?.status === 'passed' && !(wym === CHROME_TEST_FILE && a?.title === CHROME_TEST_TITLE),
+    ).length;
+    if (!Number.isInteger(min) || min < 1) {
+      bledy.push(`WYMAGANY PLIK: ${wym} nie ma minimum testow w MIN_TESTOW (fail-closed)`);
+    } else if (doMinimum < min) {
+      bledy.push(`MINIMUM TESTOW: ${wym} ma ${doMinimum} zaliczonych testow < minimum ${min}`);
+    }
     for (const a of testy) {
       if (a?.status === 'passed') continue;
       if (wym === CHROME_TEST_FILE && a?.title === CHROME_TEST_TITLE) continue; // regula 2/3

@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import {
   CHROME_TEST_FILE,
   CHROME_TEST_TITLE,
+  MIN_TESTOW,
   WYMAGANE_PLIKI,
   bledyWymaganychPlikow,
   chromeTestStatus,
@@ -13,7 +14,9 @@ const ROOT = '/tmp/w';
 const PLIK_LISTY = 'tests/scripts/testyZawsze.test.ts';
 const PLIK_PROGU = 'tests/scripts/vitestProg.test.ts';
 // MIX-2445: zaliczone pliki strazy (bez pliku Chrome, ten buduje raport() nizej).
-const plikZaliczony = (rel: string, n = 2) => ({
+// MIX-2453: domyslnie dokladnie tyle testow, ile wynosi minimum pliku (MIN_TESTOW).
+const minPliku = (rel: string): number => (MIN_TESTOW as Record<string, number>)[rel];
+const plikZaliczony = (rel: string, n = minPliku(rel)) => ({
   name: `${ROOT}/${rel}`,
   status: 'passed',
   assertionResults: Array.from({ length: n }, (_, i) => ({
@@ -39,7 +42,10 @@ const raport = (passed: number, chromeStatus: string | null, pending = 0) => ({
       name: `/tmp/w/${CHROME_TEST_FILE}`,
       status: 'passed',
       assertionResults: [
-        { title: 'inny test', status: 'passed' },
+        ...Array.from({ length: minPliku(CHROME_TEST_FILE) }, (_, i) => ({
+          title: `inny test ${i}`,
+          status: 'passed',
+        })),
         ...(chromeStatus === null ? [] : [{ title: CHROME_TEST_TITLE, status: chromeStatus }]),
       ],
     },
@@ -184,7 +190,9 @@ describe('MIX-2445: wymagane pliki testow strazy', () => {
     );
     const t = ocen(r).linie.join('\n');
     expect(ocen(r).ok).toBe(false);
-    expect(t).toContain(`WYMAGANY PLIK: ${PLIK_LISTY} ma 0 zaliczonych testow (z 2)`);
+    expect(t).toContain(
+      `WYMAGANY PLIK: ${PLIK_LISTY} ma 0 zaliczonych testow (z ${minPliku(PLIK_LISTY)})`,
+    );
   });
   it('atak: test.skip jednego testu w pliku progu (przy limicie pominietych bez Chrome = 1) = czerwono', () => {
     const r = zmien(raport(10, 'skipped', 1), (p) =>
@@ -192,7 +200,7 @@ describe('MIX-2445: wymagane pliki testow strazy', () => {
         x.name === `${ROOT}/${PLIK_PROGU}`
           ? {
               ...x,
-              assertionResults: [x.assertionResults[0], { title: 'wylaczony', status: 'skipped' }],
+              assertionResults: [...x.assertionResults, { title: 'wylaczony', status: 'skipped' }],
             }
           : x,
       ),
@@ -256,10 +264,7 @@ describe('MIX-2445: wymagane pliki testow strazy', () => {
         x.name === `${ROOT}/${PLIK_LISTY}`
           ? {
               ...x,
-              assertionResults: [
-                { title: 'tylko ten', status: 'passed' },
-                { title: 'odciety', status: 'skipped' },
-              ],
+              assertionResults: [...x.assertionResults, { title: 'odciety', status: 'skipped' }],
             }
           : x,
       ),
@@ -317,5 +322,136 @@ describe('MIX-2445: wymagane pliki testow strazy', () => {
       p.map((x) => ({ ...x, name: x.name.replace(/\//g, '\\') })),
     );
     expect(bledyWymaganychPlikow(win, ROOT.replace(/\//g, '\\'))).toEqual([]);
+  });
+});
+
+// MIX-2453 (uwaga 1 werdyktu MIX-2445): plik straznika okrojony do 1 trywialnego testu nadal przechodzil regule 5.
+// Teraz kazdy wymagany plik ma minimum zaliczonych testow z tabeli MIN_TESTOW (obok allowlisty WYMAGANE_PLIKI).
+const zmienPlik =
+  (rel: string, f: (testy: Plik['assertionResults']) => Plik['assertionResults']) => (p: Plik[]) =>
+    p.map((x) =>
+      x.name === `${ROOT}/${rel}` ? { ...x, assertionResults: f(x.assertionResults) } : x,
+    );
+const bezChrome = (t: Plik['assertionResults']) => t.filter((a) => a.title !== CHROME_TEST_TITLE);
+const tekst = (r: object) => bledyWymaganychPlikow(r, ROOT).join('\n');
+
+describe('MIX-2453: minimalna liczba testow w kazdym pliku strazy', () => {
+  it('tabela minimow: te same pliki co allowlista, liczby = zmierzona liczba testow (margines 0)', () => {
+    expect(Object.keys(MIN_TESTOW).sort()).toEqual([...WYMAGANE_PLIKI].sort());
+    expect(MIN_TESTOW).toEqual({
+      [PLIK_LISTY]: 33,
+      [PLIK_PROGU]: 43,
+      [CHROME_TEST_FILE]: 76,
+    });
+    expect(Object.isFrozen(MIN_TESTOW)).toBe(true);
+  });
+  it('noga ujemna: kazdy plik dokladnie na minimum albo powyzej = zielono, z Chrome i bez', () => {
+    expect(bledyWymaganychPlikow(raport(10, 'skipped', 1), ROOT)).toEqual([]);
+    expect(bledyWymaganychPlikow(raport(10, 'passed'), ROOT)).toEqual([]);
+    const wiecej = zmien(raport(10, 'skipped', 1), (p) =>
+      p.map((x) =>
+        x.name === `${ROOT}/${PLIK_LISTY}`
+          ? plikZaliczony(PLIK_LISTY, minPliku(PLIK_LISTY) + 5)
+          : x,
+      ),
+    );
+    expect(ocen(wiecej).ok).toBe(true);
+  });
+  it('atak: plik straznika okrojony do 1 trywialnego testu = czerwono z nazwa pliku i obiema liczbami', () => {
+    for (const rel of WYMAGANE_PLIKI) {
+      const r = zmien(
+        raport(10, 'skipped', 1),
+        zmienPlik(rel, (t) => [
+          { title: 'trywialny', status: 'passed' },
+          ...t.filter((a) => a.title === CHROME_TEST_TITLE),
+        ]),
+      );
+      const w = ocen(r);
+      expect(w.ok, rel).toBe(false);
+      expect(w.linie.join('\n'), rel).toContain(
+        `MINIMUM TESTOW: ${rel} ma 1 zaliczonych testow < minimum ${minPliku(rel)}`,
+      );
+    }
+  });
+  it('atak: skasowana polowa testow pliku = czerwono z obiema liczbami', () => {
+    for (const rel of WYMAGANE_PLIKI) {
+      const min = minPliku(rel);
+      const pol = Math.ceil(min / 2);
+      const r = zmien(
+        raport(10, 'skipped', 1),
+        zmienPlik(rel, (t) => [
+          ...bezChrome(t).slice(0, pol),
+          ...t.filter((a) => a.title === CHROME_TEST_TITLE),
+        ]),
+      );
+      expect(bledyWymaganychPlikow(r, ROOT), rel).toEqual([
+        `MINIMUM TESTOW: ${rel} ma ${pol} zaliczonych testow < minimum ${min}`,
+      ]);
+    }
+  });
+  it('atak: jeden test mniej niz minimum (margines 0) = czerwono', () => {
+    const r = zmien(
+      raport(10, 'skipped', 1),
+      zmienPlik(PLIK_PROGU, (t) => t.slice(1)),
+    );
+    expect(tekst(r)).toContain(
+      `MINIMUM TESTOW: ${PLIK_PROGU} ma ${minPliku(PLIK_PROGU) - 1} zaliczonych testow < minimum`,
+    );
+  });
+  it('atak: testy zamienione na it.todo (wszystkie i polowa) = czerwono z minimum', () => {
+    const wszystkie = zmien(
+      raport(10, 'skipped', 1),
+      zmienPlik(PLIK_LISTY, (t) => t.map((a) => ({ ...a, status: 'todo' }))),
+    );
+    expect(ocen(wszystkie).ok).toBe(false);
+    expect(tekst(wszystkie)).toContain(
+      `MINIMUM TESTOW: ${PLIK_LISTY} ma 0 zaliczonych testow < minimum ${minPliku(PLIK_LISTY)}`,
+    );
+    const pol = zmien(
+      raport(10, 'skipped', 1),
+      zmienPlik(PLIK_PROGU, (t) => t.map((a, i) => (i % 2 ? { ...a, status: 'todo' } : a))),
+    );
+    const zostalo = Math.ceil(minPliku(PLIK_PROGU) / 2);
+    expect(ocen(pol).ok).toBe(false);
+    expect(tekst(pol)).toContain(
+      `MINIMUM TESTOW: ${PLIK_PROGU} ma ${zostalo} zaliczonych testow < minimum ${minPliku(PLIK_PROGU)}`,
+    );
+  });
+  it('atak: todo testy usuniete z raportu (sam plik bez todo, mniej testow) nadal czerwono', () => {
+    const r = zmien(
+      raport(10, 'skipped', 1),
+      zmienPlik(PLIK_LISTY, (t) => t.slice(0, 3)),
+    );
+    expect(tekst(r)).toContain(`MINIMUM TESTOW: ${PLIK_LISTY} ma 3 zaliczonych testow`);
+  });
+  it('test Chrome nie liczy sie do minimum pliku Chrome (Chrome passed nie nadrabia braku)', () => {
+    const r = zmien(
+      raport(10, 'passed'),
+      zmienPlik(CHROME_TEST_FILE, (t) => t.filter((a) => a.title !== 'inny test 0')),
+    );
+    expect(bledyWymaganychPlikow(r, ROOT)).toEqual([
+      `MINIMUM TESTOW: ${CHROME_TEST_FILE} ma ${minPliku(CHROME_TEST_FILE) - 1} zaliczonych testow < minimum ${minPliku(CHROME_TEST_FILE)}`,
+    ]);
+  });
+  it('fail-closed: plik z allowlisty bez minimum albo z minimum 0 / ulamkiem / tekstem = czerwono', () => {
+    const bez = { [PLIK_LISTY]: 1, [PLIK_PROGU]: 1 };
+    expect(bledyWymaganychPlikow(raport(10, 'skipped', 1), ROOT, bez)).toEqual([
+      `WYMAGANY PLIK: ${CHROME_TEST_FILE} nie ma minimum testow w MIN_TESTOW (fail-closed)`,
+    ]);
+    for (const zle of [0, -1, 1.5, NaN]) {
+      const m = { ...MIN_TESTOW, [PLIK_PROGU]: zle };
+      expect(bledyWymaganychPlikow(raport(10, 'skipped', 1), ROOT, m), String(zle)).toEqual([
+        `WYMAGANY PLIK: ${PLIK_PROGU} nie ma minimum testow w MIN_TESTOW (fail-closed)`,
+      ]);
+    }
+    const tekstowe = { ...MIN_TESTOW, [PLIK_PROGU]: '3' } as unknown as Record<string, number>;
+    expect(bledyWymaganychPlikow(raport(10, 'skipped', 1), ROOT, tekstowe)).toHaveLength(1);
+  });
+  it('minimum z prototypu obiektu sie nie liczy (tylko wlasne klucze tabeli)', () => {
+    const m = Object.create({ [CHROME_TEST_FILE]: 1 });
+    Object.assign(m, { [PLIK_LISTY]: 1, [PLIK_PROGU]: 1 });
+    expect(bledyWymaganychPlikow(raport(10, 'skipped', 1), ROOT, m)).toEqual([
+      `WYMAGANY PLIK: ${CHROME_TEST_FILE} nie ma minimum testow w MIN_TESTOW (fail-closed)`,
+    ]);
   });
 });
