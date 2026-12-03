@@ -16,7 +16,11 @@ import {
 const root = path.resolve(__dirname, '../..');
 const POMIARY = path.join(root, 'tests', '__pomiary__');
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
-const JWT = [b64({ alg: 'RS256', kid: 'x' }), b64({ aud: ['a'], email: 'x@example.invalid' }), 'c2lnbmF0dXJlLXRlc3Rvd2E'].join('.');
+const JWT = [
+  b64({ alg: 'RS256', kid: 'x' }),
+  b64({ aud: ['a'], email: 'x@example.invalid' }),
+  'c2lnbmF0dXJlLXRlc3Rvd2E',
+].join('.');
 const CIASTKO = ['CF', 'Authorization'].join('_');
 const NAGLOWEK = ['Cf', 'Access', 'Jwt', 'Assertion'].join('-');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mix2554-r3-'));
@@ -64,7 +68,11 @@ const lhrBrudny = () => ({
   categories: { performance: { score: 1 } },
   audits: {
     'total-blocking-time': { numericValue: 10 },
-    'network-requests': { details: { items: [{ url: 'https://dev.example/', resourceType: 'Script', transferSize: 1000 }] } },
+    'network-requests': {
+      details: {
+        items: [{ url: 'https://dev.example/', resourceType: 'Script', transferSize: 1000 }],
+      },
+    },
   },
   configSettings: { formFactor: 'mobile', extraHeaders: { Cookie: `${CIASTKO}=${JWT}` } },
   artifacts: { x: [{ requestHeaders: [{ name: NAGLOWEK, value: JWT }] }], log: `cookie ${JWT}` },
@@ -84,7 +92,9 @@ describe('oczyscLighthouse', () => {
 });
 
 const cli = (...a: string[]) =>
-  spawnSync(process.execPath, [path.join(root, 'scripts', 'measure-mix1817-clean.mjs'), ...a], { encoding: 'utf8' });
+  spawnSync(process.execPath, [path.join(root, 'scripts', 'measure-mix1817-clean.mjs'), ...a], {
+    encoding: 'utf8',
+  });
 
 describe('CLI measure-mix1817-clean.mjs', () => {
   it('brudny surowy → oczyszczona kopia w repo, rc 0, wyjście bez sekretu', () => {
@@ -144,7 +154,9 @@ describe('measure-mix1817.sh: Lighthouse zapisuje surowy JSON poza repo', () => 
     expect(sh).toMatch(/measure-mix1817-clean\.mjs "\$SUROWE" "\$OUT" \|\| exit 4/);
   });
   it('odmowa, gdy katalog surowy leży w repo (exit 2)', () => {
-    expect(sh).toMatch(/"\$\(pwd -P\)\/"\*\) echo "measure-mix1817: ODMOWA: katalog surowy Lighthouse w repo" >&2; exit 2 ;;/);
+    expect(sh).toMatch(
+      /"\$\(pwd -P\)\/"\*\) echo "measure-mix1817: ODMOWA: katalog surowy Lighthouse w repo" >&2; exit 2 ;;/,
+    );
     expect(sh).toMatch(/chmod 700 "\$SUROWE" \|\| exit 2/);
   });
 });
