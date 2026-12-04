@@ -38,7 +38,7 @@ export const WYMAGANE_PLIKI = Object.freeze([
 export const MIN_TESTOW = Object.freeze({
   'tests/scripts/testyZawsze.test.ts': 33,
   'tests/scripts/vitestProg.test.ts': 50,
-  [CHROME_TEST_FILE]: 76,
+  [CHROME_TEST_FILE]: 87,
 });
 
 /** MIX-2727: najwiekszy dozwolony nadmiar zaliczonych testow ponad minimum pliku (wiecej = "podnies minimum"). */

@@ -346,7 +346,7 @@ describe('MIX-2453: minimalna liczba testow w kazdym pliku strazy', () => {
     expect(MIN_TESTOW).toEqual({
       [PLIK_LISTY]: 33,
       [PLIK_PROGU]: 50,
-      [CHROME_TEST_FILE]: 76,
+      [CHROME_TEST_FILE]: 87,
     });
     expect(Object.isFrozen(MIN_TESTOW)).toBe(true);
   });
