@@ -170,7 +170,7 @@ describe('MIX-847, flaga wyłączona: formularz jak przed zmianą', () => {
   it('kalkulator (krok kontaktowy): migawka DOM i brak pustego elementu po klauzuli', async () => {
     const { container } = await renderCalcOnContactStep();
     expect(container.firstElementChild).toMatchSnapshot();
-    // 2 dekoracyjne paski postępu jak na d115c54; wrapper klauzuli = 3
+    // MIX-2832: 2 legalnie puste elementy (wypełnienie paska postępu i pusty region „liczę”); wrapper klauzuli = 3
     expect(puste(container)).toHaveLength(PUSTE_KALKULATOR);
     expect(screen.queryByTestId('rodo-klauzula-krotka')).toBeNull();
   });

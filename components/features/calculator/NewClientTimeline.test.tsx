@@ -214,8 +214,8 @@ describe('K3 przycisk ciasteczek (fixed) nie zasłania sekcji', () => {
   });
 });
 
-describe('MIX-1885 kontrast podtytułu', () => {
-  // WCAG 2.x: luminancja względna i stosunek kontrastu; tło sekcji to #101624 (ekran wyniku).
+describe('MIX-1885 / MIX-2832 kontrast podtytułu na białej karcie wyniku', () => {
+  // WCAG 2.x: luminancja względna i stosunek kontrastu; tło sekcji to biała karta (strona bg-gray-50).
   const lum = (hex: string) =>
     [1, 3, 5]
       .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
@@ -225,25 +225,22 @@ describe('MIX-1885 kontrast podtytułu', () => {
     const [l1, l2] = [lum(a), lum(b)].sort((m, n) => n - m);
     return (l1 + 0.05) / (l2 + 0.05);
   };
-  const CSS = fs.readFileSync(path.join(HERE, '../../../index.css'), 'utf8');
-  const SZARE_Z_CSS = Object.fromEntries(
-    [...CSS.matchAll(/--color-(gray-\d00):\s*(#[0-9a-f]{6})/gi)].map((m) => [m[1], m[2]]),
-  );
+  // Tailwind v4 gray-700 w sRGB (index.css nadpisuje tylko gray-400/500).
+  const GRAY_700 = '#364153';
 
-  it('ciemne szarości z index.css nie dają 4,5:1 na #101624 (dlatego nie wolno ich użyć)', () => {
-    expect(SZARE_Z_CSS['gray-400']).toBe('#4b5563');
-    expect(ratio(SZARE_Z_CSS['gray-400'], '#101624')).toBeLessThan(4.5);
+  it('jasne szarości i biel nie dają 4,5:1 na bieli (dlatego nie wolno ich użyć)', () => {
+    expect(ratio('#d1d5db', '#ffffff')).toBeLessThan(4.5);
+    expect(ratio('#ffffff', '#ffffff')).toBeLessThan(4.5);
   });
 
-  it('podtytuł i punkty mają jasny kolor tekstu (≥ 4,5:1), nie text-gray-400 ani ciemniejszy', () => {
+  it('podtytuł i punkty: text-gray-700 (≥ 4,5:1 na bieli i gray-50), bez bieli i jasnych szarości', () => {
     const { container } = render(<NewClientTimeline periods={DATA} />);
     const p = container.querySelector('section h2 + p')!;
     const ul = container.querySelector('section ol ul')!;
     for (const el of [p, ul]) {
-      const kolor = [...el.classList].find((c) => /^text-(gray-\d00|white)$/.test(c));
-      expect(['text-white', 'text-gray-100', 'text-gray-200', 'text-gray-300']).toContain(kolor);
-      const nadpisany = kolor && SZARE_Z_CSS[kolor.slice('text-'.length)];
-      if (nadpisany) expect(ratio(nadpisany, '#101624')).toBeGreaterThanOrEqual(4.5);
+      expect([...el.classList]).toContain('text-gray-700');
+      expect([...el.classList].filter((c) => /^text-(white|gray-[1-5]00)/.test(c))).toEqual([]);
     }
+    for (const bg of ['#ffffff', '#f9fafb']) expect(ratio(GRAY_700, bg)).toBeGreaterThanOrEqual(4.5);
   });
 });

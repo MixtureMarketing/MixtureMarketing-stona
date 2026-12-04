@@ -126,11 +126,7 @@ const PublicCalculator: React.FC = () => {
   return (
     // MIX-2832: data-calc-ui="light" (był "new" dla granatowego wyglądu); sondy szukają samego
     // atrybutu [data-calc-ui], karty i siatka są niżej (CalculatorLayout, CalculatorResult).
-    <div
-      data-calc-ui="light"
-      onFocusCapture={prepareCaptcha}
-      onPointerDownCapture={prepareCaptcha}
-    >
+    <div data-calc-ui="light" onFocusCapture={prepareCaptcha} onPointerDownCapture={prepareCaptcha}>
       <TurnstileWidget
         ref={turnstileRef}
         siteKey={SITE_CONFIG.contact.turnstileSiteKey}

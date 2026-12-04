@@ -247,11 +247,11 @@ describe('K2 złośliwy albo zepsuty link = pusty formularz, nic nie wykonane', 
 describe('K3 przyciski i GA4 calculator_share', () => {
   beforeEach(() => vi.stubEnv('VITE_MM_CONFIG_LINK', '1'));
 
-  it('przed odpowiedzią brak przycisków; po odpowiedzi przyciski 44 px (min-h-11)', async () => {
+  it('przed odpowiedzią brak przycisków; po odpowiedzi przyciski 48 px (min-h-12)', async () => {
     await mount();
     expect(screen.queryByTestId('config-link')).not.toBeInTheDocument();
     fireEvent.click(radio('Sklep'));
-    expect(screen.getByRole('button', { name: 'Skopiuj link' }).className).toMatch(/\bmin-h-11\b/);
+    expect(screen.getByRole('button', { name: 'Skopiuj link' }).className).toMatch(/\bmin-h-12\b/);
   });
 
   it('Skopiuj link: link w schowku odtwarza odpowiedzi; 1 zdarzenie na klik, tylko source i method', async () => {

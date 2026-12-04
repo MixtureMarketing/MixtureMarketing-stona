@@ -1,8 +1,8 @@
-// MIX-1897: scalenie terminów rozmowy (MIX-1814, VITE_MM_BOOKING_EMBED) z nowym wyglądem kalkulatora
-// (MIX-1867, VITE_MM_CALC_NEW_UI) i osią czasu (MIX-1816, VITE_MM_NEW_CLIENT_TIMELINE). Osiem kombinacji
-// przy VITE_MM_LEAD_CONFIG=1 (bez niego terminy są zawsze wyłączone): ramka harmonogramu jest TYLKO przy
-// terminach = 1 i w obu wyglądach wewnątrz ekranu wyniku; oś czasu TYLKO przy osi = 1 i zawsze jako
-// ostatni element ekranu wyniku, więc przy obu włączonych terminy stoją tuż przed osią.
+// MIX-1897: terminy rozmowy (MIX-1814, VITE_MM_BOOKING_EMBED) i oś czasu (MIX-1816,
+// VITE_MM_NEW_CLIENT_TIMELINE) na ekranie wyniku; od MIX-2832 jeden wygląd (układ A). Cztery kombinacje
+// przy VITE_MM_LEAD_CONFIG=1 (bez niego terminy są zawsze wyłączone): ramka harmonogramu TYLKO przy
+// terminach = 1, w drugiej kolumnie wyniku; oś czasu TYLKO przy osi = 1 i zawsze na końcu tej kolumny,
+// więc przy obu włączonych terminy stoją tuż przed osią.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -58,7 +58,7 @@ async function reachResult() {
   fireEvent.click(screen.getByRole('button', { name: /Dalej/ }));
   fireEvent.change(screen.getByLabelText('Twój e-mail'), { target: { value: 'jan@firma.pl' } });
   fireEvent.click(screen.getByRole('button', { name: 'Wyślij i umów rozmowę' }));
-  await waitFor(() => expect(screen.getByText(/orientacyjne widełki/i)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByTestId('calc-result')).toBeInTheDocument());
   return view;
 }
 
@@ -76,28 +76,26 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 vi.setConfig({ testTimeout: 30_000 });
 
-const COMBOS = ['', '1'].flatMap((ui) =>
-  ['', '1'].flatMap((timeline) => ['', '1'].map((booking) => ({ ui, timeline, booking }))),
-);
+const COMBOS = ['', '1'].flatMap((timeline) => ['', '1'].map((booking) => ({ timeline, booking })));
 
-describe('MIX-1897 terminy × oś czasu × nowy wygląd: 8 kombinacji przełączników', () => {
-  it('lista kombinacji jest pełna (2^3)', () => {
-    expect(new Set(COMBOS.map((c) => JSON.stringify(c))).size).toBe(8);
+describe('MIX-1897 / MIX-2832 terminy × oś czasu: 4 kombinacje przełączników (układ A)', () => {
+  it('lista kombinacji jest pełna (2^2)', () => {
+    expect(new Set(COMBOS.map((c) => JSON.stringify(c))).size).toBe(4);
   });
   for (const combo of COMBOS) {
-    const name = `wygląd=${combo.ui || 'stary'}, oś=${combo.timeline || 'pusta'}, terminy=${combo.booking || 'puste'}`;
+    const name = `oś=${combo.timeline || 'pusta'}, terminy=${combo.booking || 'puste'}`;
     it(name, async () => {
-      vi.stubEnv('VITE_MM_CALC_NEW_UI', combo.ui);
       vi.stubEnv('VITE_MM_NEW_CLIENT_TIMELINE', combo.timeline);
       vi.stubEnv('VITE_MM_BOOKING_EMBED', combo.booking);
       const { container, unmount } = await reachResult();
 
-      const newBox = screen.queryByTestId('calc-result');
-      const oldBox = container.querySelector('div.text-center.space-y-6');
-      const box = combo.ui === '1' ? newBox : oldBox;
-      expect(box, 'ekran wyniku we właściwym wyglądzie').not.toBeNull();
-      expect(combo.ui === '1' ? oldBox : newBox).toBeNull();
-      expect(box!.textContent!.replace(/\s/g, ' ')).toContain('27 500 – 53 000 zł');
+      const box = screen.getByTestId('calc-result');
+      expect(box.firstElementChild!.textContent!.replace(/\s/g, ' ')).toContain(
+        '27 500 – 53 000 zł',
+      );
+      const any = combo.booking === '1' || combo.timeline === '1';
+      expect(box.children).toHaveLength(any ? 2 : 1);
+      const side = any ? (box.children[1] as HTMLElement) : null;
 
       const booking = screen.queryAllByTestId('booking-embed');
       const timeline = screen.queryAllByTestId('new-client-timeline');
@@ -105,7 +103,8 @@ describe('MIX-1897 terminy × oś czasu × nowy wygląd: 8 kombinacji przełącz
 
       if (combo.booking === '1') {
         expect(booking).toHaveLength(1);
-        expect(booking[0].parentElement).toBe(box);
+        const block = booking[0].closest('[data-testid="calc-booking-block"]')!;
+        expect(block.parentElement).toBe(side);
         const frames = container.querySelectorAll('iframe');
         expect(frames).toHaveLength(1);
         expect(frames[0].getAttribute('src')).toBe(CALENDAR_IFRAME_SRC);
@@ -122,14 +121,18 @@ describe('MIX-1897 terminy × oś czasu × nowy wygląd: 8 kombinacji przełącz
 
       if (combo.timeline === '1') {
         expect(timeline).toHaveLength(1);
-        expect(box!.lastElementChild, 'oś czasu na końcu ekranu wyniku').toBe(timeline[0]);
+        expect(side!.lastElementChild, 'oś czasu na końcu kolumny').toBe(timeline[0]);
         if (combo.booking === '1') {
-          expect(timeline[0].previousElementSibling, 'terminy tuż przed osią').toBe(booking[0]);
+          expect(timeline[0].previousElementSibling, 'terminy tuż przed osią').toBe(
+            booking[0].closest('[data-testid="calc-booking-block"]'),
+          );
         }
       } else {
         expect(timeline).toHaveLength(0);
         if (combo.booking === '1') {
-          expect(box!.lastElementChild, 'bez osi terminy na końcu').toBe(booking[0]);
+          expect(side!.lastElementChild!.contains(booking[0]), 'bez osi terminy na końcu').toBe(
+            true,
+          );
         }
       }
       unmount();

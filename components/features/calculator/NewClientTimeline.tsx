@@ -51,7 +51,7 @@ const NewClientTimeline: React.FC<{ periods?: TimelinePeriod[] }> = ({
             <h3 className="text-sm font-semibold uppercase tracking-wider text-accent-dark">
               {p.period}
             </h3>
-            <ul className="mt-2 list-disc space-y-1.5 ps-5 text-gray-700 marker:text-primary">
+            <ul className="mt-2 list-disc space-y-1.5 ps-5 text-gray-700 marker:text-accent-dark">
               {p.items.map((item) => (
                 <li key={item}>{item}</li>
               ))}

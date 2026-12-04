@@ -1,16 +1,12 @@
-// MIX-1816 (Z13) K2: przełącznik VITE_MM_NEW_CLIENT_TIMELINE. Wyłączony = DOM ekranu wyniku
-// IDENTYCZNY jak przed zmianą (BASE_HTML to dosłowny zrzut z integracji 8933c5b), 0 elementów osi
-// czasu. Włączony (tylko 1, MIX-1846) = ten sam ekran plus sekcja osi czasu na jego końcu.
+// MIX-1816 (Z13) K2: przełącznik VITE_MM_NEW_CLIENT_TIMELINE. Wyłączony = jedna karta wyniku,
+// 0 elementów osi czasu, karta wyniku taka sama dla każdej wartości „wyłączonej”. Włączony (tylko 1,
+// MIX-1846) = ta sama karta wyniku plus druga kolumna z sekcją osi czasu na końcu (MIX-2832, układ A).
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { PublicQuestion } from '../../../services/calculatorService';
 import { isLivePriceBarEnabled, isNewClientTimelineEnabled } from './livePrice';
-
-// Zrzut <div class="text-center space-y-6">…</div> z integracji 8933c5b (widełki 27500–53000).
-const BASE_HTML =
-  '<div class="text-center space-y-6"><p class="text-sm uppercase tracking-wider text-primary/80">Orientacyjne widełki</p><p class="text-4xl md:text-5xl font-extrabold text-white">27&nbsp;500&nbsp;–&nbsp;53&nbsp;000&nbsp;zł</p><p class="mx-auto max-w-md text-gray-300">To zgrubny przedział na podstawie Twoich odpowiedzi — <strong>nie wiążąca oferta</strong>. Dokładną wycenę przygotujemy po krótkiej rozmowie o szczegółach projektu.</p><div class="flex flex-col sm:flex-row gap-3 justify-center pt-2"><a class="px-6 py-3 rounded-xl bg-primary text-dark font-semibold hover:brightness-110 transition" href="/contact/" data-discover="true">Umów rozmowę</a><button type="button" class="px-6 py-3 rounded-xl border border-white/20 text-gray-200 hover:border-white/40 transition">Policz jeszcze raz</button></div></div>';
 
 const QUESTIONS: PublicQuestion[] = [
   {
@@ -55,10 +51,13 @@ async function reachResult() {
   fireEvent.click(screen.getByRole('button', { name: 'Dalej' }));
   fireEvent.change(screen.getByLabelText('Twój e-mail'), { target: { value: 'jan@firma.pl' } });
   fireEvent.click(screen.getByRole('button', { name: 'Poznaj widełki' }));
-  await waitFor(() => expect(screen.getByText('Orientacyjne widełki')).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByTestId('calc-result')).toBeInTheDocument());
   return view;
 }
-const resultHtml = (c: HTMLElement) => c.querySelector('div.text-center.space-y-6')!.outerHTML;
+// Karta z widełkami = pierwsze dziecko ekranu wyniku.
+const resultHtml = (c: HTMLElement) =>
+  c.querySelector('[data-testid="calc-result"] > div')!.outerHTML;
+const PRICE_HTML = '27&nbsp;500&nbsp;–&nbsp;53&nbsp;000&nbsp;zł';
 
 beforeEach(() => {
   submitPublicQuote.mockReset();
@@ -90,11 +89,16 @@ describe('K2 parser przełącznika', () => {
 });
 
 describe('K2 ekran wyniku', () => {
-  it('wyłączony (brak, pusty, "0", "true", "TRUE", "yes"): DOM wyniku dosłownie jak przed zmianą, 0 osi czasu', async () => {
+  it('wyłączony (brak, pusty, "0", "true", "TRUE", "yes"): jedna karta wyniku, ta sama dla każdej wartości, 0 osi czasu', async () => {
+    let base: string | null = null;
     for (const v of ['', '0', 'true', 'TRUE', ' 1', 'yes', 'on']) {
       vi.stubEnv('VITE_MM_NEW_CLIENT_TIMELINE', v);
       const { container, unmount } = await reachResult();
-      expect(resultHtml(container)).toBe(BASE_HTML);
+      const html = resultHtml(container);
+      if (base === null) base = html;
+      expect(html).toBe(base);
+      expect(html).toContain(PRICE_HTML);
+      expect(screen.getByTestId('calc-result').children).toHaveLength(1);
       expect(screen.queryByTestId('new-client-timeline')).not.toBeInTheDocument();
       expect(screen.queryByText('Co dostajesz i kiedy')).not.toBeInTheDocument();
       expect(document.body.dataset.timelineCookie).toBeUndefined();
@@ -102,13 +106,16 @@ describe('K2 ekran wyniku', () => {
     }
   }, 30_000);
 
-  it('włączony (1): ten sam ekran plus sekcja osi czasu na końcu, ceny bez zmian', async () => {
+  it('włączony (1): ta sama karta wyniku plus kolumna z sekcją osi czasu na końcu, ceny bez zmian', async () => {
+    vi.stubEnv('VITE_MM_NEW_CLIENT_TIMELINE', '');
+    const off = await reachResult();
+    const base = resultHtml(off.container);
+    off.unmount();
     for (const v of ['1']) {
       vi.stubEnv('VITE_MM_NEW_CLIENT_TIMELINE', v);
       const { container, unmount } = await reachResult();
-      const html = resultHtml(container);
-      expect(html.startsWith(BASE_HTML.slice(0, -'</div>'.length))).toBe(true);
-      expect(html).not.toBe(BASE_HTML);
+      expect(resultHtml(container)).toBe(base);
+      expect(screen.getByTestId('calc-result').children).toHaveLength(2);
       const section = screen.getByTestId('new-client-timeline');
       expect(section.parentElement!.lastElementChild).toBe(section);
       expect(screen.getByRole('heading', { level: 2, name: 'Co dostajesz i kiedy' })).toBeVisible();
