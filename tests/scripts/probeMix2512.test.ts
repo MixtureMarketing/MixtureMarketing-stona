@@ -379,7 +379,9 @@ describe('probe-mix2512: analyzeDocument (kolejność skryptów w <head>)', () =
   });
 
   it('i.js tylko w komentarzu HTML to brak Zaraz; strona logowania Access wykrywana', () => {
-    const a = analyzeDocument(`<head>${scrub}<!-- <script src="/cdn-cgi/zaraz/i.js"></script> --></head>`);
+    const a = analyzeDocument(
+      `<head>${scrub}<!-- <script src="/cdn-cgi/zaraz/i.js"></script> --></head>`,
+    );
     expect(a.zarazIdx).toBe(-1);
     expect(a.zarazBeforeScrub).toBe(false);
     expect(analyzeDocument('<a href="https://x.cloudflareaccess.com/">').accessLogin).toBe(true);

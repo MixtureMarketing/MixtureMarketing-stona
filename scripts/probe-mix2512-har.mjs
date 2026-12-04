@@ -411,7 +411,12 @@ async function main() {
     page.on('response', async (res) => {
       const x = parse(res.url());
       if (x && x.origin === base.origin && res.request().resourceType() === 'document') {
-        docs.push({ phase, url: x.href, status: res.status(), body: await res.text().catch(() => '') });
+        docs.push({
+          phase,
+          url: x.href,
+          status: res.status(),
+          body: await res.text().catch(() => ''),
+        });
       }
     });
     const r = {};
