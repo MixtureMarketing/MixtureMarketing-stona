@@ -328,8 +328,13 @@ async function main() {
   const hydrated = (page, xp) =>
     page.waitForFunction(
       (x) => {
-        const el = document.evaluate(x, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null)
-          .singleNodeValue;
+        const el = document.evaluate(
+          x,
+          document,
+          null,
+          XPathResult.FIRST_ORDERED_NODE_TYPE,
+          null,
+        ).singleNodeValue;
         return !!el && Object.keys(el).some((k) => k.startsWith('__react'));
       },
       { timeout: 30000 },
