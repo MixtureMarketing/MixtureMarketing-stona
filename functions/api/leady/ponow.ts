@@ -14,8 +14,14 @@
  * `LINEAR_CLIENT_ID`+`LINEAR_CLIENT_SECRET` albo `LINEAR_API_KEY`) albo
  * `LINEAR_TEAM_LEADY_ID`), 401 (zły podpis albo czas), 409 (nonce), 400 (zły body).
  * Odpowiedź i logi nie zawierają kluczy ani danych leadów.
+ *
+ * MIX-2803: przy 503 log `leady-ponow:wylaczone …` z samymi wartościami true/false (który warunek zawiódł);
+ * na aliasach Preview za Cloudflare Access (`TURNSTILE_TEST_HOSTS`: dev., integracja.) te same wartości
+ * idą też w polu `diagnoza` odpowiedzi. Nigdy wartości ani długości sekretów, tylko wyniki porównań.
  */
 import { drenujKolejke, wlaczony, type LinearEnv } from '../_linear';
+import { trybAutoryzacji } from '../_linearToken';
+import { TURNSTILE_TEST_HOSTS } from '../_shared/turnstileMode';
 import { bladPodpisu, blad, json } from '../crm/_podpis';
 
 export interface PonowEnv extends LinearEnv {
@@ -27,6 +33,28 @@ const MAKS_BODY = 1024;
 const MIN_SEKRET = 32;
 
 type Body = { limit?: number; odblokuj?: boolean };
+
+/** MIX-2803: warunki włączenia rozbite na wartości true/false (bez wartości i długości sekretów). */
+export function diagnozaWylaczenia(env: PonowEnv) {
+  const sekret = env.LINEAR_PONOW_SECRET;
+  return {
+    sekret_jest: Boolean(sekret),
+    sekret_min_32: Boolean(sekret && sekret.length >= MIN_SEKRET),
+    oauth_id_jest: Boolean(env.LINEAR_CLIENT_ID),
+    oauth_sekret_jest: Boolean(env.LINEAR_CLIENT_SECRET),
+    klucz_api_jest: Boolean(env.LINEAR_API_KEY),
+    autoryzacja: trybAutoryzacji(env) ?? 'brak',
+    zespol_jest: Boolean(env.LINEAR_TEAM_LEADY_ID),
+  };
+}
+
+function hostPreview(url: string): boolean {
+  try {
+    return TURNSTILE_TEST_HOSTS.includes(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
 
 /** Body: pusty = domyślne wartości; inaczej obiekt JSON z `limit` (liczba całkowita 1–50) i `odblokuj` (boolean). */
 function czytajBody(tekst: string): Body | string {
@@ -57,7 +85,17 @@ export const onRequest: PagesFunction<PonowEnv> = async ({ request, env }) => {
   }
   const sekret = env.LINEAR_PONOW_SECRET;
   if (!sekret || sekret.length < MIN_SEKRET || !wlaczony(env)) {
-    return blad(503, 'Ponawianie leadów jest wyłączone.');
+    const d = diagnozaWylaczenia(env);
+    console.warn(
+      'leady-ponow:wylaczone ' +
+        Object.entries(d)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(' '),
+    );
+    const komunikat = 'Ponawianie leadów jest wyłączone.';
+    return hostPreview(request.url)
+      ? json({ blad: komunikat, diagnoza: d }, 503)
+      : blad(503, komunikat);
   }
   const zly = await bladPodpisu(request, env, Date.now(), { sekret, prefiks: PREFIKS_PONOW });
   if (zly) return zly;
