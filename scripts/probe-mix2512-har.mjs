@@ -216,6 +216,9 @@ function dial(hostPort, upstream, onReady, onFail) {
  * Lokalne proxy wyjścia (R1/R2): Chrome dostaje je w --proxy-server, więc KAŻDE połączenie przeglądarki (strona,
  * workery, okna, WebSocket, ruch samego Chrome) przechodzi tutaj. Tylko CONNECT do hosta z listy; zwykłe żądania
  * HTTP przez proxy i CONNECT spoza listy = 403 i licznik odmów.
+ *
+ * @param {string} baseOrigin
+ * @param {{ upstream?: { host: string, port: number } | null }} [opts]
  */
 export async function startEgressProxy(baseOrigin, { upstream = null } = {}) {
   const stats = { allowed: {}, refused: {} };
