@@ -181,7 +181,7 @@ describe('MIX-2832: kolory tekstu na jasnym tle', () => {
     expect(contrast('61b6de', 'ffffff')).toBeLessThan(4.5);
   });
 
-  it('strażnik łapie złe klasy (świadkowie: biały na bieli, primary, gray-400, granat, nieznany)', () => {
+  it('strażnik łapie złe klasy (świadkowie: biały na bieli, primary, gray-400, ciemne tła, nieznany)', () => {
     const box = document.createElement('div');
     box.innerHTML = [
       '<p class="text-white/75">a</p>',
@@ -190,8 +190,13 @@ describe('MIX-2832: kolory tekstu na jasnym tle', () => {
       '<div class="bg-[#0d1529]"><p class="text-dark">d</p></div>',
       '<p class="text-[#999999]">e</p>',
       '<p class="hover:text-white">f</p>',
+      // biały tekst na jasnym tle z klasą bg-* (tylko pigułka/indygo/czerwony znaczek zwalniają)
+      '<p class="bg-white text-white">g</p>',
+      // dawne ciemne tła wyglądu granatowego i przezroczyste nakładki
+      '<div class="bg-deep-dark"><p class="text-dark">h</p></div>',
+      '<p class="bg-white/10 text-dark">i</p>',
     ].join('');
-    expect(violations(box)).toHaveLength(6);
+    expect(violations(box)).toHaveLength(9);
     box.innerHTML =
       '<a class="bg-[#4D4B9F] text-white">ok</a><span class="bg-secondary"><svg class="text-white"></svg></span>';
     expect(violations(box)).toEqual([]);
