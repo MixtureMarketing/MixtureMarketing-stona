@@ -1,68 +1,107 @@
 #!/usr/bin/env node
-// MIX-2512: HAR na Preview — czy adres strony gościa z audytu (example.com) trafia do Zaraz/GA4.
+// MIX-2512: HAR — czy adres strony gościa z audytu (example.com) trafia do Zaraz/GA4.
 // Uwagi U1/U2 weryfikatora MIX-2502. Tylko pomiar, zero zmian w stronie.
 //
-//   node scripts/probe-mix2512-har.mjs <https://host-preview> <katalog-wyjścia>
-//   PROBE_ACCESS_ID_FILE / PROBE_ACCESS_SECRET_FILE: pliki tokenu usługi Cloudflare Access (oba albo żaden).
+//   node scripts/probe-mix2512-har.mjs <https://host> <katalog-wyjścia>
+//   PROBE_ACCESS_ID_FILE / PROBE_ACCESS_SECRET_FILE: pliki tokenu usługi Cloudflare Access (oba albo żaden;
+//   tylko dla Preview *.pages.dev; produkcja bez tokenu).
 //
 // Zasady:
-// - nagłówki Access idą WYŁĄCZNIE do żądań na origin Preview; nigdy nie trafiają do HAR ani na stdout;
+// - nagłówki Access idą WYŁĄCZNIE do żądań na origin Preview; do obcych originów są zdejmowane; nigdy nie
+//   trafiają do HAR ani na stdout;
 // - zgoda analityczna przyjęta w banerze („Akceptuję wszystkie”) na stronie głównej, potem scenariusz;
-// - blokada analityki z scripts/lib/prod-safe.mjs (wymóg repo): KAŻDE żądanie analityki (także i.js, gtm.js)
-//   jest ZAPISYWANE (adres, nagłówki, treść), a potem PRZERYWANE; nic nie dochodzi do GA4. Skutek: na domenie
-//   z Zaraz widać próbę ładowania i.js (adres + Referer), ale nie beacony, które i.js wysłałby po załadowaniu;
+// - blokada analityki z scripts/lib/prod-safe.mjs (wymóg repo) i druga linia w decideRequest: KAŻDE żądanie
+//   analityki (także i.js, s.js?z=, gtm.js) jest ZAPISYWANE (adres, nagłówki, treść), a potem PRZERYWANE;
+//   nic nie dochodzi do GA4;
+// - TYLKO ODCZYT: każde żądanie inne niż GET/HEAD (np. POST run_audit, który kreator wysyła sam po wejściu
+//   z ?url=) jest przerywane i liczone; na produkcji nic się nie zapisuje;
 // - trafienie = „example.com” (bez wielkości liter) w adresie, treści POST albo nagłówku Referer żądania
-//   analitycznego, sprawdzane w postaci surowej i po 1–2 krotnym dekodowaniu procentowym.
+//   analitycznego: surowo, po 1–2 krotnym dekodowaniu procentowym i w ciągach base64 (Zaraz s.js?z=).
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import puppeteer from 'puppeteer';
-import { createProdSafe } from './lib/prod-safe.mjs';
+import { createProdSafe, isAnalyticsUrl } from './lib/prod-safe.mjs';
 
 const NEEDLE = 'example.com';
 const GUEST = 'https://example.com';
 const UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 MixtureE2E/1';
-const DROP_HEADERS =
-  /^(cookie|authorization|cf-access-client-id|cf-access-client-secret|cf-access-jwt-assertion)$/i;
+const DROP_HEADERS = /^(cookie|authorization|cf-access-[a-z-]*|cf_authorization)$/i;
 
-export function isAnalytics(u) {
-  let x;
+function parse(u) {
   try {
-    x = new URL(u);
+    return new URL(String(u));
   } catch {
-    return false;
+    return null;
   }
-  if (x.pathname.startsWith('/cdn-cgi/zaraz/')) return true;
+}
+
+function normPath(p) {
+  let cur = p;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const d = decodeURIComponent(cur);
+      if (d === cur) break;
+      cur = d;
+    } catch {
+      break;
+    }
+  }
+  return cur.toLowerCase().replace(/\/{2,}/g, '/');
+}
+
+/** Analityka = to samo co prod-safe (jedno źródło prawdy), tylko dla adresów http(s). */
+export function isAnalytics(u) {
+  const x = parse(u);
+  if (!x || (x.protocol !== 'https:' && x.protocol !== 'http:')) return false;
+  return isAnalyticsUrl(x.href);
+}
+
+/** Żądanie do Zaraz (ścieżka /cdn-cgi/zaraz/ po normalizacji: wielkość liter, %, //). */
+export function isZaraz(u) {
+  const x = parse(u);
+  return !!x && /^\/cdn-cgi\/zaraz(\/|$)/.test(normPath(x.pathname));
+}
+
+/** Wysyłka danych (nie skrypt): Zaraz poza i.js, collect/ccm/pagead/ga-audiences, POST do analityki. */
+export function isBeacon(u, method) {
+  if (!isAnalytics(u)) return false;
+  const p = normPath(parse(u).pathname);
+  if (isZaraz(u)) return !/\/i\.js$/.test(p); // s.js?z= niesie stronę i uruchamia narzędzia po stronie serwera
   return (
-    /(^|\.)(google-analytics\.com|googletagmanager\.com|analytics\.google\.com|doubleclick\.net)$/i.test(
-      x.hostname,
-    ) ||
-    (/(^|\.)google\.com$/i.test(x.hostname) && /^\/(ccm|pagead|g\/collect)/.test(x.pathname))
+    String(method).toUpperCase() === 'POST' || /collect|\/ccm\/|\/pagead\/|ga-audiences/.test(p)
   );
 }
 
-export function isBeacon(u, method) {
-  const x = new URL(u);
-  if (x.pathname.startsWith('/cdn-cgi/zaraz/')) {
-    // i.js i s.js to skrypty; wszystko inne (t, track, …) to wysyłka danych
-    return !/\.js$/.test(x.pathname);
-  }
-  if (!isAnalytics(u)) return false;
-  return method === 'POST' || /collect|\/ccm\/|\/pagead\//.test(x.pathname);
-}
+const ACCESS_HEADER = /^cf-access-/i;
 
-// Nagłówki Access dokładani WYŁĄCZNIE do żądań na dokładnie ten sam origin co Preview (schemat+host+port).
+// Nagłówki Access dokładane WYŁĄCZNIE do żądań na dokładnie ten sam origin co Preview (schemat+host+port);
+// do każdego innego originu nagłówki Access są zdejmowane, także te już obecne w żądaniu.
 export function requestHeaders(url, baseOrigin, reqHeaders, access) {
-  let origin = null;
-  try {
-    const x = new URL(url);
-    if (x.protocol === 'https:') origin = x.origin; // blob:/data: mają origin rodzica, ale nie idą siecią
-  } catch {
-    /* data:, blob:, zły adres */
-  }
+  const x = parse(url);
+  const origin = x && x.protocol === 'https:' ? x.origin : null; // blob:/data: mają origin rodzica
   if (origin !== null && origin !== 'null' && origin === baseOrigin)
     return { ...reqHeaders, ...access };
-  return { ...reqHeaders };
+  const accessNames = new Set(Object.keys(access || {}).map((k) => k.toLowerCase()));
+  return Object.fromEntries(
+    Object.entries(reqHeaders || {}).filter(
+      ([k]) => !ACCESS_HEADER.test(k) && !accessNames.has(k.toLowerCase()),
+    ),
+  );
+}
+
+/**
+ * Decyzja dla żądania (poza prod-safe, który przerywa analitykę wcześniej):
+ * analityka -> przerwij i zapisz; zapis (metoda inna niż GET/HEAD) -> przerwij i policz; reszta -> dalej.
+ */
+export function decideRequest(url, method, reqHeaders, baseOrigin, access) {
+  if (isAnalytics(url)) return { action: 'abort', kind: 'analityka' };
+  if (!/^(GET|HEAD)$/i.test(String(method))) return { action: 'abort', kind: 'zapis' };
+  return {
+    action: 'continue',
+    kind: 'strona',
+    headers: requestHeaders(url, baseOrigin, reqHeaders, access),
+  };
 }
 
 // Nagłówki do HAR: bez cookies, Authorization i nagłówków Access.
@@ -70,10 +109,13 @@ export function harHeaders(h) {
   return Object.fromEntries(Object.entries(h || {}).filter(([k]) => !DROP_HEADERS.test(k)));
 }
 
-// Każde wystąpienie wartości tokenu w tekście -> ***.
+// Każde wystąpienie wartości tokenu (surowej i zakodowanej procentowo) w tekście -> ***.
 export function scrubSecrets(s, secretValues) {
   let t = String(s ?? '');
-  for (const v of secretValues) if (v) t = t.split(v).join('***');
+  for (const v of secretValues) {
+    if (!v) continue;
+    for (const form of new Set([v, encodeURIComponent(v)])) t = t.split(form).join('***');
+  }
   return t;
 }
 
@@ -93,28 +135,158 @@ function decodings(s) {
   return out;
 }
 
-export function has(s) {
-  if (!s) return false;
-  return decodings(String(s)).some((d) => d.toLowerCase().includes(NEEDLE));
+// Ciągi base64/base64url (≥ 12 znaków) zdekodowane do tekstu; Zaraz s.js?z= niesie tak adres strony.
+function base64Texts(s) {
+  const out = [];
+  for (const m of s.matchAll(/[A-Za-z0-9+/_-]{12,}={0,2}/g)) {
+    const t = Buffer.from(m[0], 'base64').toString('utf8');
+    if (t) out.push(t);
+  }
+  return out;
 }
 
-function snippet(s) {
+/** Wszystkie postaci tekstu do szukania: surowa, % ×1–2, base64 (z każdej z nich) i % ×1–2 po base64. */
+export function textForms(s) {
+  const first = decodings(String(s));
+  const out = [...first];
+  for (const d of first) for (const b of base64Texts(d)) out.push(...decodings(b));
+  return out;
+}
+
+export function has(s) {
+  if (!s) return false;
+  return textForms(s).some((d) => d.toLowerCase().includes(NEEDLE));
+}
+
+export function snippet(s) {
   if (!s) return null;
-  for (const d of decodings(String(s))) {
+  for (const d of textForms(s)) {
     const i = d.toLowerCase().indexOf(NEEDLE);
     if (i >= 0) return d.slice(Math.max(0, i - 80), i + 40);
   }
   return null;
 }
 
+/** Trafienie w żądaniu: adres, treść POST albo Referer. */
+export function entryHit(e) {
+  return has(e.url) || has(e.postData) || has((e.headers || {}).referer);
+}
+
+/** Liczby dla jednego przypadku: tylko faza „scenariusz” (zgoda na stronie głównej się nie liczy). */
+export function summarizeScenario(entries) {
+  const scen = entries.filter((e) => e.phase === 'scenariusz');
+  const hits = scen.filter(entryHit);
+  return {
+    analyticsRequests: entries.length,
+    analyticsRequestsScenario: scen.length,
+    zarazRequestsScenario: scen.filter((e) => isZaraz(e.url)).length,
+    otherRequestsScenario: scen.filter((e) => !isZaraz(e.url)).length,
+    beaconsScenario: scen.filter((e) => isBeacon(e.url, e.method)).length,
+    hits: {
+      total: hits.length,
+      zaraz: hits.filter((e) => isZaraz(e.url)).length,
+      google: hits.filter((e) => !isZaraz(e.url)).length,
+      inUrl: scen.filter((e) => has(e.url)).length,
+      inBody: scen.filter((e) => has(e.postData)).length,
+      inReferer: scen.filter((e) => has((e.headers || {}).referer)).length,
+    },
+    hitSamples: hits.slice(0, 5).map((e) => {
+      const x = parse(e.url);
+      return {
+        method: e.method,
+        path: x ? x.host + x.pathname : null,
+        url: snippet(e.url),
+        body: snippet(e.postData),
+        referer: snippet((e.headers || {}).referer),
+      };
+    }),
+    // ścieżki żądań analitycznych (bez zapytania) — dowód, co pomiar widział
+    pathsScenario: [
+      ...new Set(
+        scen.map((e) => {
+          const x = parse(e.url);
+          return x ? `${e.method} ${x.host}${x.pathname}` : 'zły adres';
+        }),
+      ),
+    ],
+  };
+}
+
+/** Oś czasu paska: czy adres gościa był w pasku i jak długo (ms). */
+export function guestInBar(tl) {
+  const iIn = tl.findIndex((x) => x.href.toLowerCase().includes(NEEDLE));
+  if (iIn < 0) return { ever: false, ms: 0 };
+  const back = tl.slice(iIn + 1).find((x) => !x.href.toLowerCase().includes(NEEDLE));
+  return { ever: true, ms: back ? back.ms - tl[iIn].ms : 'do końca pomiaru' };
+}
+
+/** Skrypty dokumentu HTML (bez komentarzy): pozycja skryptu czyszczącego i Zaraz (znacznik albo inline). */
+export function analyzeDocument(body) {
+  const b = String(body || '').replace(/<!--[\s\S]*?-->/g, '');
+  const scripts = [...b.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].map((m) => ({
+    attrs: m[1],
+    text: m[2],
+  }));
+  const scrubIdx = scripts.findIndex((s) => s.text.includes('__mmAuditDeepLink'));
+  const zarazIdx = scripts.findIndex((s) => /\/cdn-cgi\/zaraz\//i.test(s.attrs + s.text));
+  const z = zarazIdx >= 0 ? scripts[zarazIdx] : null;
+  return {
+    scripts: scripts.length,
+    scrubIdx,
+    scrubIsFirstScript: scrubIdx === 0,
+    zarazIdx,
+    zarazBeforeScrub: zarazIdx >= 0 && (scrubIdx < 0 || zarazIdx < scrubIdx),
+    zarazInline: !!z && z.text.trim().length > 0,
+    zarazHistoryHook: !!z && /pushState|replaceState|popstate|historyChange/.test(z.text),
+    accessLogin: /cloudflareaccess\.com/.test(b),
+  };
+}
+
+/** HAR 1.2 (żądania analityczne, przerwane), bez cookies i nagłówków Access, z czyszczeniem tokenu. */
+export function buildHar(entries, scrub) {
+  const har = {
+    log: {
+      version: '1.2',
+      creator: { name: 'probe-mix2512-har', version: '2' },
+      entries: entries.map((e) => ({
+        startedDateTime: new Date(e.t).toISOString(),
+        time: 0,
+        request: {
+          method: e.method,
+          url: e.url,
+          httpVersion: 'HTTP/2',
+          headers: Object.entries(harHeaders(e.headers)).map(([name, value]) => ({ name, value })),
+          queryString: [],
+          cookies: [],
+          headersSize: -1,
+          bodySize: e.postData ? e.postData.length : 0,
+          ...(e.postData
+            ? { postData: { mimeType: (e.headers || {})['content-type'] || '', text: e.postData } }
+            : {}),
+        },
+        response: {
+          status: 0,
+          statusText: 'przerwane (prod-safe)',
+          httpVersion: '',
+          headers: [],
+          cookies: [],
+          content: { size: 0, mimeType: '' },
+          redirectURL: '',
+          headersSize: -1,
+          bodySize: -1,
+        },
+        cache: {},
+        timings: { send: 0, wait: 0, receive: 0 },
+        comment: `faza=${e.phase}`,
+      })),
+    },
+  };
+  return scrub(JSON.stringify(har, null, 1));
+}
+
 async function main() {
   const [baseArg, outArg] = process.argv.slice(2);
-  let base;
-  try {
-    base = new URL(baseArg);
-  } catch {
-    /* niżej */
-  }
+  const base = parse(baseArg);
   if (!base || base.protocol !== 'https:' || !outArg) {
     console.error('użycie: probe-mix2512-har.mjs <https://host> <out>');
     process.exit(2);
@@ -144,7 +316,7 @@ async function main() {
     scenarios: {},
     fails: [],
   };
-
+  const nav = { waitUntil: 'networkidle2', timeout: 45000 };
   const scenarios = [
     {
       name: 'male-litery',
@@ -170,7 +342,6 @@ async function main() {
       },
     },
   ];
-  const nav = { waitUntil: 'networkidle2', timeout: 45000 };
 
   for (const sc of scenarios) {
     const ctx = await browser.createBrowserContext();
@@ -178,7 +349,7 @@ async function main() {
     await page.setViewport({ width: 1366, height: 768 });
     const entries = [];
     const docs = [];
-    const zarazScripts = [];
+    const writes = [];
     let phase = 'zgoda';
     const thirdPartyHosts = {};
     // Oś czasu adresu w pasku (U1): adres przy starcie dokumentu i każda zmiana historii, zanim ruszy kod strony.
@@ -199,85 +370,56 @@ async function main() {
         };
       }
     });
-    const record = (req, aborted) => {
-      const u = req.url();
+    const record = (req) => {
       entries.push({
         phase,
         t: Date.now(),
         method: req.method(),
-        url: u,
+        url: req.url(),
         headers: harHeaders(req.headers()),
         postData: req.postData() ? String(req.postData()).slice(0, 50000) : null,
-        beacon: isBeacon(u, req.method()),
-        aborted,
       });
     };
     const countHost = (u) => {
-      let x = null;
-      try {
-        x = new URL(u);
-      } catch {
-        /* data:, blob: */
-      }
+      const x = parse(u);
       if (x && x.origin !== base.origin && phase === 'scenariusz') {
         thirdPartyHosts[x.host] = (thirdPartyHosts[x.host] || 0) + 1;
       }
     };
-    // prod-safe (wymóg repo): każde żądanie analityki jest PRZERYWANE; onBlocked zapisuje je (adres, Referer,
-    // treść) przed przerwaniem. Reszta idzie przez handler z nagłówkami Access tylko dla originu Preview.
+    // prod-safe: analityka przerwana i zapisana w onBlocked; reszta przez decideRequest.
     await safe.protect(page, {
       userAgent: UA,
       onBlocked: (req) => {
         countHost(req.url());
-        record(req, true);
+        record(req);
       },
       handler: (req) => {
         const u = req.url();
         countHost(u);
-        if (isAnalytics(u)) {
-          // druga linia obrony: wzorzec probe szerszy niż prod-safe -> zapis i przerwanie beaconu
-          const beacon = isBeacon(u, req.method());
-          record(req, beacon);
-          if (beacon) return req.abort('blockedbyclient').catch(() => {});
+        const d = decideRequest(u, req.method(), req.headers(), base.origin, access);
+        if (d.action === 'abort') {
+          if (d.kind === 'analityka') record(req);
+          else {
+            const x = parse(u);
+            writes.push({ phase, method: req.method(), path: x ? x.host + x.pathname : '?' });
+          }
+          return req.abort('blockedbyclient').catch(() => {});
         }
-        return req
-          .continue({ headers: requestHeaders(u, base.origin, req.headers(), access) })
-          .catch(() => {});
+        return req.continue({ headers: d.headers }).catch(() => {});
       },
     });
     page.on('response', async (res) => {
-      const u = res.url();
-      try {
-        const x = new URL(u);
-        if (x.origin === base.origin && res.request().resourceType() === 'document') {
-          docs.push({
-            phase,
-            url: u,
-            status: res.status(),
-            body: await res.text().catch(() => ''),
-          });
-        }
-        if (x.pathname.startsWith('/cdn-cgi/zaraz/') && /\.js$/.test(x.pathname)) {
-          zarazScripts.push({
-            phase,
-            url: u,
-            status: res.status(),
-            body: await res.text().catch(() => ''),
-          });
-        }
-      } catch {
-        /* ignoruj */
+      const x = parse(res.url());
+      if (x && x.origin === base.origin && res.request().resourceType() === 'document') {
+        docs.push({ phase, url: x.href, status: res.status(), body: await res.text().catch(() => '') });
       }
     });
-    const r = { phaseUrls: {} };
+    const r = {};
     try {
       await page.goto(`${base.origin}/`, nav);
       const btn = await page.waitForSelector(
         'xpath/.//button[contains(., "Akceptuję wszystkie")]',
-        {
-          visible: true,
-          timeout: 20000,
-        },
+        { visible: true, timeout: 20000 },
       );
       await btn.click();
       await new Promise((ok) => setTimeout(ok, 4000));
@@ -288,130 +430,22 @@ async function main() {
       r.finalUrl = await page.evaluate(() => location.pathname + location.search);
       r.windowZaraz = await page.evaluate(() => typeof window.zaraz);
       r.addressTimeline = await page.evaluate(() => window.__m2512 || []);
-      r.guestInBarEver = r.addressTimeline.some((x) =>
-        x.href.toLowerCase().includes('example.com'),
-      );
-      // ile ms adres gościa był w pasku: od pierwszego wpisu z example.com do pierwszego późniejszego bez niego
-      const tl = r.addressTimeline;
-      const iIn = tl.findIndex((x) => x.href.toLowerCase().includes('example.com'));
-      const back =
-        iIn < 0
-          ? null
-          : tl.slice(iIn + 1).find((x) => !x.href.toLowerCase().includes('example.com'));
-      r.guestInBarMs = iIn < 0 ? 0 : back ? back.ms - tl[iIn].ms : 'do końca pomiaru';
+      const g = guestInBar(r.addressTimeline);
+      r.guestInBarEver = g.ever;
+      r.guestInBarMs = g.ms;
     } catch (e) {
       summary.fails.push(`${sc.name}: ${scrub(e.message).slice(0, 300)}`);
     }
-    const scen = entries.filter((e) => e.phase === 'scenariusz');
-    const hit = (e) => has(e.url) || has(e.postData) || has(e.headers.referer);
+    Object.assign(r, summarizeScenario(entries));
     r.thirdPartyHostsScenario = thirdPartyHosts;
-    r.analyticsRequests = entries.length;
-    r.analyticsRequestsScenario = scen.length;
-    r.zarazRequestsScenario = scen.filter((e) =>
-      new URL(e.url).pathname.startsWith('/cdn-cgi/zaraz/'),
-    ).length;
-    r.googleRequestsScenario = scen.length - r.zarazRequestsScenario;
-    r.beaconsScenario = scen.filter((e) => e.beacon).length;
-    r.hits = {
-      total: scen.filter(hit).length,
-      zaraz: scen.filter((e) => hit(e) && new URL(e.url).pathname.startsWith('/cdn-cgi/zaraz/'))
-        .length,
-      google: scen.filter((e) => hit(e) && !new URL(e.url).pathname.startsWith('/cdn-cgi/zaraz/'))
-        .length,
-      inUrl: scen.filter((e) => has(e.url)).length,
-      inBody: scen.filter((e) => has(e.postData)).length,
-      inReferer: scen.filter((e) => has(e.headers.referer)).length,
-    };
-    r.hitSamples = scen
-      .filter(hit)
-      .slice(0, 5)
-      .map((e) => ({
-        method: e.method,
-        path: (() => {
-          const x = new URL(e.url);
-          return x.host + x.pathname;
-        })(),
-        url: snippet(e.url),
-        body: snippet(e.postData),
-        referer: snippet(e.headers.referer),
-      }));
-    r.documents = docs.map((d) => {
-      const b = (d.body || '').replace(/<!--[\s\S]*?-->/g, ''); // komentarze HTML nie są skryptami
-      const firstScript = b.indexOf('<script');
-      const iJs = b.indexOf('/cdn-cgi/zaraz/i.js');
-      const iJsTag = iJs >= 0 ? b.lastIndexOf('<script', iJs) : -1;
-      const scriptsBefore =
-        iJsTag >= 0 ? (b.slice(0, iJsTag).match(/<script\b/g) || []).length : null;
-      return {
-        phase: d.phase,
-        path: new URL(d.url).pathname,
-        status: d.status,
-        accessLogin: /cloudflareaccess\.com/.test(b),
-        firstScriptPos: firstScript,
-        zarazIjsPos: iJs,
-        scriptsBeforeIjs: scriptsBefore,
-        scrubIsFirstScript:
-          firstScript >= 0 &&
-          b.slice(firstScript, b.indexOf('</script>', firstScript)).includes('__mmAuditDeepLink'),
-      };
-    });
-    r.zarazScripts = zarazScripts.map((z) => {
-      const m = (
-        z.body.match(/"?(historyChange|spa|trackHistory|history)[A-Za-z]*"?\s*:\s*[^,}]{1,20}/gi) ||
-        []
-      ).slice(0, 10);
-      return {
-        phase: z.phase,
-        path: new URL(z.url).pathname,
-        status: z.status,
-        bytes: z.body.length,
-        historyKeys: m,
-      };
-    });
-    // HAR 1.2 (żądania analityczne + dokumenty), bez cookies i nagłówków Access
-    const har = {
-      log: {
-        version: '1.2',
-        creator: { name: 'probe-mix2512-har', version: '1' },
-        entries: entries.map((e) => ({
-          startedDateTime: new Date(e.t).toISOString(),
-          time: 0,
-          request: {
-            method: e.method,
-            url: e.url,
-            httpVersion: 'HTTP/2',
-            headers: Object.entries(e.headers).map(([name, value]) => ({
-              name,
-              value: scrub(value),
-            })),
-            queryString: [],
-            cookies: [],
-            headersSize: -1,
-            bodySize: e.postData ? e.postData.length : 0,
-            ...(e.postData
-              ? { postData: { mimeType: e.headers['content-type'] || '', text: e.postData } }
-              : {}),
-          },
-          response: {
-            status: e.aborted ? 0 : -1,
-            statusText: e.aborted ? 'przerwane (beacon)' : '',
-            httpVersion: '',
-            headers: [],
-            cookies: [],
-            content: { size: 0, mimeType: '' },
-            redirectURL: '',
-            headersSize: -1,
-            bodySize: -1,
-          },
-          cache: {},
-          timings: { send: 0, wait: 0, receive: 0 },
-          comment: `faza=${e.phase}`,
-        })),
-      },
-    };
-    await fs.writeFile(path.join(out, `${sc.name}.har`), scrub(JSON.stringify(har, null, 1)));
-    for (const z of zarazScripts.slice(0, 1))
-      await fs.writeFile(path.join(out, `${sc.name}-zaraz-i.js.txt`), z.body);
+    r.writesBlocked = writes;
+    r.documents = docs.map((d) => ({
+      phase: d.phase,
+      path: parse(d.url).pathname,
+      status: d.status,
+      ...analyzeDocument(d.body),
+    }));
+    await fs.writeFile(path.join(out, `${sc.name}.har`), buildHar(entries, scrub));
     summary.scenarios[sc.name] = r;
     await ctx.close();
   }
@@ -419,19 +453,18 @@ async function main() {
   const pv = safe.finish(); // exitCode 1 przy przecieku analityki albo karcie bez blokady
   summary.prodSafe = { blocked: safe.stats.blocked, passed: safe.stats.passed, ok: pv.ok };
   if (!pv.ok) summary.fails.push(`prod-safe: ${pv.problems.join('; ')}`);
+  const accessFail = Object.values(summary.scenarios).some((r) =>
+    (r.documents || []).some((d) => d.accessLogin),
+  );
+  if (accessFail) summary.fails.push('dokument ze stroną logowania Cloudflare Access');
   const text = scrub(JSON.stringify(summary, null, 2));
   await fs.writeFile(path.join(out, 'podsumowanie.json'), text);
   console.log(text);
   for (const [n, r] of Object.entries(summary.scenarios)) {
     console.log(
-      `WYNIK ${n}: trafienia=${r.hits.total} (zaraz=${r.hits.zaraz}, google=${r.hits.google}; url=${r.hits.inUrl}, treść=${r.hits.inBody}, referer=${r.hits.inReferer}) żądania_analityczne=${r.analyticsRequestsScenario} beacony=${r.beaconsScenario} adres_w_pasku=${r.guestInBarEver} do_ms=${r.guestInBarMs}`,
+      `WYNIK ${n}: trafienia=${r.hits.total} (zaraz=${r.hits.zaraz}, google=${r.hits.google}; url=${r.hits.inUrl}, treść=${r.hits.inBody}, referer=${r.hits.inReferer}) żądania_analityczne=${r.analyticsRequestsScenario} (zaraz=${r.zarazRequestsScenario}) beacony=${r.beaconsScenario} zapisy_przerwane=${r.writesBlocked.length} adres_w_pasku=${r.guestInBarEver} do_ms=${r.guestInBarMs}`,
     );
   }
-  // Status 404 dokumentu (np. /AUDYT-360/) to wynik pomiaru, nie błąd; błąd = strona logowania Access.
-  const accessFail = Object.values(summary.scenarios).some((r) =>
-    (r.documents || []).some((d) => d.accessLogin),
-  );
-  if (accessFail) summary.fails.push('dokument ze stroną logowania Cloudflare Access');
   if (summary.fails.length) {
     console.error('BŁĘDY:\n' + summary.fails.join('\n'));
     process.exit(1);
