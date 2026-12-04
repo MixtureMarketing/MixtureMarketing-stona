@@ -5,6 +5,8 @@
 // W11 (klauzula RODO na białej karcie w tonie jasnym). Atrapy API i Turnstile jak w
 // CalculatorNewUi.test.tsx; stan ceny na żywo z atrapy hooka (bez sieci).
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve as resolvePath } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -213,6 +215,23 @@ describe('MIX-2832 stan „liczę” po wysyłce', () => {
       expect(li.className).not.toMatch(/opacity|animate-/);
       expect(li.getAttribute('style')).toBeNull();
     }
+  });
+
+  it('nakładka „liczę” pod stałym menu strony (--z-nav) i nad paskiem ceny (z-40)', async () => {
+    const css = readFileSync(resolvePath(dirname(new URL(import.meta.url).pathname), '../../../index.css'), 'utf8');
+    const nav = Number(/--z-nav:\s*(\d+)/.exec(css)?.[1]);
+    expect(nav).toBeGreaterThan(41);
+    submitPublicQuote.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    await fillAndSubmit();
+    await screen.findByText('Liczę Twoje widełki…');
+    const zs = cls(screen.getByTestId('calc-submitting'))
+      .map((t) => /^z-\[?(\d+)\]?$/.exec(t)?.[1])
+      .filter(Boolean)
+      .map(Number);
+    expect(zs).toHaveLength(1);
+    expect(zs[0]).toBeGreaterThan(40);
+    expect(zs[0]).toBeLessThan(nav);
   });
 
   it('przed wysyłką region statusu jest pusty i ukryty (sr-only)', async () => {

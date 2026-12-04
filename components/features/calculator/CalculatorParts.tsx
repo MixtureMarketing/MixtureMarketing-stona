@@ -111,6 +111,8 @@ const STEPS_TEXT = [
 /**
  * Stan „liczę” po kliknięciu wysyłki: nakładka na karcie kroku (formularz zostaje pod spodem).
  * Region role=status jest zawsze w DOM (puste sr-only), żeby czytnik ogłosił pojawienie się treści.
+ * Warstwa z-[45]: nad paskiem ceny (z-40, sticky w karcie), POD stałym menu strony (--z-nav = 50);
+ * przy z-50 biała nakładka rysowała się na menu i zasłaniała logo (sonda MIX-2832, 1366 px).
  */
 export const SubmittingOverlay: React.FC<{ active: boolean }> = ({ active }) => (
   <div
@@ -119,7 +121,7 @@ export const SubmittingOverlay: React.FC<{ active: boolean }> = ({ active }) => 
     data-testid="calc-submitting"
     className={
       active
-        ? 'absolute inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-white p-6 text-center text-dark sm:rounded-3xl'
+        ? 'absolute inset-0 z-[45] flex flex-col items-center justify-center gap-4 bg-white p-6 text-center text-dark sm:rounded-3xl'
         : 'sr-only'
     }
   >
