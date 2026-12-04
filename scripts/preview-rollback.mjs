@@ -114,7 +114,10 @@ export function trescAlarmu({
   smokePo,
 }) {
   let wycofanie;
-  if (wyborOutcome !== 'success')
+  // MIX-2822 (K2): krok wyboru nieuruchomiony (pominięty albo brak wyniku) to nie „nieudane wycofanie”.
+  if (!wyborOutcome || wyborOutcome === 'skipped')
+    wycofanie = `NIE URUCHOMIONE: krok „Wybór wersji” nie był uruchamiany (wynik: ${wyborOutcome || 'brak'}); Preview nie został wycofany.`;
+  else if (wyborOutcome !== 'success')
     wycofanie =
       'NIEUDANE: nie wybrano poprzedniej zielonej wersji (szczegóły w logu kroku „Wybór wersji”).';
   else if (wycofanieOutcome !== 'success')

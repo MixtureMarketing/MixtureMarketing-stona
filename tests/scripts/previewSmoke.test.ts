@@ -217,6 +217,104 @@ describe('preview-smoke: czerwone (nigdy zielony na błędzie)', () => {
   });
 });
 
+// MIX-2822 (K1): bieg 47392685651: /api/contact-submit HTTP 404 po 217 ms na świeżym wgraniu, ten sam
+// SHA wgrany ponownie = zielony. 404 na /api/* = Functions jeszcze nie gotowe → ponowienie z limitem.
+describe('preview-smoke: gotowość Pages Functions (MIX-2822)', () => {
+  /** Sztuczny zegar: czas płynie tylko w `czekaj` (bez prawdziwego spania). */
+  const zegar = () => {
+    let t = 0;
+    const przerwy: number[] = [];
+    return {
+      teraz: () => t,
+      czekaj: async (ms: number) => {
+        przerwy.push(ms);
+        t += ms;
+      },
+      przerwy,
+    };
+  };
+  /** Atrapa z sekwencją odpowiedzi API (ostatnia powtarzana); strony zawsze zielone. */
+  const sekwencja = (odp: { status: number; body?: string }[]) => {
+    let i = 0;
+    const wywolaniaApi: string[] = [];
+    const fetchImpl = (url: string) => {
+      const p = new URL(url).pathname;
+      if (p !== API.sciezka) return Promise.resolve(new Response(strona(p), { status: 200 }));
+      wywolaniaApi.push(url);
+      const o = odp[Math.min(i++, odp.length - 1)];
+      return Promise.resolve(new Response(o.body ?? '', { status: o.status }));
+    };
+    return { fetchImpl: fetchImpl as unknown as typeof fetch, wywolaniaApi };
+  };
+  const nie404 = { status: 404, body: '<!doctype html><title>Not found</title>' };
+  const gotowe = { status: 400, body: apiOk() };
+
+  it('funkcje jeszcze nie gotowe: 404, 404, potem 400 JSON = ZIELONY po ponowieniu', async () => {
+    const z = zegar();
+    const a = sekwencja([nie404, nie404, gotowe]);
+    const r = await testDymny({ url: URL_DEV, env: ENV, fetchImpl: a.fetchImpl, ...z });
+    expect(r.ok).toBe(true);
+    expect(a.wywolaniaApi).toHaveLength(3);
+    expect(z.przerwy).toEqual([smokeMod.PRZERWA_API_MS, smokeMod.PRZERWA_API_MS]);
+    const w = r.wyniki.find((x) => x.nazwa === API.sciezka) as { proby?: number; ok: boolean };
+    expect(w).toMatchObject({ ok: true, proby: 3 });
+  });
+  it('prawdziwy 404: 404 przez całe okno 60 s = CZERWONY z liczbą prób, bez czekania dłużej', async () => {
+    const z = zegar();
+    const a = sekwencja([nie404]);
+    const r = await testDymny({ url: URL_DEV, env: ENV, fetchImpl: a.fetchImpl, ...z });
+    expect(r.ok).toBe(false);
+    expect(smokeMod.OKNO_API_MS).toBe(60000);
+    const c = czerwone(r);
+    expect(c).toHaveLength(1);
+    expect(c[0]).toBe(
+      `${API.sciezka}: prawdziwy 404: Functions nie odpowiadają po 60 s (21 prób, okno gotowości 60 s)`,
+    );
+    expect(a.wywolaniaApi).toHaveLength(21);
+    expect(z.przerwy.reduce((s, x) => s + x, 0)).toBe(60000);
+  });
+  it('okno gotowości nie wychodzi poza limit całości (--limit-s)', async () => {
+    const z = zegar();
+    const a = sekwencja([nie404]);
+    const r = await testDymny({ url: URL_DEV, env: ENV, fetchImpl: a.fetchImpl, limitS: 10, ...z });
+    expect(r.ok).toBe(false);
+    expect(z.przerwy.reduce((s, x) => s + x, 0)).toBeLessThanOrEqual(10000);
+    expect(czerwone(r)[0]).toContain('prawdziwy 404');
+  });
+  it.each([500, 403, 503])('API HTTP %s = CZERWONY od razu, bez ponowienia', async (status) => {
+    const z = zegar();
+    const a = sekwencja([{ status }, gotowe]);
+    const r = await testDymny({ url: URL_DEV, env: ENV, fetchImpl: a.fetchImpl, ...z });
+    expect(r.ok).toBe(false);
+    expect(a.wywolaniaApi).toHaveLength(1);
+    expect(z.przerwy).toEqual([]);
+  });
+  it('404 na stronie (nie /api) = CZERWONY od razu, bez ponowienia', async () => {
+    const z = zegar();
+    const a = atrapa({ '/wycena/': { status: 404, body: 'x' } });
+    const r = await testDymny({ url: URL_DEV, env: ENV, fetchImpl: a.fetchImpl, ...z });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r)).toEqual(['/wycena/: HTTP 404']);
+    expect(a.wywolania.filter((w) => w.url.endsWith('/wycena/'))).toHaveLength(1);
+    expect(z.przerwy).toEqual([]);
+  });
+  it('404, potem 400 z inną treścią = CZERWONY (po gotowości ocena jak zwykle)', async () => {
+    const z = zegar();
+    const a = sekwencja([nie404, { status: 400, body: '{"message":"inny"}' }]);
+    const r = await testDymny({ url: URL_DEV, env: ENV, fetchImpl: a.fetchImpl, ...z });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r)[0]).toContain('nieoczekiwana treść');
+  });
+  it('zielona ścieżka bez 404: jedna próba API, zero czekania', async () => {
+    const z = zegar();
+    const a = sekwencja([gotowe]);
+    const r = await testDymny({ url: URL_DEV, env: ENV, fetchImpl: a.fetchImpl, ...z });
+    expect(r.ok).toBe(true);
+    expect(a.wywolaniaApi).toHaveLength(1);
+    expect(z.przerwy).toEqual([]);
+  });
+});
+
 describe('preview-smoke: adres (dane Access tylko do domeny projektu Pages)', () => {
   it.each([
     [URL_DEV, true],
