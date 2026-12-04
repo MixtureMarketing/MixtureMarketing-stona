@@ -1,11 +1,22 @@
 // MIX-2512: klasyfikacja żądań w pomiarze HAR (od niej zależą liczby trafień w raporcie)
 // oraz czyste funkcje main(): decyzja o żądaniu (tylko odczyt), liczenie trafień, HAR, analiza dokumentu.
+import net from 'node:net';
 import { describe, expect, it } from 'vitest';
 import {
   analyzeDocument,
   ALLOWED_FOREIGN,
+  BASE_PATHS,
   buildHar,
+  CHROME_PREFS,
+  chromeLaunchOptions,
   decideRequest,
+  handleBrowserPaused,
+  handlePageRequest,
+  isBasePathAllowed,
+  isConnectAllowed,
+  parseUpstream,
+  preparePage,
+  startEgressProxy,
   entryHit,
   guestInBar,
   harHeaders,
@@ -519,7 +530,7 @@ describe('MIX-2826: lista dozwolonych z odmową domyślną (U3 z MIX-2512, forma
       `${PROD}/audyt-360/?url=https://example.com`,
       `${PROD}/AUDYT-360/`,
       'https://MixtureMarketing.pl/assets/a.js',
-      'https://mixturemarketing.pl:443/x',
+      'https://mixturemarketing.pl:443/assets/x.js', // MIX-2831: origin bazowy tylko ze ścieżką z BASE_PATHS
       'https://cdn.sanity.io/images/azuef2ua/production/a-1x1.png?w=10',
       'https://cdn.sanity.io/files/azuef2ua/production/a.pdf',
       'https://azuef2ua.apicdn.sanity.io/v2021-10-21/data/query/production?query=x',
@@ -560,5 +571,413 @@ describe('MIX-2826: lista dozwolonych z odmową domyślną (U3 z MIX-2512, forma
     ).toBe(true);
     expect(offListEntry('z', 'GET', WA5[2], undefined, 'u=EXAMPLE.COM').guestHit).toBe(true);
     expect(offListEntry('z', 'GET', 'nie-adres', undefined, null).path).toBe('zły adres');
+  });
+});
+
+describe('MIX-2831 (R4): origin bazowy tylko ze ścieżkami z listy, po normalizacji', () => {
+  const base = PROD;
+  it('przepuszcza strony scenariuszy i zasoby statyczne (kontrola dodatnia)', () => {
+    for (const p of [
+      '/',
+      '/audyt-360/?url=https://example.com',
+      '/AUDYT-360/',
+      '/marketing/seo/',
+      '/assets/index-AbC_1-x.js',
+      '/assets/images/team/a.webp?w=10',
+      '/portfolio/klient/a.jpg',
+      '/favicon.png',
+      '/favicon-32.png',
+      '/apple-touch-icon.png',
+      '/cdn-cgi/challenge-platform/scripts/jsd/main.js',
+    ])
+      expect([p, isAllowed(`${base}${p}`, base)]).toEqual([p, true]);
+    expect(decideRequest(`${base}/assets/a.js`, 'GET', {}, base, {}).action).toBe('continue');
+  });
+
+  it('bramka Google na własnym originie i inne ścieżki spoza listy są przerywane', () => {
+    for (const p of [
+      '/g/collect?v=2',
+      '/gtag/js?id=G-X',
+      '/gtm.js?id=GTM-X',
+      '/pagead/conversion/1/',
+      '/ccm/collect',
+      '/measurement/conversion/',
+      '/rmkt/collect/1/',
+      '/api/audit/gdzie_w_google',
+      '/api/contact-submit',
+      '/assets',
+      '/assets/',
+      '/assetsx/a.js',
+      '/portfolio',
+      '/audyt-360',
+      '/Audyt-360/',
+      '/marketing/',
+      '/robots.txt',
+      '/.env',
+      '/assets/.hidden',
+    ])
+      expect([p, isAllowed(`${base}${p}`, base)]).toEqual([p, false]);
+    expect(decideRequest(`${base}/g/collect`, 'GET', {}, base, {})).toEqual({
+      action: 'abort',
+      kind: 'poza-lista',
+    });
+  });
+
+  it('każda forma zakodowana / znormalizowana bramki jest przerywana (%2e%2e, //, wielkość liter, ;, query)', () => {
+    const forms = [
+      '/assets/%2e%2e/g/collect',
+      '/assets/%2E%2E/g/collect',
+      '/assets/.%2e/g/collect',
+      '/assets/../g/collect',
+      '/assets/./../g/collect',
+      '/assets/..%2fg/collect',
+      '/assets/..%2Fg/collect',
+      '/assets/%2fg/collect',
+      '/assets/..%5cg/collect',
+      '/assets\\..\\g\\collect',
+      '/assets//g/collect',
+      '//assets/x.js',
+      '/assets/x.js//',
+      '/ASSETS/x.js',
+      '/Assets/x.js',
+      '/G/COLLECT',
+      '/assets/x.js;/../../g/collect',
+      '/assets/x;jsessionid=1',
+      '/assets/a%3b.js',
+      '/assets/x%3F/../../g/collect',
+      '/assets/x%3F/g/collect',
+      '/g/collect?/assets/x.js',
+      '/g/collect#/assets/x.js',
+      '/assets/x.js%00',
+      '/assets/%67/collect',
+      '/%61ssets/x.js',
+      '/ａssets/x.js',
+      '/assets/x y.js',
+      '/assets/@x.js',
+      '/assets/x:y.js',
+    ];
+    for (const p of forms) {
+      expect([p, isAllowed(`${base}${p}`, base)]).toEqual([p, false]);
+      expect([p, decideRequest(`${base}${p}`, 'GET', {}, base, {}).action]).toEqual([p, 'abort']);
+    }
+    // świadek: forma po kanonizacji URL (`..` rozwiązane) to bramka, nie zasób
+    expect(new URL(`${base}/assets/%2e%2e/g/collect`).pathname).toBe('/g/collect');
+    expect(isBasePathAllowed('/assets/x.js')).toBe(true);
+    expect(isBasePathAllowed('/assets/x.js/')).toBe(true);
+  });
+
+  it('obcy host z listy: zakodowane przejścia w ścieżce są przerywane', () => {
+    for (const u of [
+      'https://cdn.sanity.io/images/..%2f..%2fx',
+      'https://cdn.sanity.io/images/%2e%2e/x',
+      'https://cdn.sanity.io/images/%2E./x',
+      'https://cdn.sanity.io/images//x',
+      'https://cdn.sanity.io/images/x;y',
+      'https://cdn.sanity.io/images/..%5Cx',
+      'https://challenges.cloudflare.com/turnstile/%2e%2e/rmkt/collect',
+    ])
+      expect([u, isAllowed(u, base)]).toEqual([u, false]);
+    expect(isAllowed('https://cdn.sanity.io/images/p/production/a-1x1.png', base)).toBe(true);
+  });
+
+  it('lista ścieżek jest niezmienna', () => {
+    expect(Object.isFrozen(BASE_PATHS)).toBe(true);
+    expect(Object.isFrozen(BASE_PATHS.exact)).toBe(true);
+    expect(Object.isFrozen(BASE_PATHS.prefix)).toBe(true);
+  });
+});
+
+describe('MIX-2831 (R1/R2): proxy wyjścia z listą hostów, flagi i profil Chrome', () => {
+  const PREVIEW = 'https://integracja.mixturemarketing-stona.pages.dev';
+  it('CONNECT: origin bazowy i hosty listy na 443 przechodzą (kontrola dodatnia)', () => {
+    expect(isConnectAllowed('mixturemarketing.pl:443', PROD)).toBe(true);
+    expect(isConnectAllowed('integracja.mixturemarketing-stona.pages.dev:443', PREVIEW)).toBe(true);
+    expect(isConnectAllowed('baza.test:8443', 'https://baza.test:8443')).toBe(true);
+    for (const a of ALLOWED_FOREIGN) expect(isConnectAllowed(`${a.host}:443`, PROD)).toBe(true);
+  });
+
+  it('CONNECT spoza listy (Google, port, wielkość liter, IP, podszycie) = odmowa', () => {
+    for (const hp of [
+      'accounts.google.com:443',
+      'update.googleapis.com:443',
+      'clients2.google.com:443',
+      'clients2.google.com:80',
+      'www.google.com:443',
+      'www.googleadservices.com:443',
+      'stun.l.google.com:19302',
+      'mixturemarketing.pl:80',
+      'mixturemarketing.pl:8443',
+      'www.mixturemarketing.pl:443',
+      'MixtureMarketing.pl:443',
+      'mixturemarketing.pl.:443',
+      'mixturemarketing.pl',
+      'mixturemarketing.pl:443:1',
+      'user@mixturemarketing.pl:443',
+      'cdn.sanity.io:80',
+      'cdn.sanity.io.evil.example:443',
+      'evilcdn.sanity.io:443',
+      'x.cdn.sanity.io:443',
+      '127.0.0.1:443',
+      '[::1]:443',
+      '142.250.0.1:443',
+      '',
+      'integracja.mixturemarketing-stona.pages.dev:443',
+    ])
+      expect([hp, isConnectAllowed(hp, PROD)]).toEqual([hp, false]);
+    expect(isConnectAllowed('mixturemarketing.pl:443', 'http://mixturemarketing.pl')).toBe(false);
+    expect(isConnectAllowed('mixturemarketing.pl:443', 'zły')).toBe(false);
+  });
+
+  it('proxy wyższego rzędu (tylko testy): wyłącznie loopback', () => {
+    expect(parseUpstream(undefined)).toBe(null);
+    expect(parseUpstream('http://127.0.0.1:3128')).toEqual({ host: '127.0.0.1', port: 3128 });
+    expect(parseUpstream('http://localhost:3128/')).toEqual({ host: 'localhost', port: 3128 });
+    for (const u of [
+      'http://10.0.0.1:3128',
+      'http://proxy.example:3128',
+      'https://127.0.0.1:3128',
+      'http://127.0.0.1',
+      'http://u:p@127.0.0.1:3128',
+      'http://127.0.0.1:3128/x',
+      'http://127.0.0.1.evil.example:3128',
+      'nie-adres',
+    ])
+      expect(() => parseUpstream(u)).toThrow(/PROBE_UPSTREAM_PROXY/);
+  });
+
+  it('flagi startowe: wszystko przez proxy (też loopback), DNS tylko w proxy, bez ruchu Chrome do Google', () => {
+    const o = chromeLaunchOptions(4321, '/x/profil');
+    expect(o.userDataDir).toBe('/x/profil');
+    expect(o.args).toEqual(
+      expect.arrayContaining([
+        '--proxy-server=http://127.0.0.1:4321',
+        '--proxy-bypass-list=<-loopback>',
+        '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
+        '--disable-quic',
+        '--disable-background-networking',
+        '--disable-component-update',
+        '--disable-domain-reliability',
+        '--disable-sync',
+        '--dns-prefetch-disable',
+        '--no-pings',
+      ]),
+    );
+    const feat = o.args.find((a) => a.startsWith('--disable-features='));
+    expect(feat).toMatch(/NetworkTimeServiceQuerying/);
+    expect(o.args.filter((a) => a.startsWith('--proxy-server'))).toHaveLength(1);
+    expect(
+      o.args.some((a) => /ignore-certificate-errors|proxy-bypass-list=(?!<-loopback>)/.test(a)),
+    ).toBe(false);
+    expect(CHROME_PREFS.webrtc.ip_handling_policy).toBe('disable_non_proxied_udp');
+    expect(CHROME_PREFS.webrtc.nonproxied_udp_enabled).toBe(false);
+    expect(CHROME_PREFS.net.network_prediction_options).toBe(2);
+    expect(CHROME_PREFS.dns_prefetching.enabled).toBe(false);
+    expect(Object.isFrozen(CHROME_PREFS)).toBe(true);
+  });
+});
+
+describe('MIX-2831 (R3): obsługa żądań w main() i w warstwie przeglądarki', () => {
+  const fakeReq = (url: string, method = 'GET', headers: Record<string, string> = {}) => {
+    const calls: string[] = [];
+    return {
+      calls,
+      url: () => url,
+      method: () => method,
+      headers: () => headers,
+      postData: () => undefined,
+      abort: (r: string) => {
+        calls.push(`abort:${r}`);
+        return Promise.resolve();
+      },
+      continue: (o: { headers: Record<string, string> }) => {
+        calls.push(`continue:${JSON.stringify(o.headers)}`);
+        return Promise.resolve();
+      },
+    };
+  };
+  const mkCtx = () => {
+    const c = {
+      baseOrigin: PROD,
+      access: { 'CF-Access-Client-Id': 'ID-TEST' },
+      phase: () => 'scenariusz',
+      hosts: [] as string[],
+      recorded: [] as string[],
+      offList: [] as unknown[],
+      writes: [] as unknown[],
+      countHost: (u: string) => c.hosts.push(u),
+      record: (r: { url: () => string }) => c.recorded.push(r.url()),
+    };
+    return c;
+  };
+
+  it('spoza listy (W-A5 i bramka na własnym originie): abort + ślad w offList, bez continue', async () => {
+    for (const u of [
+      ...[`${PROD}/g/collect?x=example.com`],
+      'https://www.google.com/rmkt/collect/1/',
+    ]) {
+      const ctx = mkCtx();
+      const req = fakeReq(u, 'GET', { referer: `${PROD}/audyt-360/?url=example.com` });
+      await handlePageRequest(req, ctx);
+      expect(req.calls).toEqual(['abort:blockedbyclient']);
+      expect(ctx.offList).toHaveLength(1);
+      expect(ctx.offList[0]).toMatchObject({ phase: 'scenariusz', method: 'GET', guestHit: true });
+      expect(ctx.recorded).toEqual([]);
+      expect(ctx.hosts).toEqual([u]);
+    }
+  });
+
+  it('analityka zapisana, zapis policzony, strona z listy dalej z nagłówkami Access', async () => {
+    let ctx = mkCtx();
+    let req = fakeReq(`${PROD}/cdn-cgi/zaraz/t`, 'POST');
+    await handlePageRequest(req, ctx);
+    expect([req.calls, ctx.recorded, ctx.offList, ctx.writes]).toEqual([
+      ['abort:blockedbyclient'],
+      [`${PROD}/cdn-cgi/zaraz/t`],
+      [],
+      [],
+    ]);
+    ctx = mkCtx();
+    req = fakeReq(`${PROD}/api/audit/run_audit`, 'POST');
+    await handlePageRequest(req, ctx);
+    expect(req.calls).toEqual(['abort:blockedbyclient']);
+    expect(ctx.writes).toEqual([
+      { phase: 'scenariusz', method: 'POST', path: 'mixturemarketing.pl/api/audit/run_audit' },
+    ]);
+    ctx = mkCtx();
+    req = fakeReq(`${PROD}/assets/a.js`, 'GET', { accept: '*/*' });
+    await handlePageRequest(req, ctx);
+    expect(req.calls).toEqual([
+      `continue:${JSON.stringify({ accept: '*/*', 'CF-Access-Client-Id': 'ID-TEST' })}`,
+    ]);
+    expect([ctx.offList, ctx.writes, ctx.recorded]).toEqual([[], [], []]);
+  });
+
+  it('warstwa przeglądarki: ta sama decyzja; spoza listy = failRequest, z listy = continueRequest', async () => {
+    const sent: [string, Record<string, unknown>][] = [];
+    const session = {
+      send: (m: string, p: Record<string, unknown>) => {
+        sent.push([m, p]);
+        return Promise.resolve();
+      },
+    };
+    const stats = { blocked: [] as unknown[], passed: 0, targets: {} };
+    const ev = (requestId: string, url: string, method = 'GET', resourceType = 'XHR') => ({
+      requestId,
+      resourceType,
+      request: { url, method, headers: {} },
+    });
+    await handleBrowserPaused(session, ev('1', 'https://swout.test/x'), PROD, stats);
+    await handleBrowserPaused(session, ev('2', `${PROD}/g/collect`), PROD, stats);
+    await handleBrowserPaused(session, ev('3', `${PROD}/cdn-cgi/zaraz/i.js`), PROD, stats);
+    await handleBrowserPaused(session, ev('4', `${PROD}/x`, 'POST'), PROD, stats);
+    await handleBrowserPaused(session, ev('5', 'https://cdn.sanity.io/images/a.png'), PROD, stats);
+    await handleBrowserPaused(
+      session,
+      ev('6', `${PROD}/assets/sw.js`, 'GET', 'Other'),
+      PROD,
+      stats,
+    );
+    expect(sent).toEqual([
+      ['Fetch.failRequest', { requestId: '1', errorReason: 'BlockedByClient' }],
+      ['Fetch.failRequest', { requestId: '2', errorReason: 'BlockedByClient' }],
+      ['Fetch.failRequest', { requestId: '3', errorReason: 'BlockedByClient' }],
+      ['Fetch.failRequest', { requestId: '4', errorReason: 'BlockedByClient' }],
+      ['Fetch.continueRequest', { requestId: '5' }],
+      ['Fetch.continueRequest', { requestId: '6' }],
+    ]);
+    expect(stats.passed).toBe(2);
+    expect(stats.blocked.map((b) => (b as { kind: string }).kind)).toEqual([
+      'poza-lista',
+      'poza-lista',
+      'analityka',
+      'zapis',
+    ]);
+  });
+});
+
+describe('MIX-2831: proxy wyjścia na prawdziwych gniazdach (bez Chrome, tylko 127.0.0.1)', () => {
+  const connect = (port: number, line: string) =>
+    new Promise<string>((ok) => {
+      const s = net.connect(port, '127.0.0.1', () => s.write(line));
+      let t = '';
+      s.on('data', (d) => {
+        t += d.toString('latin1');
+        if (t.includes('\r\n\r\n')) {
+          s.destroy();
+          ok(t.split('\r\n')[0]);
+        }
+      });
+      s.on('error', () => ok('błąd'));
+      s.on('close', () => ok(t.split('\r\n')[0] || 'zamknięte'));
+    });
+
+  it('odmowa = 403 i nic nie dochodzi do proxy wyższego rzędu; z listy = tunel', async () => {
+    const seen: string[] = [];
+    const up = net.createServer((s) => {
+      s.once('data', (d) => {
+        seen.push(d.toString('latin1').split('\r\n')[0]);
+        s.end('HTTP/1.1 200 OK\r\n\r\n');
+      });
+    });
+    await new Promise<void>((r) => up.listen(0, '127.0.0.1', () => r()));
+    const upPort = (up.address() as net.AddressInfo).port;
+    const px = await startEgressProxy(PROD, { upstream: { host: '127.0.0.1', port: upPort } });
+    try {
+      const deny = [
+        'CONNECT accounts.google.com:443 HTTP/1.1\r\nHost: x\r\n\r\n',
+        'CONNECT www.google.com:443 HTTP/1.1\r\nHost: x\r\n\r\n',
+        'CONNECT mixturemarketing.pl:80 HTTP/1.1\r\nHost: x\r\n\r\n',
+        'GET http://clients2.google.com/time/1/current HTTP/1.1\r\nHost: clients2.google.com\r\n\r\n',
+      ];
+      for (const l of deny)
+        expect([l.split(' ')[1], await connect(px.port, l)]).toEqual([
+          l.split(' ')[1],
+          'HTTP/1.1 403 Forbidden',
+        ]);
+      expect(seen).toEqual([]);
+      const okLine = await connect(
+        px.port,
+        'CONNECT cdn.sanity.io:443 HTTP/1.1\r\nHost: x\r\n\r\n',
+      );
+      expect(okLine).toMatch(/^HTTP\/1\.1 200/);
+      expect(seen).toEqual(['CONNECT cdn.sanity.io:443 HTTP/1.1']);
+      expect(px.stats.allowed).toEqual({ 'cdn.sanity.io:443': 1 });
+      expect(Object.keys(px.stats.refused).sort()).toEqual(
+        [
+          'accounts.google.com:443',
+          'http clients2.google.com',
+          'mixturemarketing.pl:80',
+          'www.google.com:443',
+        ].sort(),
+      );
+    } finally {
+      await px.close();
+      up.close();
+    }
+  });
+});
+
+describe('MIX-2831 (R1): karta przed nawigacją', () => {
+  it('service worker omijany (setBypassServiceWorker(true)) i WebSockety liczone bez zapytania', async () => {
+    const calls: string[] = [];
+    const handlers: Record<string, (e: { url: string }) => void> = {};
+    const page = {
+      setBypassServiceWorker: async (v: boolean) => {
+        calls.push(`bypass:${v}`);
+      },
+      createCDPSession: async () => ({
+        on: (ev: string, h: (e: { url: string }) => void) => {
+          handlers[ev] = h;
+        },
+        send: async (m: string) => {
+          calls.push(m);
+        },
+      }),
+    };
+    const ws = await preparePage(page);
+    expect(calls).toEqual(['bypass:true', 'Network.enable']);
+    handlers['Network.webSocketCreated']({ url: 'wss://ws-out.test/w?x=example.com' });
+    handlers['Network.webSocketCreated']({ url: 'nie adres' });
+    expect(ws).toEqual(['wss://ws-out.test/w', 'zły adres']);
   });
 });
