@@ -1046,7 +1046,7 @@ describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa 
       'wss://mixture.example/assets/ws?u=https%253A%252F%252Fexample.com',
     ],
     ['base64 w zapytaniu', `wss://mixture.example/assets/ws?z=${b64('https://example.com/')}`],
-    ['base64url w ścieżce', `wss://mixture.example/assets/${b64url('https://example.com/x')}`],
+    ['base64url w zapytaniu', `wss://mixture.example/assets/ws?z=${b64url('https://example.com/x')}`],
     ['wielkie litery', 'wss://mixture.example/assets/ws?u=EXAMPLE.COM'],
     ['host z listy', 'wss://cdn.sanity.io/images/ws?ref=example.com'],
   ])('ścieżka z listy, ale adres gościa (%s) = błąd', (_, url) => {
