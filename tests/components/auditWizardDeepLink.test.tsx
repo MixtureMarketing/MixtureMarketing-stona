@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -19,7 +20,7 @@ import {
   type Mock,
   type MockInstance,
 } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { configure, render, screen, waitFor } from '@testing-library/react';
 import { auditService, type AuditOgolny } from '@/services/auditService';
 import { CONSENT_STORAGE_KEY } from '@/utils/consentValue';
 import { REFUSED, sanitizeGa4Event } from '@/utils/ga4Events';
@@ -87,6 +88,16 @@ const named = (name: string) => hits.filter((h) => h.event === name);
 const setConsent = (analytics: boolean) =>
   window.localStorage.setItem(CONSENT_STORAGE_KEY, JSON.stringify({ analytics, marketing: false }));
 
+// MIX-2733: pod obciążeniem pełnej kontroli domyślne 1 s czekania RTL (findBy/waitFor) to za
+// mało (bieg m2733-s3 3a: render kreatora 1,4 s już na spokojnej maszynie). Dłuższe czekanie
+// nie zmienia żadnej asercji; test i tak kończy się, gdy warunek jest spełniony.
+configure({ asyncUtilTimeout: 5000 });
+vi.setConfig({ testTimeout: 20000 });
+// Koszt pierwszego importu kreatora poza czasem testu (wcześniej liczył się w pierwszym renderze).
+beforeAll(async () => {
+  await import('@/components/features/audit/AuditWizard');
+});
+
 const origUrl = window.location.href;
 beforeEach(() => {
   hits = [];
@@ -127,6 +138,15 @@ async function renderWizard(strict = true) {
 
 const leaks = (text: string) =>
   [HOST, encodeURIComponent(SITE), 'url='].filter((s) => text.includes(s));
+
+// MIX-2733 (uwaga 2 weryfikatora MIX-2585): `wynik-ogolny` jest w DOM po commicie Reacta, a
+// audit_result wysyła useEffect (efekt pasywny) chwilę później. findByTestId rozstrzyga się na
+// samej zmianie DOM, więc pod obciążeniem test widział tylko audit_start (hits.length 1).
+// Czekamy na zdarzenie, które sprawdzamy; asercje (≥ 2 zdarzenia, zero adresu) bez zmian.
+async function wynikIZdarzenie() {
+  await screen.findByTestId('wynik-ogolny');
+  await waitFor(() => expect(named('audit_result')).toHaveLength(1));
+}
 
 describe('K1: skrypt w <head> czyści pasek przed analityką', () => {
   it('jest pierwszym skryptem dokumentu (przed Consent Mode i Zaraz)', () => {
@@ -360,7 +380,7 @@ describe('MIX-2507 K2 (U3): ścieżka bez względu na wielkość liter', () => {
     runHeadScript();
     expect(leaks(window.location.href)).toEqual([]);
     await renderWizard();
-    await screen.findByTestId('wynik-ogolny');
+    await wynikIZdarzenie();
     expect(runAudit.mock.calls.every((c) => c[0] === SITE)).toBe(true);
     for (const h of hits) expect(leaks(JSON.stringify(h) + h.href), h.event).toEqual([]);
   });
@@ -554,7 +574,7 @@ describe('MIX-2507 r2: ścieżka z kodowaniem procentowym (router dekoduje i ren
       window.history.pushState({}, '', `${p}?url=${encodeURIComponent(SITE)}`);
       runHeadScript();
       await renderWizard();
-      await screen.findByTestId('wynik-ogolny');
+      await wynikIZdarzenie();
       expect(runAudit.mock.calls.every((c) => c[0] === SITE)).toBe(true);
       expect(leaks(window.location.href)).toEqual([]);
       expect(hits.length).toBeGreaterThanOrEqual(2);
@@ -565,7 +585,7 @@ describe('MIX-2507 r2: ścieżka z kodowaniem procentowym (router dekoduje i ren
       window.history.pushState({}, '', `${p}?url=${encodeURIComponent(SITE)}`);
       await renderWizard();
       expect(leaks(window.location.href)).toEqual([]);
-      await screen.findByTestId('wynik-ogolny');
+      await wynikIZdarzenie();
       for (const h of hits) expect(leaks(JSON.stringify(h) + h.href), h.event).toEqual([]);
     });
   }
