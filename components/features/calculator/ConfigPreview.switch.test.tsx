@@ -3,7 +3,7 @@
 // LivePriceBar.test.tsx), liczniki czasu sztuczne.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { PublicQuestion } from '../../../services/calculatorService';
 
@@ -144,7 +144,8 @@ describe('podgląd włączony', () => {
     expect(screen.queryByTestId('config-scope')).not.toBeInTheDocument();
     await wait(400);
     expect(requestPricePreview).toHaveBeenCalledTimes(1);
-    const items = screen.getAllByRole('listitem');
+    // MIX-2832: ta sama lista jest też w prawej kolumnie „Twój projekt”; tu sam podgląd.
+    const items = within(screen.getByTestId('config-scope')).getAllByRole('listitem');
     expect(items.map((i) => i.textContent)).toEqual([
       'Koszyk i płatnościZakupy bez zakładania konta.',
       'Dwie wersje językowe',
@@ -158,7 +159,7 @@ describe('podgląd włączony', () => {
     pick('Portal');
     await wait(400);
     expect(screen.queryByTestId('config-sketch')).not.toBeInTheDocument();
-    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(within(screen.getByTestId('config-scope')).getAllByRole('listitem')).toHaveLength(2);
   });
 
   it('K5 pusty zakres albo serwer v1 = lista ukryta, szkic zostaje', async () => {

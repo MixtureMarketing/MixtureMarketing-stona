@@ -11,13 +11,13 @@ const BookingEmbed: React.FC = () => (
     data-testid="booking-embed"
     className="mt-8 text-left"
   >
-    <h3 id="booking-embed-title" className="text-xl font-bold text-white text-center">
+    <h3 id="booking-embed-title" className="text-xl font-bold text-dark text-center">
       Wybierz termin rozmowy
     </h3>
-    <p className="mt-2 mb-4 text-sm text-gray-300 text-center">
+    <p className="mt-2 mb-4 text-sm text-gray-700 text-center">
       Twoja konfiguracja jest już u nas. Kliknij wolny termin, a rozmowę dopiszemy do kalendarza.
     </p>
-    <div className="w-full h-[600px] md:h-[640px] overflow-hidden rounded-2xl border border-white/10 bg-white">
+    <div className="w-full h-[600px] md:h-[640px] overflow-hidden rounded-2xl border border-gray-100 bg-white">
       <iframe
         src={CALENDAR_IFRAME_SRC}
         title="Wolne terminy rozmowy (Kalendarz Google)"

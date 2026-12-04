@@ -153,7 +153,7 @@ describe('PublicCalculator — błąd walidacji na innym kroku', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Twój e-mail')));
     const input = screen.getByLabelText('Twój e-mail');
     expect(input).toHaveAttribute('aria-invalid', 'true');
-    expect(input).toHaveAttribute('aria-describedby', 'calc-email-err');
+    expect(input).toHaveAttribute('aria-describedby', 'calc-email-err calc-email-help');
     expect(screen.getByText(/Krok 3 z 3/)).toBeInTheDocument();
     expect(submitPublicQuote).not.toHaveBeenCalled();
   });

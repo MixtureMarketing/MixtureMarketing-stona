@@ -1,7 +1,7 @@
-// MIX-1867: nowy wygląd kalkulatora /wycena/ za przełącznikiem VITE_MM_CALC_NEW_UI.
-// Wyłączony = stary wygląd (bez paska postępu z rolą progressbar, bez kart pytań). Włączony = pasek
-// postępu z nazwami kroków, karty pytań, cele dotyku ≥ 48 px, fokus na nagłówku kroku po Dalej/Wstecz,
-// stany ładowania/błędu, osobny komunikat o niedziałającym zabezpieczeniu, ekran wyniku z fokusem.
+// MIX-1867 (zachowanie kroków), od MIX-2832 jedyny wygląd kalkulatora /wycena/ (układ A, jasny):
+// pasek postępu z nazwami kroków, pytania, cele dotyku ≥ 48 px, fokus na nagłówku kroku po
+// Dalej/Wstecz, stany ładowania/błędu, osobny komunikat o niedziałającym zabezpieczeniu, ekran
+// wyniku z fokusem.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -58,7 +58,7 @@ vi.mock('../contact/TurnstileWidget', async () => {
 
 import PublicCalculator from './PublicCalculator';
 import CalculatorForm from './CalculatorForm';
-import { CAPTCHA_START_ERROR, NEW_UI_CONTRAST, isCalcNewUiEnabled } from './calcUi';
+import { CAPTCHA_START_ERROR } from './calcUi';
 
 const renderCalc = () =>
   render(
@@ -84,66 +84,36 @@ beforeEach(() => {
     ok: true,
     result: { priceRange: { min: 12000, max: 18000 } },
   });
-  vi.stubEnv('VITE_MM_CALC_NEW_UI', '1');
 });
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('MIX-1867 przełącznik VITE_MM_CALC_NEW_UI', () => {
-  it('włącza tylko 1 (MIX-1846: true już nie włącza)', () => {
-    expect(isCalcNewUiEnabled('1')).toBe(true);
-    for (const v of ['', null, '0', 'true', 'TRUE', 'yes', 1])
-      expect(isCalcNewUiEnabled(v)).toBe(false);
-    vi.stubEnv('VITE_MM_CALC_NEW_UI', '');
-    expect(isCalcNewUiEnabled()).toBe(false);
-  });
-
-  it('wyłączony (pusty, jak na produkcji): stary wygląd, bez paska postępu i kart pytań', async () => {
-    vi.stubEnv('VITE_MM_CALC_NEW_UI', '');
+describe('MIX-2832 jeden wygląd', () => {
+  it('jeden jasny DOM: data-calc-ui="light", pasek postępu, bez klas granatowego wyglądu', async () => {
     const { container } = renderCalc();
     await screen.findByText('Jaki jest cel projektu?');
-    // Stary DOM bez zmian (migawka MIX-847 w tests/components/RodoZgoda.test.tsx).
-    expect(container.querySelector('[data-calc-ui]')).toBeNull();
-    expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(screen.queryByTestId('calc-question')).toBeNull();
-    expect(screen.getByText(/Krok 1 z 3/)).toBeInTheDocument();
-    // Stary cel dotyku opcji (MIX-1412) bez zmian.
-    expect(screen.getByRole('radio', { name: 'Sklep' }).className.split(/\s+/)).toContain(
-      'min-h-11',
-    );
+    expect(container.querySelector('[data-calc-ui]')).toHaveAttribute('data-calc-ui', 'light');
+    expect(screen.getByRole('progressbar')).toBeInTheDocument();
+    expect(container.innerHTML).not.toMatch(/text-white\/|bg-deep-dark|#0d1529|min-h-11 px-4/);
   });
 
-  it('wyłączony: błąd zabezpieczenia pokazuje stary komunikat 403, bez nowego', async () => {
-    vi.stubEnv('VITE_MM_CALC_NEW_UI', '');
+  it('brak tokenu: komunikat o zabezpieczeniu zamiast starego 403', async () => {
     token = '';
     renderCalc();
     await fillAndSubmit();
+    expect(await screen.findByText(CAPTCHA_START_ERROR)).toBeInTheDocument();
     expect(
-      await screen.findByText(
-        'Weryfikacja antybotowa nie przeszła. Odśwież stronę i spróbuj ponownie.',
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(CAPTCHA_START_ERROR)).toBeNull();
+      screen.queryByText('Weryfikacja antybotowa nie przeszła. Odśwież stronę i spróbuj ponownie.'),
+    ).toBeNull();
   });
 });
 
-describe('MIX-1867 nowy wygląd: kroki i pasek postępu', () => {
-  it('nowy wygląd: kontener podnosi kontrast szarych tekstów (AA na granacie), stary nie', async () => {
-    const { container, unmount } = renderCalc();
-    await screen.findByText('Jaki jest cel projektu?');
-    const box = container.querySelector('[data-calc-ui="new"]')!;
-    for (const c of NEW_UI_CONTRAST.split(' ')) expect(box.classList).toContain(c);
-    unmount();
-    vi.stubEnv('VITE_MM_CALC_NEW_UI', '');
-    const old = renderCalc();
-    await screen.findByText('Jaki jest cel projektu?');
-    expect(old.container.innerHTML).not.toContain('text-white/75');
-  });
+describe('MIX-1867 kroki i pasek postępu', () => {
   it('pasek postępu: numer i nazwa kroku, wypełnienie, bieżący krok na liście', async () => {
     const { container } = renderCalc();
     await screen.findByText('Jaki jest cel projektu?');
-    expect(container.querySelector('[data-calc-ui]')).toHaveAttribute('data-calc-ui', 'new');
+    expect(container.querySelector('[data-calc-ui]')).toHaveAttribute('data-calc-ui', 'light');
     const bar = screen.getByRole('progressbar', { name: 'Postęp wyceny' });
     expect(bar).toHaveAttribute('aria-valuenow', '1');
     expect(bar).toHaveAttribute('aria-valuemax', '3');
@@ -215,7 +185,7 @@ describe('MIX-1867 nowy wygląd: kroki i pasek postępu', () => {
   });
 });
 
-describe('MIX-1867 nowy wygląd: pola i przyciski', () => {
+describe('MIX-1867 pola i przyciski', () => {
   it('opcje i pola ≥ 48 px (min-h-12), znacznik wyboru, przyciski akcji jako pigułki', async () => {
     renderCalc();
     await screen.findByText('Jaki jest cel projektu?');
@@ -237,7 +207,7 @@ describe('MIX-1867 nowy wygląd: pola i przyciski', () => {
   });
 });
 
-describe('MIX-1867 nowy wygląd: stany', () => {
+describe('MIX-1867 stany', () => {
   it('ładowanie: szkielet z rolą status i aria-busy', async () => {
     let resolve: (q: PublicQuestion[]) => void = () => {};
     fetchQuestions = () => new Promise((r) => (resolve = r));
@@ -298,7 +268,6 @@ describe('MIX-1867 nowy wygląd: stany', () => {
         submitErrorKind="captcha"
         submitting={false}
         onSubmit={() => {}}
-        newUi
         onReload={onReload}
       />,
     );
@@ -307,13 +276,13 @@ describe('MIX-1867 nowy wygląd: stany', () => {
   });
 });
 
-describe('MIX-1867 nowy wygląd: ekran wyniku', () => {
+describe('MIX-1867 ekran wyniku', () => {
   it('widełki z tym samym zapisem co pasek ceny, fokus na nagłówku, CTA do kontaktu', async () => {
     renderCalc();
     await fillAndSubmit();
     const head = await screen.findByRole('heading', {
       level: 2,
-      name: 'Twój projekt: orientacyjne widełki',
+      name: /^Twój projekt:\s?12\s000\s–\s18\s000\szł$/,
     });
     // MIX-2382: fokus ustawia useEffect w CalculatorResult (po commicie). Wynik przychodzi po
     // asynchronicznym submit poza act(), więc findByRole może zwrócić nagłówek zanim React

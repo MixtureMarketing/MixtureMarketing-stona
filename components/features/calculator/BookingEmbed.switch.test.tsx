@@ -131,7 +131,7 @@ describe('K1/K2 włączony: harmonogram dopiero po kliknięciu i zapisie leada',
     expect(new URL(frame.getAttribute('src') ?? '').host).toBe('calendar.google.com');
     expect(screen.getByRole('heading', { name: 'Wybierz termin rozmowy' })).toBeInTheDocument();
     // pod wynikiem: widełki są nad ramką
-    const price = screen.getByText('Orientacyjne widełki');
+    const price = screen.getByTestId('calc-result-price');
     expect(price.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     expect(submitPublicQuote).toHaveBeenCalledTimes(1);
@@ -220,7 +220,7 @@ describe('K3 wyłączony: ekran wyniku jak dotąd, 0 ramek i 0 zdarzeń', () => 
     await toContact();
     const name = lead === '1' ? BTN : 'Poznaj widełki';
     fireEvent.click(screen.getByRole('button', { name }));
-    await screen.findByText('Orientacyjne widełki');
+    await screen.findByTestId('calc-result');
     expect(submitPublicQuote).toHaveBeenCalledTimes(1);
     expect(document.querySelector('iframe')).toBeNull();
     expect(screen.queryByTestId('booking-embed')).toBeNull();

@@ -1,7 +1,6 @@
 // MIX-1898: przełączniki budowy kalkulatora nie dziedziczą VITE_MM_LIVE_PRICE_BAR, gdy ich własna
 // zmienna nie jest ustawiona (uwaga weryfikatora MIX-1892). Wzór: isNewClientTimelineEnabled.
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { isCalcNewUiEnabled } from './calcUi';
 import {
   isConfigLinkEnabled,
   isConfigPreviewEnabled,
@@ -12,7 +11,6 @@ import {
 afterEach(() => vi.unstubAllEnvs());
 
 const PRZELACZNIKI: [string, string, (raw?: unknown) => boolean][] = [
-  ['isCalcNewUiEnabled', 'VITE_MM_CALC_NEW_UI', isCalcNewUiEnabled],
   ['isConfigPreviewEnabled', 'VITE_MM_CONFIG_PREVIEW', isConfigPreviewEnabled],
   ['isConfigLinkEnabled', 'VITE_MM_CONFIG_LINK', isConfigLinkEnabled],
   // MIX-1815 r3: ekran wyniku z przejściem do kontaktu.

@@ -1,11 +1,11 @@
 // MIX-2394 (uwaga weryfikatora MIX-2382, mutant M7): fokus na nagłówku wyniku ma nie tylko wylądować
 // na h2, ale też na nim ZOSTAĆ. Dotychczasowe asercje sprawdzały tylko chwilę, w której fokus trafia na
 // nagłówek, więc „focus, potem blur po 50 ms” przechodził.
-// - ResultWithContact (VITE_MM_RESULT_CONTACT, przekazanie do /contact/), nowy wygląd: pełny przebieg
+// - Ekran wyniku (MIX-2832: jeden wygląd, układ A) z przekazaniem do /contact/: pełny przebieg
 //   kalkulatora, deterministyczne `waitFor` na fokus (jak MIX-2382), potem okno `waitFor`, w którym
 //   fokus NIE może zejść z nagłówka (bez sleepów: oczekujemy, że to `waitFor` przekroczy limit).
-// - Te same dwa ekrany (ResultWithContact i NewResult) renderowane wprost na sztucznych zegarach:
-//   fokus po renderze i nadal po przesunięciu zegara o 5 s; stary wygląd fokusu nie rusza.
+// - Ekran wyniku z przekazaniem i bez renderowany wprost na sztucznych zegarach: fokus po renderze
+//   i nadal po przesunięciu zegara o 5 s.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
@@ -58,7 +58,6 @@ beforeEach(() => {
     vi.stubEnv(f, '');
   vi.stubEnv('VITE_MM_LEAD_CONFIG', '1');
   vi.stubEnv('VITE_MM_RESULT_CONTACT', '1');
-  vi.stubEnv('VITE_MM_CALC_NEW_UI', '1');
   vi.stubEnv('VITE_MM_NEW_CLIENT_TIMELINE', '');
   vi.stubEnv('VITE_MM_BOOKING_EMBED', '');
   submitPublicQuote.mockReset();
@@ -75,8 +74,8 @@ afterEach(() => {
 });
 vi.setConfig({ testTimeout: 30_000 });
 
-describe('MIX-2394 ResultWithContact: fokus na nagłówku wyniku ląduje i zostaje', () => {
-  it('pełny przebieg (nowy wygląd, przekazanie do kontaktu): fokus na h2 i nie schodzi', async () => {
+describe('MIX-2394 ekran wyniku: fokus na nagłówku wyniku ląduje i zostaje', () => {
+  it('pełny przebieg (przekazanie do kontaktu): fokus na h2 i nie schodzi', async () => {
     render(
       <MemoryRouter initialEntries={['/wycena/']}>
         <PublicCalculator />
@@ -87,11 +86,11 @@ describe('MIX-2394 ResultWithContact: fokus na nagłówku wyniku ląduje i zosta
     fireEvent.click(screen.getByRole('button', { name: /Dalej/ }));
     fireEvent.change(screen.getByLabelText('Twój e-mail'), { target: { value: 'jan@firma.pl' } });
     fireEvent.click(screen.getByRole('button', { name: 'Wyślij i umów rozmowę' }));
-    // Ekran ResultWithContact (ma pasek akcji; NewResult go nie ma).
+    // Ekran wyniku z paskiem akcji.
     await screen.findByTestId('calc-result-actions');
     const h = within(screen.getByTestId('calc-result')).getByRole('heading', {
       level: 2,
-      name: /Twój projekt:.*netto/,
+      name: /^Twój projekt:.*zł$/,
     });
     // Ląduje: deterministycznie czekamy na efekt pasywny (jak MIX-2382).
     await waitFor(() => expect(document.activeElement).toBe(h));
@@ -109,20 +108,19 @@ describe('MIX-2394 ResultWithContact: fokus na nagłówku wyniku ląduje i zosta
 
 const HANDOFF = { v: HANDOFF_VERSION, text: 'Konfiguracja', email: '' } as const;
 const SCREENS = [
-  { name: 'ResultWithContact', handoff: HANDOFF, head: /Twój projekt:.*netto/ },
-  { name: 'NewResult', handoff: null, head: /^Twój projekt: orientacyjne widełki$/ },
+  { name: 'z przekazaniem do kontaktu', handoff: HANDOFF, head: /^Twój projekt:.*zł$/ },
+  { name: 'bez przekazania', handoff: null, head: /^Twój projekt:.*zł$/ },
 ];
 
 describe('MIX-2394 ekran wyniku na sztucznych zegarach', () => {
   for (const s of SCREENS) {
-    it(`${s.name}, nowy wygląd: fokus na h2 po renderze i nadal po 5 s`, () => {
+    it(`${s.name}: fokus na h2 po renderze i nadal po 5 s`, () => {
       vi.useFakeTimers();
       render(
         <MemoryRouter>
           <CalculatorResult
             priceRange={{ min: 27500, max: 53000 }}
             onReset={() => {}}
-            newUi
             handoff={s.handoff}
           />
         </MemoryRouter>,
@@ -140,22 +138,4 @@ describe('MIX-2394 ekran wyniku na sztucznych zegarach', () => {
       expect(document.activeElement).toBe(h);
     });
   }
-
-  it('ResultWithContact, stary wygląd: fokus zostaje tam, gdzie był', () => {
-    vi.useFakeTimers();
-    render(
-      <MemoryRouter>
-        <CalculatorResult
-          priceRange={{ min: 27500, max: 53000 }}
-          onReset={() => {}}
-          handoff={HANDOFF}
-        />
-      </MemoryRouter>,
-    );
-    screen.getByRole('heading', { level: 2, name: /Twój projekt:.*netto/ });
-    act(() => {
-      vi.advanceTimersByTime(5000);
-    });
-    expect(document.activeElement).toBe(document.body);
-  });
 });

@@ -1,4 +1,4 @@
-// MIX-1894: nowy wygląd kalkulatora (VITE_MM_CALC_NEW_UI=1) bez zagnieżdżonych ramek.
+// MIX-1894: kalkulator bez zagnieżdżonych ramek (od MIX-2832 jedyny, jasny wygląd: układ A).
 // Atrapy API i Turnstile jak w CalculatorNewUi.test.tsx (MIX-1867).
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -57,7 +57,7 @@ vi.mock('../contact/TurnstileWidget', async () => {
 import { HelmetProvider } from 'react-helmet-async';
 import PublicCalculator from './PublicCalculator';
 import QuestionField from './QuestionField';
-import { NEW_UI_SHELL } from './calcUi';
+import { CALC_SHELL } from './calcUi';
 
 const renderCalc = () =>
   render(
@@ -83,7 +83,6 @@ beforeEach(() => {
     ok: true,
     result: { priceRange: { min: 12000, max: 18000 } },
   });
-  vi.stubEnv('VITE_MM_CALC_NEW_UI', '1');
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -108,32 +107,32 @@ const framesBetween = (el: Element, shell: Element) => {
   return out;
 };
 
-describe('MIX-1894 nowy wygląd: jedna ramka wokół odpowiedzi', () => {
+describe('MIX-1894 jedna ramka wokół odpowiedzi', () => {
   it('karta kroku: ramka i zaokrąglenie dopiero od sm, na telefonie odstęp 16 px i tło do krawędzi', () => {
-    const t = NEW_UI_SHELL.split(/\s+/);
+    const t = CALC_SHELL.split(/\s+/);
     for (const c of ['-mx-4', 'p-4', 'sm:mx-0', 'sm:border', 'sm:rounded-3xl', 'sm:p-6', 'md:p-10'])
       expect(t).toContain(c);
     for (const c of ['border', 'rounded-3xl', 'p-6', 'p-5', 'px-6']) expect(t).not.toContain(c);
     // pasek ceny (-mx-6 pod p-6) dostaje na telefonie -mx-4 pod nowy odstęp karty
     expect(t).toContain('max-sm:[&_[data-testid=live-price-bar]]:-mx-4');
-    expect(t).toContain('bg-[#0d1529]');
+    expect(t).toContain('bg-white');
   });
 
-  it('krok pytań: kontener kalkulatora = NEW_UI_SHELL, pytanie bez ramki i tła, opcje bez ramek pośrednich', async () => {
+  it('krok pytań: kontener kalkulatora = CALC_SHELL, pytanie bez ramki i tła, opcje bez ramek pośrednich', async () => {
     const { container } = renderCalc();
     await screen.findByText('Jaki jest cel projektu?');
-    const shell = container.querySelector('[data-calc-ui="new"]')!;
-    for (const c of NEW_UI_SHELL.split(/\s+/)) expect(tokens(shell)).toContain(c);
+    const shell = container.querySelector('[data-calc-layout="a"] > div')!;
+    for (const c of CALC_SHELL.split(/\s+/)) expect(tokens(shell)).toContain(c);
     const q = screen.getByTestId('calc-question');
     expect(tokens(q).filter((x) => FRAME.test(x))).toEqual([]);
     expect(tokens(q).some((x) => /^p[xy]?-\d/.test(x))).toBe(false);
     expect(framesBetween(screen.getByRole('radio', { name: 'Sklep' }), shell)).toEqual([]);
     // ramkę ma sama odpowiedź (jeden poziom), wyraźny stan zaznaczenia bez zmian
     const sklep = screen.getByRole('radio', { name: 'Sklep' });
-    expect(tokens(sklep)).toContain('border');
+    expect(tokens(sklep)).toContain('border-2');
     fireEvent.click(sklep);
     expect(sklep).toHaveAttribute('aria-checked', 'true');
-    expect(tokens(sklep)).toEqual(expect.arrayContaining(['border-primary', 'bg-primary/15']));
+    expect(tokens(sklep)).toEqual(expect.arrayContaining(['border-secondary', 'bg-secondary/5']));
     fireEvent.click(screen.getByRole('button', { name: 'Dalej' }));
     const num = screen.getByRole('spinbutton', { name: 'Ile wersji językowych?' });
     expect(framesBetween(num, shell)).toEqual([]);
@@ -152,7 +151,7 @@ describe('MIX-1894 nowy wygląd: jedna ramka wokół odpowiedzi', () => {
     expect(q).toHaveAttribute('data-invalid', 'true');
     expect(tokens(q).filter((x) => FRAME.test(x))).toEqual([]);
     expect(q).toHaveTextContent('!');
-    const shell = container.querySelector('[data-calc-ui="new"]')!;
+    const shell = container.querySelector('[data-calc-layout="a"] > div')!;
     expect(framesBetween(screen.getByRole('radio', { name: 'Sklep' }), shell)).toEqual([]);
   });
 
@@ -162,7 +161,7 @@ describe('MIX-1894 nowy wygląd: jedna ramka wokół odpowiedzi', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Sklep' }));
     fireEvent.click(screen.getByRole('button', { name: 'Dalej' }));
     fireEvent.click(screen.getByRole('button', { name: 'Dalej' }));
-    const shell = container.querySelector('[data-calc-ui="new"]')!;
+    const shell = container.querySelector('[data-calc-layout="a"] > div')!;
     const email = screen.getByLabelText('Twój e-mail');
     expect(framesBetween(email, shell)).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Poznaj widełki' }));
@@ -171,12 +170,12 @@ describe('MIX-1894 nowy wygląd: jedna ramka wokół odpowiedzi', () => {
   });
 
   it('wynik: widełki bez ramki wewnątrz karty', async () => {
-    const { container } = renderCalc();
+    renderCalc();
     await fillAndSubmit();
     const head = await screen.findByRole('heading', {
-      name: 'Twój projekt: orientacyjne widełki',
+      name: /^Twój projekt:.*zł$/,
     });
-    const shell = container.querySelector('[data-calc-ui="new"]')!;
+    const shell = head.closest('[data-testid="calc-result"] > div')!;
     expect(framesBetween(head, shell)).toEqual([]);
     const res = screen.getByTestId('calc-result');
     expect(res.querySelectorAll('[class*="border-primary"], [class*="bg-primary/"]').length).toBe(
@@ -199,7 +198,6 @@ describe('MIX-1894 nowy wygląd: jedna ramka wokół odpowiedzi', () => {
         }}
         value={undefined}
         onChange={() => {}}
-        newUi
       />,
     );
     const g = screen.getByRole('group', { name: 'Czy masz logo?' });
@@ -210,7 +208,7 @@ describe('MIX-1894 nowy wygląd: jedna ramka wokół odpowiedzi', () => {
     );
   });
 
-  it('prerender: szkielet w tej samej karcie NEW_UI_SHELL co kalkulator (bez skoku układu)', async () => {
+  it('prerender: szkielet w tej samej karcie CALC_SHELL co kalkulator (bez skoku układu)', async () => {
     vi.resetModules();
     (window as { isPrerendering?: boolean }).isPrerendering = true;
     try {
@@ -224,7 +222,7 @@ describe('MIX-1894 nowy wygląd: jedna ramka wokół odpowiedzi', () => {
       );
       const s = await screen.findByTestId('calc-loading');
       const card = s.parentElement!;
-      expect(tokens(card).sort()).toEqual(NEW_UI_SHELL.split(/\s+/).sort());
+      expect(tokens(card).sort()).toEqual(CALC_SHELL.split(/\s+/).sort());
     } finally {
       delete (window as { isPrerendering?: boolean }).isPrerendering;
     }
@@ -234,7 +232,7 @@ describe('MIX-1894 nowy wygląd: jedna ramka wokół odpowiedzi', () => {
     fetchQuestions = () => new Promise(() => {});
     const { container } = renderCalc();
     const s = screen.getByTestId('calc-loading');
-    const shell = container.querySelector('[data-calc-ui="new"]')!;
+    const shell = container.querySelector('[data-calc-layout="a"] > div')!;
     const framed = [...s.querySelectorAll('*')].filter(
       (e) => tokens(e).some((x) => /^(?:border|rounded-2xl)$/.test(x)) && e.children.length > 0,
     );

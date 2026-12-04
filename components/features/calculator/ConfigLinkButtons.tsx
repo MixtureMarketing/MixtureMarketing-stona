@@ -6,9 +6,9 @@ import React, { useRef, useState } from 'react';
 import { trackCalculatorShare } from '../../../utils/calculatorTracking';
 import { useHideCookieOver } from './useHideCookieOver';
 
-// min-h-11 = 44 px: cel dotyku (próg firmy, WCAG 2.5.5), jak przyciski opcji (QuestionField).
+// min-h-12 = 48 px: cel dotyku jak opcje (QuestionField); jasna karta (MIX-2832), fokus globalny.
 const BTN =
-  'min-h-11 min-w-11 px-4 py-2.5 rounded-xl border border-white/15 bg-white/[0.03] text-sm font-medium text-gray-200 hover:border-white/30 transition focus:outline-none focus:ring-2 focus:ring-primary/60';
+  'min-h-12 min-w-12 px-4 py-2.5 rounded-xl border border-gray-300 bg-white text-sm font-medium text-dark hover:border-secondary/60 transition';
 
 type Status = 'idle' | 'copied' | 'manual';
 
@@ -40,7 +40,7 @@ const ConfigLinkButtons: React.FC<{ link: string }> = ({ link }) => {
 
   return (
     <div ref={boxRef} data-testid="config-link" className="space-y-2">
-      <p className="text-sm text-gray-400">
+      <p className="text-sm text-gray-700">
         Wyślij te odpowiedzi wspólnikowi: link otworzy formularz z tymi samymi wyborami.
       </p>
       <div className="flex flex-wrap gap-3">
@@ -53,12 +53,12 @@ const ConfigLinkButtons: React.FC<{ link: string }> = ({ link }) => {
           </button>
         )}
       </div>
-      <p aria-live="polite" className="text-sm text-gray-300">
+      <p aria-live="polite" className="text-sm text-gray-700">
         {status === 'copied' ? 'Link skopiowany.' : ''}
       </p>
       {status === 'manual' && (
         <div className="space-y-1">
-          <label htmlFor="calc-config-link" className="block text-sm text-gray-300">
+          <label htmlFor="calc-config-link" className="block text-sm text-gray-700">
             Nie udało się skopiować automatycznie. Skopiuj link poniżej:
           </label>
           <input
@@ -67,7 +67,7 @@ const ConfigLinkButtons: React.FC<{ link: string }> = ({ link }) => {
             readOnly
             value={link}
             onFocus={(e) => e.currentTarget.select()}
-            className="w-full rounded-xl border border-white/15 bg-white/[0.03] px-4 py-3 text-sm text-white"
+            className="min-h-12 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm text-dark"
           />
         </div>
       )}

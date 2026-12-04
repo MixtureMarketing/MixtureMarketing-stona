@@ -136,7 +136,8 @@ describe('pasek widełek na żywo (MIX-1412) — układ i wyścigi', () => {
     const bar = screen.getByTestId('live-price-bar');
     expect(bar.className).toMatch(/(^|\s)sticky(\s|$)/);
     expect(bar.className).toMatch(/(^|\s)bottom-0(\s|$)/);
-    expect(bar.className).toMatch(/(^|\s)lg:fixed(\s|$)/);
+    // MIX-2832: od lg pasek ukryty (cenę pokazuje prawa kolumna „Twój projekt”).
+    expect(bar.className).toMatch(/(^|\s)lg:hidden(\s|$)/);
     const next = bar.nextElementSibling as HTMLElement;
     expect(next.querySelector('button')).toHaveTextContent('Wstecz');
     expect(next).toHaveTextContent('Dalej');

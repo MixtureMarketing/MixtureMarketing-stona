@@ -1,5 +1,5 @@
 // MIX-1815 (Z11): ekran wyniku za przełącznikiem VITE_MM_RESULT_CONTACT.
-// K1 włączony: treści P4 (pytania i wynik „netto”), przyciski wyniku min-h-11 (44 px), hak ciasteczek
+// K1 włączony: treści P4 (pytania i wynik „netto”), przyciski wyniku min-h-12 (48 px, MIX-2832), hak ciasteczek
 //    na przyciskach wyniku, „Umów rozmowę” przenosi konfigurację do formularza /contact/ (ramka,
 //    e-mail w kroku 1, wiadomość w kroku 3 i w treści wysłanej do leadService).
 // K2 wyłączony: wynik, pytania i /contact/ jak dziś (bez konfiguracji, nawet gdy stan ją niesie).
@@ -158,13 +158,13 @@ describe('K1 przełącznik włączony', () => {
     expect(screen.queryByText('Ile unikalnych podstron/widoków?')).toBeNull();
   });
 
-  it('wynik: nagłówek netto, tekst P4, przyciski min-h-11', async () => {
+  it('wynik: nagłówek z widełkami, tekst „Kwoty netto”, przyciski min-h-12 (MIX-2832)', async () => {
     await toResult();
     const h = await screen.findByRole('heading', { name: /Twój projekt:/ });
-    expect(h.textContent).toBe('Twój projekt: 27 500 – 53 000 zł netto');
+    expect(h.textContent?.replace(/\s/g, ' ')).toBe('Twój projekt: 27 500 – 53 000 zł');
     expect(
       screen.getByText(
-        'To orientacja z naszego modelu wyceny, nie oferta. Dokładną cenę podamy po 20-minutowej rozmowie.',
+        'Kwoty netto. To orientacja z naszego modelu wyceny, nie oferta. Dokładną cenę podamy po 20-minutowej rozmowie.',
       ),
     ).toBeInTheDocument();
     const actions = screen.getByTestId('calc-result-actions');
@@ -172,7 +172,7 @@ describe('K1 przełącznik włączony', () => {
       within(actions).getByRole('link', { name: 'Umów rozmowę' }),
       within(actions).getByRole('button', { name: 'Policz jeszcze raz' }),
     ];
-    for (const el of els) expect(el.className.split(/\s+/)).toContain('min-h-11');
+    for (const el of els) expect(el.className.split(/\s+/)).toContain('min-h-12');
   });
 
   it('przycisk ciasteczek nad przyciskami wyniku: body dostaje data-result-cookie', async () => {
@@ -293,12 +293,12 @@ describe('K1 przełącznik włączony', () => {
 });
 
 describe('K2 przełącznik wyłączony: jak dziś', () => {
-  it('pytania z D1, wynik bez „netto” i bez min-h-11, /contact/ bez konfiguracji', async () => {
+  it('pytania z D1, wynik bez zdania o przeniesieniu, /contact/ bez konfiguracji', async () => {
     await toResult();
-    expect(screen.queryByRole('heading', { name: /Twój projekt:/ })).toBeNull();
-    expect(await screen.findByText('Orientacyjne widełki')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Twój projekt:/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Twoje odpowiedzi i widełki przeniesiemy/)).toBeNull();
     const link = screen.getByRole('link', { name: 'Umów rozmowę' });
-    expect(link.className.split(/\s+/)).not.toContain('min-h-11');
+    expect(link.className.split(/\s+/)).toContain('min-h-12');
     fireEvent.click(link);
     await screen.findByLabelText(/Imię i Nazwisko/i);
     expect(screen.queryByTestId('contact-calculator-config')).toBeNull();
