@@ -1,16 +1,16 @@
 // Wielokrokowy formularz kalkulatora — kroki wg GRUP pytań z API (data-driven), ostatni krok
 // = kontakt (e-mail + honeypot + submit). Widoczność pytań (visible_if) liczy hook; tu render.
-// MIX-1867: `newUi` = pasek postępu z nazwami kroków, karty pytań, przyciski-pigułki, fokus na
-// nagłówku kroku po Dalej/Wstecz, osobny komunikat o niedziałającym zabezpieczeniu. Bez `newUi`
-// wygląd jak przed MIX-1867. Kroki, walidacja, zdarzenia GA4 i wysyłka bez zmian.
+// MIX-1867: pasek postępu z nazwami kroków, pytania bez własnych ramek, przyciski-pigułki, fokus na
+// nagłówku kroku po Dalej/Wstecz, osobny komunikat o niedziałającym zabezpieczeniu.
+// MIX-2832: jeden wygląd (układ A, jasna kolorystyka; CalculatorLayout). Kroki, walidacja,
+// zdarzenia GA4 i wysyłka bez zmian.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import QuestionField from './QuestionField';
 import RodoKlauzulaKrotka from '../../common/RodoKlauzulaKrotka';
 import { CONTACT_STEP, firstErrorTarget } from './formLogic';
-import { CAPTCHA_START_ERROR, calcUi } from './calcUi';
-import { useCalcVariant, variantUi } from './calcVariant';
-import VariantFormLayout from './VariantFormLayout';
+import { CAPTCHA_START_ERROR, CALC_UI as ui } from './calcUi';
+import CalculatorLayout from './CalculatorLayout';
 import CalculatorProgress from './CalculatorProgress';
 import type { PublicQuestion } from '../../../services/calculatorService';
 import type { Answers } from '../../../lib/estimation/types';
@@ -31,6 +31,9 @@ const CONTACT_LABEL = 'Gdzie wysłać widełki';
 export const stepLabel = (step: string): string =>
   step === CONTACT_STEP ? CONTACT_LABEL : (GROUP_LABEL[step] ?? 'Szczegóły');
 
+const HEADING_CLS =
+  'text-2xl md:text-[1.75rem] font-extrabold tracking-tight text-dark focus:outline-none';
+
 interface CalculatorFormProps {
   visible: PublicQuestion[];
   answers: Answers;
@@ -41,7 +44,7 @@ interface CalculatorFormProps {
   websiteVerify: string;
   setWebsiteVerify: (v: string) => void;
   submitError: string | null;
-  /** MIX-1867: `captcha` = Turnstile nie oddał tokenu (nowy wygląd pokazuje osobny komunikat). */
+  /** MIX-1867: `captcha` = Turnstile nie oddał tokenu (osobny komunikat z „Odśwież stronę”). */
   submitErrorKind?: 'captcha' | 'server' | null;
   submitting: boolean;
   /** Zwraca błędy walidacji (gdy nie przeszła) — wtedy przechodzimy do kroku z pierwszym błędem. */
@@ -57,14 +60,10 @@ interface CalculatorFormProps {
   leadConfig?: boolean;
   phone?: string;
   setPhone?: (v: string) => void;
-  /** MIX-1867: nowy wygląd; domyślnie stary. */
-  newUi?: boolean;
   /** MIX-1867: odświeżenie strony po błędzie zabezpieczenia (w testach atrapa). */
   onReload?: () => void;
-  /** MIX-2793 wariant A: prawa kolumna „Twój projekt” (od lg); bez wariantu nieużywane. */
+  /** Prawa kolumna „Twój projekt” (od lg); brak = jedna karta. */
   aside?: React.ReactNode;
-  /** MIX-2793 wariant B: cena w pasku nagłówka białej karty; bez wariantu nieużywane. */
-  headerPrice?: React.ReactNode;
 }
 
 const CalculatorForm: React.FC<CalculatorFormProps> = ({
@@ -86,14 +85,9 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
   leadConfig = false,
   phone = '',
   setPhone,
-  newUi = false,
   onReload = () => window.location.reload(),
   aside,
-  headerPrice,
 }) => {
-  // MIX-2793: wariant wyglądu (`?wariant=`); null = dzisiejsza ścieżka bez zmian.
-  const v = useCalcVariant();
-  const ui = v ? variantUi(v) : calcUi(newUi);
   // Uporządkowane, unikalne grupy widocznych pytań + krok kontaktowy na końcu.
   const groups = useMemo(() => {
     const seen: string[] = [];
@@ -112,8 +106,8 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
 
   const stepQuestions = isContact ? [] : visible.filter((q) => (q.group ?? 'projekt') === step);
 
-  // Nowy wygląd: po Dalej/Wstecz fokus idzie na nagłówek nowego kroku (klawiatura i czytnik
-  // ekranu zaczynają od góry kroku, a nie od przycisku, który właśnie zniknął).
+  // Po Dalej/Wstecz fokus idzie na nagłówek nowego kroku (klawiatura i czytnik ekranu zaczynają
+  // od góry kroku, a nie od przycisku, który właśnie zniknął).
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusHeading = useRef(false);
 
@@ -123,7 +117,7 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
     const clamped = Math.max(0, Math.min(target, steps.length - 1));
     if (clamped === idx) return;
     setStepIdx(clamped);
-    focusHeading.current = newUi && direction !== 'error';
+    focusHeading.current = direction !== 'error';
     trackCalculatorStep({
       stepNumber: clamped + 1,
       stepCount: steps.length,
@@ -173,39 +167,11 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
   const errorLabels = visible.filter((q) => errors[q.code]).map((q) => q.text);
   if (errors.email) errorLabels.push('adres e-mail');
 
-  const captchaFailed = newUi && submitError !== null && submitErrorKind === 'captcha';
-  const headingCls =
-    v === 'b'
-      ? 'text-2xl md:text-[1.75rem] font-extrabold tracking-tight text-[#213261] focus:outline-none'
-      : v === 'c'
-        ? 'text-3xl font-extrabold tracking-tight text-white focus:outline-none'
-        : newUi
-          ? 'text-2xl md:text-[1.75rem] font-extrabold tracking-tight text-white focus:outline-none'
-          : 'text-xl font-bold text-white';
-
-  // MIX-2793: części kroku jako stałe, żeby warianty układały te same węzły inaczej; bez wariantu
-  // kolejność i klasy dokładnie jak przed zmianą.
-  const progressEl = newUi ? (
-    <CalculatorProgress current={idx} labels={steps.map(stepLabel)} />
-  ) : (
-    <div className="flex items-center justify-between text-xs text-gray-400">
-      <span>
-        Krok {idx + 1} z {steps.length}
-      </span>
-      <div className="flex gap-1.5">
-        {steps.map((s, i) => (
-          <span
-            key={s}
-            className={`h-1.5 w-6 rounded-full ${i <= idx ? 'bg-primary' : 'bg-white/15'}`}
-          />
-        ))}
-      </div>
-    </div>
-  );
+  const captchaFailed = submitError !== null && submitErrorKind === 'captcha';
 
   const questionsEl = !isContact && (
-    <div className={newUi ? 'space-y-8' : 'space-y-6'}>
-      <h2 ref={headingRef} tabIndex={newUi ? -1 : undefined} className={headingCls}>
+    <div className="space-y-8">
+      <h2 ref={headingRef} tabIndex={-1} className={HEADING_CLS}>
         {stepLabel(step)}
       </h2>
       {stepQuestions.map((q) => (
@@ -215,18 +181,17 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
           value={answers[q.code]}
           onChange={setAnswer}
           error={errors[q.code]}
-          newUi={newUi}
         />
       ))}
     </div>
   );
 
   const contactEl = isContact && (
-    <div className={newUi ? 'space-y-4' : 'space-y-5'}>
-      <h2 ref={headingRef} tabIndex={newUi ? -1 : undefined} className={headingCls}>
+    <div className="space-y-4">
+      <h2 ref={headingRef} tabIndex={-1} className={HEADING_CLS}>
         {CONTACT_LABEL}
       </h2>
-      <div className={newUi ? 'space-y-3' : 'space-y-2'}>
+      <div className="space-y-3">
         <label htmlFor="calc-email" className={ui.label}>
           Twój e-mail
         </label>
@@ -237,41 +202,23 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           aria-invalid={errors.email ? true : undefined}
-          aria-describedby={
-            newUi
-              ? errors.email
-                ? 'calc-email-err calc-email-help'
-                : 'calc-email-help'
-              : errors.email
-                ? 'calc-email-err'
-                : undefined
-          }
+          aria-describedby={errors.email ? 'calc-email-err calc-email-help' : 'calc-email-help'}
           placeholder="np. jan@firma.pl"
-          className={
-            newUi
-              ? ui.input
-              : 'w-full rounded-xl border border-white/15 bg-white/[0.03] px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/60'
-          }
+          className={ui.input}
         />
         {errors.email && (
           <p id="calc-email-err" className={ui.error}>
             {errors.email}
           </p>
         )}
-        <p
-          id={newUi ? 'calc-email-help' : undefined}
-          className={newUi ? ui.help : 'text-xs text-gray-500'}
-        >
+        <p id="calc-email-help" className={ui.help}>
           Użyjemy go tylko do kontaktu w sprawie tej wyceny.
         </p>
       </div>
 
       {leadConfig && setPhone && (
         <div className="space-y-2">
-          <label
-            htmlFor="calc-phone"
-            className={newUi ? ui.label : 'block text-base font-semibold text-white'}
-          >
+          <label htmlFor="calc-phone" className={ui.label}>
             Telefon (opcjonalnie)
           </label>
           <input
@@ -283,11 +230,7 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
             placeholder="np. +48 600 700 800"
-            className={
-              newUi
-                ? ui.input
-                : 'w-full rounded-xl border border-white/15 bg-white/[0.03] px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/60'
-            }
+            className={ui.input}
           />
         </div>
       )}
@@ -305,7 +248,7 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
       />
 
       {submitError && !captchaFailed && (
-        <p role={newUi ? 'alert' : undefined} className={ui.alert}>
+        <p role="alert" className={ui.alert}>
           {submitError}
         </p>
       )}
@@ -319,11 +262,7 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
           <button
             type="button"
             onClick={onReload}
-            className={
-              v === 'b'
-                ? 'inline-flex min-h-12 shrink-0 items-center justify-center rounded-full border border-red-700/40 px-5 font-extrabold text-red-800 hover:border-red-800'
-                : 'inline-flex min-h-11 shrink-0 items-center justify-center rounded-full border border-red-200/40 px-5 font-extrabold text-white hover:border-white'
-            }
+            className="inline-flex min-h-12 shrink-0 items-center justify-center rounded-full border border-red-700/40 px-5 font-extrabold text-red-800 hover:border-red-800"
           >
             Odśwież stronę
           </button>
@@ -339,47 +278,31 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
   );
 
   const buttonsEl = (
-    <div
-      className={
-        v === 'b'
-          ? 'flex items-center justify-between gap-3 border-t border-gray-200 pt-6'
-          : newUi
-            ? 'flex items-center justify-between gap-3 border-t border-white/10 pt-6'
-            : 'flex items-center justify-between pt-2'
-      }
-    >
+    <div className="flex items-center justify-between gap-3 border-t border-gray-100 pt-6">
       <button
         type="button"
         onClick={prev}
         disabled={idx === 0 || submitting}
         className={ui.btnBack}
       >
-        {newUi && <ArrowLeft size={18} aria-hidden="true" />}
+        <ArrowLeft size={18} aria-hidden="true" />
         Wstecz
       </button>
 
       {!isContact ? (
-        <button
-          type="button"
-          onClick={next}
-          className={
-            newUi
-              ? ui.btnPrimary
-              : 'px-6 py-2.5 rounded-xl bg-primary text-dark font-semibold hover:brightness-110 transition'
-          }
-        >
+        <button type="button" onClick={next} className={ui.btnPrimary}>
           Dalej
-          {newUi && <ArrowRight size={18} aria-hidden="true" />}
+          <ArrowRight size={18} aria-hidden="true" />
         </button>
       ) : (
         <button
           type="button"
           onClick={handleSubmit}
           disabled={submitting}
-          aria-busy={newUi && submitting ? true : undefined}
+          aria-busy={submitting ? true : undefined}
           className={ui.btnPrimary}
         >
-          {newUi && submitting && (
+          {submitting && (
             <span
               aria-hidden="true"
               className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"
@@ -391,46 +314,27 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
     </div>
   );
 
-  const rodoEl = isContact && (
-    <RodoKlauzulaKrotka variant="calculator" tone={v === 'b' ? 'light' : newUi ? 'navy' : 'dark'} />
-  );
-
-  // MIX-2793: wariant układa te same węzły po swojemu (VariantFormLayout).
-  if (v)
-    return (
-      <VariantFormLayout
-        variant={v}
-        submitting={submitting}
-        progress={progressEl}
-        body={
-          <>
-            {questionsEl}
-            {contactEl}
-            {errorsEl}
-          </>
-        }
-        liveBar={liveBar}
-        buttons={buttonsEl}
-        configLink={configLink}
-        rodo={rodoEl}
-        configPreview={configPreview}
-        aside={aside}
-        headerPrice={headerPrice}
-      />
-    );
+  // MIX-2793 r2 (W11): klauzula na białej karcie = ton jasny (ciemny tekst), nigdy biały na bieli.
+  const rodoEl = isContact && <RodoKlauzulaKrotka variant="calculator" tone="light" />;
 
   return (
-    <div className={newUi ? 'space-y-6 md:space-y-8' : 'space-y-8'}>
-      {progressEl}
-      {questionsEl}
-      {contactEl}
-      {errorsEl}
-      {liveBar}
-      {buttonsEl}
-      {configLink}
-      {rodoEl}
-      {configPreview}
-    </div>
+    <CalculatorLayout
+      submitting={submitting}
+      progress={<CalculatorProgress current={idx} labels={steps.map(stepLabel)} />}
+      body={
+        <>
+          {questionsEl}
+          {contactEl}
+          {errorsEl}
+        </>
+      }
+      liveBar={liveBar}
+      buttons={buttonsEl}
+      configLink={configLink}
+      rodo={rodoEl}
+      configPreview={configPreview}
+      aside={aside}
+    />
   );
 };
 

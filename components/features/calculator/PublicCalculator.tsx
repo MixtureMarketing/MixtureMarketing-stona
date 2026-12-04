@@ -29,9 +29,8 @@ import { buildConfigLinkUrl, encodeConfigLink, readConfigLink } from './configLi
 import CalculatorResult from './CalculatorResult';
 import BookingEmbed from './BookingEmbed';
 import { CalculatorLoading, CalculatorLoadError } from './CalculatorStates';
-import { NEW_UI_CONTRAST, NEW_UI_SHELL, isCalcNewUiEnabled } from './calcUi';
-import { useCalcVariant } from './calcVariant';
-import { HeaderPrice, ProjectAside } from './VariantParts';
+import { CALC_SHELL, calcGrid, isProjectAsideEnabled } from './calcUi';
+import { ProjectAside } from './CalculatorParts';
 
 const PublicCalculator: React.FC = () => {
   const turnstileRef = useRef<TurnstileWidgetHandle>(null);
@@ -39,17 +38,15 @@ const PublicCalculator: React.FC = () => {
   // Turnstile (api.js ~85 kB) dopiero przy pierwszej interakcji z kalkulatorem, nie przy
   // wejściu na stronę; submit i tak poczeka na skrypt (getToken w trybie defer).
   const prepareCaptcha = () => turnstileRef.current?.prepare?.();
-  // MIX-1867: nowy wygląd za przełącznikiem VITE_MM_CALC_NEW_UI (wyłączony = stary wygląd).
-  // MIX-2793: wariant wyglądu (`?wariant=a|b|c`, kontekst ze strony /wycena/) stoi na nowym
-  // wyglądzie; null = dzisiejsza ścieżka bez zmian.
-  const variant = useCalcVariant();
-  const newUi = isCalcNewUiEnabled() || variant !== null;
-  // Wariant B: biała karta, więc kontener bez podbijania szarych tekstów (granatowe części mają
-  // NEW_UI_CONTRAST na własnych otoczkach); A i C: kontener z NEW_UI_CONTRAST, karty niżej.
-  const variantRoot = variant === 'b' ? undefined : NEW_UI_CONTRAST;
-  // Warianty: stany ładowania i błędu w granatowej karcie (karta kroku jest w CalculatorForm).
-  const card = (node: React.ReactNode) =>
-    variant ? <div className={`${NEW_UI_SHELL} ${NEW_UI_CONTRAST}`}>{node}</div> : node;
+  // MIX-2832: jeden wygląd (układ A, jasna karta). Prawa kolumna „Twój projekt” tylko, gdy podgląd
+  // ceny liczy (calcUi.isProjectAsideEnabled); stany ładowania i błędu w tej samej siatce i karcie
+  // co krok pytań (bez skoku układu po załadowaniu pytań).
+  const withAside = isProjectAsideEnabled();
+  const card = (node: React.ReactNode) => (
+    <div data-calc-layout="a" className={calcGrid(withAside)}>
+      <div className={CALC_SHELL}>{node}</div>
+    </div>
+  );
 
   // Pasek widełek na żywo (MIX-1385): za przełącznikiem, domyślnie wyłączony; tylko w trakcie
   // wypełniania (na ekranie wyniku widełki pokazuje CalculatorResult).
@@ -109,24 +106,14 @@ const PublicCalculator: React.FC = () => {
       setWebsiteVerify={c.setWebsiteVerify}
       submitError={c.submitError}
       submitErrorKind={c.submitErrorKind}
-      newUi={newUi}
       submitting={c.phase === 'submitting'}
       onSubmit={c.submit}
       leadConfig={isLeadConfigEnabled()}
       phone={c.phone}
       setPhone={c.setPhone}
-      // Wariant B nie renderuje paska (cena w nagłówku karty, VariantFormLayout); bez osobnego warunku tutaj.
-      liveBar={
-        liveEnabled ? (
-          <LivePriceBar
-            state={live}
-            layout={variant === 'a' ? 'mobile' : variant === 'c' ? 'inline' : 'default'}
-          />
-        ) : null
-      }
-      // Prawą kolumnę renderuje tylko układ A, cenę w nagłówku tylko układ B (VariantFormLayout).
-      aside={variant ? <ProjectAside state={live} /> : null}
-      headerPrice={variant && liveEnabled ? <HeaderPrice state={live} /> : null}
+      // Pasek ceny tylko poniżej lg (od lg cenę pokazuje prawa kolumna).
+      liveBar={liveEnabled ? <LivePriceBar state={live} /> : null}
+      aside={withAside ? <ProjectAside state={live} /> : null}
       configPreview={
         configEnabled ? <ConfigPreview goal={c.answers.project_goal} scope={live.scope} /> : null
       }
@@ -137,16 +124,10 @@ const PublicCalculator: React.FC = () => {
   ) : null;
 
   return (
+    // MIX-2832: data-calc-ui="light" (był "new" dla granatowego wyglądu); sondy szukają samego
+    // atrybutu [data-calc-ui], karty i siatka są niżej (CalculatorLayout, CalculatorResult).
     <div
-      className={
-        variant
-          ? variantRoot
-          : newUi
-            ? `${NEW_UI_SHELL} ${NEW_UI_CONTRAST}`
-            : 'rounded-3xl border border-white/10 bg-white/[0.02] p-6 md:p-10 shadow-xl'
-      }
-      data-calc-ui={newUi ? 'new' : undefined}
-      data-calc-variant={variant ?? undefined}
+      data-calc-ui="light"
       onFocusCapture={prepareCaptcha}
       onPointerDownCapture={prepareCaptcha}
     >
@@ -157,16 +138,15 @@ const PublicCalculator: React.FC = () => {
         defer
       />
 
-      {c.phase === 'loading' && card(<CalculatorLoading newUi={newUi} />)}
+      {c.phase === 'loading' && card(<CalculatorLoading />)}
 
       {c.phase === 'loadError' &&
-        card(<CalculatorLoadError newUi={newUi} onRetry={() => window.location.reload()} />)}
+        card(<CalculatorLoadError onRetry={() => window.location.reload()} />)}
 
       {c.phase === 'done' && c.result && (
         <CalculatorResult
           priceRange={c.result.priceRange}
           onReset={c.reset}
-          newUi={newUi}
           timeline={isNewClientTimelineEnabled() ? <NewClientTimeline /> : null}
           // MIX-1814 (Z9): ramka harmonogramu dopiero na ekranie wyniku (po zapisie leada).
           booking={isBookingEmbedEnabled() ? <BookingEmbed /> : null}

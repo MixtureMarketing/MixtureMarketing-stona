@@ -41,17 +41,17 @@ const NewClientTimeline: React.FC<{ periods?: TimelinePeriod[] }> = ({
       aria-labelledby="new-client-timeline-title"
       className="mx-auto max-w-xl pt-8 text-start break-words"
     >
-      <h2 id="new-client-timeline-title" className="text-xl font-bold text-white">
+      <h2 id="new-client-timeline-title" className="text-xl font-bold text-dark">
         {NEW_CLIENT_TIMELINE_HEADING}
       </h2>
-      <p className="mt-2 text-sm text-gray-300">{NEW_CLIENT_TIMELINE_INTRO}</p>
-      <ol className="mt-5 space-y-5 border-s border-white/15 ps-5">
+      <p className="mt-2 text-sm text-gray-700">{NEW_CLIENT_TIMELINE_INTRO}</p>
+      <ol className="mt-5 space-y-5 border-s border-gray-200 ps-5">
         {rows.map((p) => (
           <li key={p.period}>
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-primary/80">
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-accent-dark">
               {p.period}
             </h3>
-            <ul className="mt-2 list-disc space-y-1.5 ps-5 text-gray-300 marker:text-primary/60">
+            <ul className="mt-2 list-disc space-y-1.5 ps-5 text-gray-700 marker:text-primary">
               {p.items.map((item) => (
                 <li key={item}>{item}</li>
               ))}

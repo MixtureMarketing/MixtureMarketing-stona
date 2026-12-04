@@ -28,25 +28,25 @@ const ConfigPreview: React.FC<ConfigPreviewProps> = ({ goal, scope }) => {
       ref={boxRef}
       data-testid="config-preview"
       aria-label="Podgląd Twojego projektu"
-      className="flex flex-col gap-5 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:flex-row md:p-5"
+      className="flex flex-col gap-5 rounded-2xl border border-gray-100 bg-gray-50 p-4 sm:flex-row md:p-5"
     >
       {sketch && (
-        <figure data-testid="config-sketch" className="w-36 shrink-0 text-primary">
+        <figure data-testid="config-sketch" className="w-36 shrink-0 text-accent-dark">
           <SiteSketch def={sketch} />
-          <figcaption className="mt-2 text-xs text-gray-400">{sketch.label}</figcaption>
+          <figcaption className="mt-2 text-xs text-gray-700">{sketch.label}</figcaption>
         </figure>
       )}
       {items.length > 0 && (
         <div data-testid="config-scope" className="min-w-0 flex-1">
-          <h3 className="text-sm font-semibold uppercase tracking-wider text-primary/80">
+          <h3 className="text-sm font-semibold uppercase tracking-wider text-accent-dark">
             Twój zakres
           </h3>
           <ul className="mt-2 space-y-2">
             {items.map((s, i) => (
               <li key={`${i}-${s.client_name}`} className="break-words">
-                <p className="text-sm font-semibold text-white">{s.client_name}</p>
+                <p className="text-sm font-semibold text-dark">{s.client_name}</p>
                 {s.client_description && (
-                  <p className="text-xs text-gray-400">{s.client_description}</p>
+                  <p className="text-xs text-gray-700">{s.client_description}</p>
                 )}
               </li>
             ))}
