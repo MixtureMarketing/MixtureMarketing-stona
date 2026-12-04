@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as mod from '../../scripts/preview-rollback.mjs';
 
 type Bieg = Record<string, unknown>;
@@ -162,7 +162,7 @@ describe('preview-rollback: treść alarmu', () => {
   });
   it.each([
     [{ wyborOutcome: 'failure' }, 'NIEUDANE: nie wybrano'],
-    [{ wyborOutcome: '' }, 'NIEUDANE: nie wybrano'],
+    [{ wyborOutcome: 'cancelled' }, 'NIEUDANE: nie wybrano'],
     [{ wycofanieOutcome: 'failure' }, 'NIEUDANE: ponowne wgranie 2222222'],
     [{ wycofanieOutcome: 'skipped' }, 'NIEUDANE: ponowne wgranie'],
     [{ smokePoOutcome: 'failure' }, 'test dymny po wycofaniu NIE jest zielony'],
@@ -172,6 +172,16 @@ describe('preview-rollback: treść alarmu', () => {
     expect(t).toContain(oczek);
     expect(t).not.toContain('OK: Preview wrócił');
   });
+  // MIX-2822 (K2): wycofanie nieuruchomione to nie „Wycofanie: NIEUDANE”.
+  it.each([[''], ['skipped'], [undefined]])(
+    'wybór wersji nieuruchomiony (%j): NIE URUCHOMIONE, bez NIEUDANE',
+    (wyborOutcome) => {
+      const t = trescAlarmu({ ...baza, wyborOutcome, wycofanieOutcome: '', smokePoOutcome: '' });
+      expect(t).toContain('**Wycofanie:** NIE URUCHOMIONE');
+      expect(t).not.toContain('NIEUDANE');
+      expect(t).not.toContain('OK: Preview wrócił');
+    },
+  );
   it('brak raportu testu nie psuje alarmu', () => {
     expect(trescAlarmu({ ...baza, smoke: null })).toContain('(brak raportu testu dymnego)');
   });
@@ -210,13 +220,30 @@ describe('preview-rollback: wysyłka alarmu (GitHub Issues)', () => {
     ).rejects.toThrow('HTTP 403');
   });
   const alarmEnv = { GITHUB_TOKEN: 't', GITHUB_REPOSITORY: 'o/r', GITHUB_SHA: TERAZ };
+  // MIX-2822 (K2): treść alarmu z testów nie trafia do logu kroku „Unit Tests” w CI (bieg 47394432911
+  // drukował tam „**Wycofanie:** NIEUDANE” przy zielonym teście dymnym); wyjście przechwycone i sprawdzone.
+  let log: string[] = [];
+  beforeEach(() => {
+    log = [];
+    const zbierz = (...a: unknown[]) => void log.push(a.map(String).join(' '));
+    vi.spyOn(console, 'log').mockImplementation(zbierz);
+    vi.spyOn(console, 'error').mockImplementation(zbierz);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   it('alarm wysłany: rc 1 (bieg czerwony także po udanym wycofaniu)', async () => {
     const a = atrapa([]);
     expect(await cmdAlarm({ ...alarmEnv, WYBOR_OUTCOME: 'success' }, a.fetchImpl)).toBe(1);
     expect(a.wyw.map((w) => w.method)).toEqual(['GET', 'POST']);
+    expect(log.join('\n')).toContain('alarm: wysłany (nowe, zgłoszenie #77)');
   });
   it('alarm niewysłany (błąd API): rc 2', async () => {
     expect(await cmdAlarm(alarmEnv, atrapa([], 500).fetchImpl)).toBe(2);
+    const l = log.join('\n');
+    expect(l).toContain('alarm: NIEWYSŁANY: GitHub API GET /repos/o/r/issues -> HTTP 500');
+    expect(l).toContain('**Wycofanie:** NIE URUCHOMIONE');
+    expect(l).not.toContain('NIEUDANE');
   });
 });
 

@@ -7,7 +7,8 @@
 //
 // Sprawdza każdą trasę z TRASY: HTTP 200 (bez podążania za przekierowaniem), znacznik strony
 // (canonical tej trasy i znacznik tytułu tej trasy z ZNACZNIKI_TYTULU w <title>), oraz żywe Pages Functions
-// (GET /api/contact-submit bez akcji = 400 JSON „Nieobsługiwana akcja”; osobnego /api/health nie ma).
+// (GET /api/contact-submit bez akcji = 400 JSON „Nieobsługiwana akcja”; osobnego /api/health nie ma;
+// MIX-2822: 404 na /api/* = Functions jeszcze nie gotowe, ponowienie do OKNO_API_MS, potem prawdziwy 404).
 // Fail-closed: każdy błąd (sieć, limit czasu, 403/302 Access, 5xx, brak znacznika, zły adres,
 // brak danych Access) = rc 1 i linie `smoke: CZERWONY …`. rc 0 wyłącznie, gdy WSZYSTKIE kontrole są OK.
 // Dane Access (service token) tylko z env, nigdy nie są wypisywane ani zapisywane do raportu.
@@ -24,6 +25,15 @@ export const KANON = 'https://mixturemarketing.pl';
 export const LIMIT_S_DOMYSLNY = 100;
 export const LIMIT_S_MAX = 115; // całość < 2 min (K2)
 export const LIMIT_ZAPYTANIA_MS = 20000;
+/**
+ * MIX-2822 (K1): tuż po wgraniu Pages Functions świeżego adresu mogą jeszcze nie odpowiadać (HTTP 404
+ * zamiast 400 z Functions; bieg 47392685651). Tylko dla kontroli /api/*: 404 = „funkcje jeszcze nie
+ * gotowe”, ponowienie co PRZERWA_API_MS, najwyżej przez OKNO_API_MS (i nie dłużej niż limit całości).
+ * 404 po całym oknie = prawdziwy 404 (CZERWONY). Inny status niż 404 (403, 5xx, 200 HTML…) = ocena od razu.
+ */
+export const OKNO_API_MS = 60000;
+export const PRZERWA_API_MS = 3000;
+export const STATUS_NIEGOTOWE = 404;
 
 /** Trasy z routes.js; znacznik strony = canonical tej trasy + znacznik tytułu tej trasy w <title>. */
 export const TRASY = ['/', '/wycena/', '/audyt-360/', '/privacy-policy/'];
@@ -144,6 +154,9 @@ export async function testDymny({
   fetchImpl = globalThis.fetch,
   limitS = LIMIT_S_DOMYSLNY,
   teraz = () => Date.now(),
+  czekaj = (ms) => new Promise((r) => setTimeout(r, ms)),
+  oknoApiMs = OKNO_API_MS,
+  przerwaApiMs = PRZERWA_API_MS,
 } = {}) {
   const start = teraz();
   const czerwony = (powod) => ({ ok: false, powod, wyniki: [], ms: teraz() - start });
@@ -171,6 +184,7 @@ export async function testDymny({
     })),
     {
       nazwa: API.sciezka,
+      czekaNaGotowosc: true,
       ocen: (res, tekst) => {
         if (res.status !== API.status)
           return {
@@ -203,25 +217,43 @@ export async function testDymny({
       continue;
     }
     let w;
-    try {
-      const { res, tekst } = await pobierz(
-        fetchImpl,
-        `${a.baza}${k.nazwa}`,
-        naglowki,
-        Math.min(LIMIT_ZAPYTANIA_MS, zostalo),
-      );
-      w = k.ocen(res, tekst);
-    } catch (e) {
-      const m = String(e?.message ?? e)
-        .replaceAll(id, '***')
-        .replaceAll(sekret, '***');
-      w = { ok: false, powod: `błąd zapytania: ${m.slice(0, 160)}` };
+    let proby = 0;
+    // MIX-2822: koniec okna gotowości Functions (tylko kontrole /api/*), nigdy po limicie całości.
+    const koniecOkna = k.czekaNaGotowosc ? Math.min(t0 + oknoApiMs, koniec) : t0;
+    for (;;) {
+      proby++;
+      let niegotowe = false;
+      try {
+        const { res, tekst } = await pobierz(
+          fetchImpl,
+          `${a.baza}${k.nazwa}`,
+          naglowki,
+          Math.min(LIMIT_ZAPYTANIA_MS, proby === 1 ? zostalo : Math.max(1, koniec - teraz())),
+        );
+        niegotowe = k.czekaNaGotowosc === true && res.status === STATUS_NIEGOTOWE;
+        w = k.ocen(res, tekst);
+      } catch (e) {
+        const m = String(e?.message ?? e)
+          .replaceAll(id, '***')
+          .replaceAll(sekret, '***');
+        w = { ok: false, powod: `błąd zapytania: ${m.slice(0, 160)}` };
+      }
+      if (!niegotowe) break;
+      if (teraz() + przerwaApiMs > koniecOkna) {
+        w = {
+          ok: false,
+          powod: `prawdziwy 404: Functions nie odpowiadają po ${Math.round((teraz() - t0) / 1000)} s (${proby} prób, okno gotowości ${Math.round(oknoApiMs / 1000)} s)`,
+        };
+        break;
+      }
+      await czekaj(przerwaApiMs);
     }
     wyniki.push({
       nazwa: k.nazwa,
       ok: w.ok === true,
       ...(w.ok === true ? {} : { powod: w.powod ?? 'nieznany błąd' }),
       ms: teraz() - t0,
+      ...(k.czekaNaGotowosc ? { proby } : {}),
     });
   }
   const ok = wyniki.length === kontrole.length && wyniki.every((w) => w.ok === true);
@@ -266,7 +298,7 @@ async function main() {
   }
   for (const w of r.wyniki)
     console.log(
-      `smoke: ${w.ok ? 'OK' : 'CZERWONY'} ${w.nazwa}${w.ok ? '' : `: ${w.powod}`} (${w.ms} ms)`,
+      `smoke: ${w.ok ? 'OK' : 'CZERWONY'} ${w.nazwa}${w.ok ? '' : `: ${w.powod}`} (${w.ms} ms${w.proby > 1 ? `, prób: ${w.proby}` : ''})`,
     );
   if (r.powod) console.error(`smoke: CZERWONY: ${r.powod}`);
   const sa = sprawdzAdres(o.url);
