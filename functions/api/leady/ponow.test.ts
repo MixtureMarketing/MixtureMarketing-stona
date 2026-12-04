@@ -127,6 +127,8 @@ interface Opcje {
   /** Parametry zapytania doklejone do adresu żądania (np. `?x=1`); podpis liczy `sciezka`. */
   zapytanie?: string;
   naglowki?: boolean;
+  /** MIX-2803: host żądania (domyślnie mixturemarketing.pl). */
+  host?: string;
 }
 async function zadanie(o: Opcje = {}) {
   const metoda = o.metoda ?? 'POST';
@@ -142,7 +144,7 @@ async function zadanie(o: Opcje = {}) {
       o.sciezka ?? SCIEZKA,
       o.prefiks ?? PREFIKS_PONOW,
     ));
-  return new Request(`https://mixturemarketing.pl${SCIEZKA}${o.zapytanie ?? ''}`, {
+  return new Request(`https://${o.host ?? 'mixturemarketing.pl'}${SCIEZKA}${o.zapytanie ?? ''}`, {
     method: metoda,
     headers:
       o.naglowki === false
@@ -507,5 +509,119 @@ describe('podpis: wektor i zgodność z CRM', () => {
     const c = await podpiszZapytanie(SEKRET, '1', 'n', 'GET', '/api/crm/leady', PREFIKS_PONOW);
     expect(a).toBe(b);
     expect(c).not.toBe(a);
+  });
+});
+
+// MIX-2803: 503 mówi, KTÓRY warunek zawiódł, samymi true/false. Pole `diagnoza` tylko na aliasach Preview
+// za Cloudflare Access (dev., integracja.); log zawsze. Nigdy wartości ani długości sekretów.
+describe('POST /api/leady/ponow: diagnoza 503 (MIX-2803)', () => {
+  const DEV = 'dev.mixturemarketing-stona.pages.dev';
+  const OAUTH_ID = ['app', 'leady', 'ID', 'TESTOWE'].join('-');
+  const OAUTH_SEKRET = ['oauth', 'SEKRET', 'APLIKACJI', 'x'.repeat(20)].join('-');
+  type Diag = Record<string, boolean | string>;
+  const PELNA: Diag = {
+    sekret_jest: true,
+    sekret_min_32: true,
+    oauth_id_jest: false,
+    oauth_sekret_jest: false,
+    klucz_api_jest: true,
+    autoryzacja: 'klucz',
+    zespol_jest: true,
+  };
+  const przypadki: [string, Env, Diag][] = [
+    [
+      'brak sekretu',
+      { LINEAR_PONOW_SECRET: undefined },
+      { sekret_jest: false, sekret_min_32: false },
+    ],
+    ['sekret 31 znaków', { LINEAR_PONOW_SECRET: 'p'.repeat(31) }, { sekret_min_32: false }],
+    [
+      'OAuth: sam ID, bez sekretu aplikacji i bez klucza',
+      { LINEAR_API_KEY: undefined, LINEAR_CLIENT_ID: OAUTH_ID },
+      { oauth_id_jest: true, klucz_api_jest: false, autoryzacja: 'brak' },
+    ],
+    [
+      'OAuth: sam sekret aplikacji, pusty ID',
+      { LINEAR_API_KEY: undefined, LINEAR_CLIENT_ID: '', LINEAR_CLIENT_SECRET: OAUTH_SEKRET },
+      { oauth_sekret_jest: true, klucz_api_jest: false, autoryzacja: 'brak' },
+    ],
+    ['brak zespołu', { LINEAR_TEAM_LEADY_ID: '' }, { zespol_jest: false }],
+  ];
+
+  for (const [nazwa, over, oczekiwane] of przypadki) {
+    it(`(−) ${nazwa}: dev. ma diagnozę z dokładnie jednym zestawem fałszów, log ten sam`, async () => {
+      const { env } = srodowisko(over);
+      const odp = await wywolaj(await zadanie({ host: DEV }), env);
+      expect(odp.status).toBe(503);
+      const cialo = (await odp.json()) as { blad: string; diagnoza: Diag };
+      expect(cialo.blad).toBe('Ponawianie leadów jest wyłączone.');
+      const oczek = { ...PELNA, ...oczekiwane };
+      expect(cialo.diagnoza).toEqual(oczek);
+      const linia = logi.find((l) => l.startsWith('leady-ponow:wylaczone '));
+      expect(linia).toBe(
+        'leady-ponow:wylaczone ' +
+          Object.entries(oczek)
+            .map(([k, v]) => `${k}=${v}`)
+            .join(' '),
+      );
+      expect(wywolania).toEqual([]);
+    });
+  }
+
+  it('(+) OAuth pełny bez klucza na integracja.: diagnoza autoryzacja=oauth, a 503 wynika z braku zespołu', async () => {
+    const { env } = srodowisko({
+      LINEAR_API_KEY: undefined,
+      LINEAR_CLIENT_ID: OAUTH_ID,
+      LINEAR_CLIENT_SECRET: OAUTH_SEKRET,
+      LINEAR_TEAM_LEADY_ID: undefined,
+    });
+    const odp = await wywolaj(
+      await zadanie({ host: 'integracja.mixturemarketing-stona.pages.dev' }),
+      env,
+    );
+    expect(odp.status).toBe(503);
+    const d = ((await odp.json()) as { diagnoza: Diag }).diagnoza;
+    expect(d.autoryzacja).toBe('oauth');
+    expect(d.zespol_jest).toBe(false);
+  });
+
+  it('(−) produkcja, alias produkcyjny *.pages.dev i inny alias Preview: 503 bez pola diagnoza (tylko log)', async () => {
+    for (const host of [
+      'mixturemarketing.pl',
+      'mixturemarketing-stona.pages.dev',
+      'p7.mixturemarketing-stona.pages.dev',
+      'dev.mixturemarketing-stona.pages.dev.evil.example',
+    ]) {
+      logi = [];
+      const { env } = srodowisko({ LINEAR_TEAM_LEADY_ID: undefined });
+      const odp = await wywolaj(await zadanie({ host }), env);
+      expect(odp.status).toBe(503);
+      expect(await odp.json()).toEqual({ blad: 'Ponawianie leadów jest wyłączone.' });
+      expect(
+        logi.some((l) => l.startsWith('leady-ponow:wylaczone ') && l.includes('zespol_jest=false')),
+      ).toBe(true);
+    }
+  });
+
+  it('(+) moduł włączony: 200 bez pola diagnoza i bez linii leady-ponow:wylaczone', async () => {
+    const { env } = srodowisko();
+    const odp = await wywolaj(await zadanie({ host: DEV }), env);
+    expect(odp.status).toBe(200);
+    expect(Object.keys((await odp.json()) as object)).not.toContain('diagnoza');
+    expect(logi.some((l) => l.startsWith('leady-ponow:wylaczone'))).toBe(false);
+  });
+
+  it('(−) K3: diagnoza i log nie zawierają wartości ani długości sekretów (krótki sekret, OAuth, klucz)', async () => {
+    const KROTKI = 'k'.repeat(31);
+    const { env } = srodowisko({
+      LINEAR_PONOW_SECRET: KROTKI,
+      LINEAR_CLIENT_ID: OAUTH_ID,
+      LINEAR_CLIENT_SECRET: OAUTH_SEKRET,
+    });
+    const odp = await wywolaj(await zadanie({ host: DEV }), env);
+    const tekst = [await odp.text(), ...logi].join('\n');
+    for (const tajne of [KROTKI, OAUTH_ID, OAUTH_SEKRET, KLUCZ_API, SEKRET_CRM, 'team-1'])
+      expect(tekst).not.toContain(tajne);
+    expect(tekst.replaceAll('sekret_min_32', '')).not.toMatch(/\d/);
   });
 });
