@@ -66,6 +66,82 @@ const JOB_PREVIEW = 'deploy-preview';
 const IF_JOB_PREVIEW = "needs.ci.outputs.target == 'preview'";
 const ARTEFAKT_PREVIEW = 'dist-preview';
 const UPRAWNIENIA_PREVIEW = { contents: 'read', deployments: 'write' };
+/** MIX-2726: test dymny Preview + automatyczne wycofanie w osobnym jobie ze środowiskiem preview. */
+const JOB_SMOKE = 'smoke-preview';
+const UPRAWNIENIA_SMOKE = {
+  contents: 'read',
+  deployments: 'write',
+  actions: 'read',
+  issues: 'write',
+};
+const IF_PO_CZERWONYM = "failure() && steps.smoke.outcome == 'failure'";
+const IF_PO_WYBORZE = "failure() && steps.wybor.outcome == 'success'";
+const IF_PO_WYCOFANIU = "failure() && steps.wycofanie.outcome == 'success'";
+/**
+ * MIX-2726 r2 (B1): kroki przygotowania wycofania (id -> opis). Wgranie wolno tylko, gdy KAŻDY z nich
+ * ma outcome success (jawny warunek krok po kroku, nie wspólne `failure() && steps.wybor…`).
+ */
+const KROKI_PRZYGOTOWANIA: Record<string, string> = {
+  checkout_wyc: 'checkout wybranego SHA',
+  pobranie_wyc: 'pobrania dist wybranego biegu',
+  token_wyc: 'sprawdzenia tokenu',
+  commit_wycofanie: 'commit message wycofania',
+  straznik_wyc: 'strażnika Turnstile',
+};
+const IF_WYCOFANIA = [
+  'failure()',
+  ...['wybor', ...Object.keys(KROKI_PRZYGOTOWANIA)].map((id) => `steps.${id}.outcome == 'success'`),
+].join(' && ');
+/** Sekrety Access (service token): tylko w env kroków testu dymnego (MIX-2726 r2, W3). */
+const SEKRETY_ACCESS = ['CF_ACCESS_CLIENT_ID', 'CF_ACCESS_CLIENT_SECRET'];
+const KROKI_Z_ACCESS = ['smoke', 'smoke_po'];
+/**
+ * MIX-2739 (uwaga U1 MIX-2726, allowlista): dokładna lista i kolejność kroków joba smoke-preview.
+ * Podpis kroku: `id:<id>`, a krok bez id: `uses:<akcja bez wersji>` albo `run:<polecenie>`.
+ * Dodatkowy krok w dowolnym miejscu (np. między strażnikiem Turnstile a wgraniem, który podmienia
+ * wycofanie/dist po sprawdzeniu), brak kroku albo inna kolejność = naruszenie.
+ */
+const KROKI_SMOKE = [
+  'uses:actions/checkout',
+  'uses:actions/setup-node',
+  'id:smoke',
+  'id:wybor',
+  'id:checkout_wyc',
+  'id:pobranie_wyc',
+  'id:token_wyc',
+  'id:commit_wycofanie',
+  'id:straznik_wyc',
+  'id:wycofanie',
+  'id:smoke_po',
+  'run:node scripts/preview-rollback.mjs alarm',
+];
+const podpisKroku = (k: Krok): string =>
+  k.id !== undefined
+    ? `id:${k.id}`
+    : k.uses !== undefined
+      ? `uses:${k.uses.replace(/@.*$/, '')}`
+      : `run:${k.run ?? ''}`;
+/**
+ * Ocena warunku `if` kroku w zakresie, jaki używa job smoke-preview: koniunkcja `failure()` i
+ * `steps.<id>.outcome == '<wynik>'`. Każda inna forma = wyjątek (test nie zgaduje znaczenia).
+ */
+function ocenWarunek(warunek: string, failure: boolean, wyniki: Record<string, string>): boolean {
+  return warunek.split(' && ').every((t) => {
+    if (t === 'failure()') return failure;
+    const m = /^steps\.([a-z_]+)\.outcome == '(success|failure|cancelled|skipped)'$/.exec(t);
+    if (!m) throw new Error(`nieznany człon warunku: ${t}`);
+    return (wyniki[m[1]] ?? 'skipped') === m[2];
+  });
+}
+const RUN_SMOKE =
+  'node scripts/preview-smoke.mjs --url "$SMOKE_URL" --limit-s 100 --raport "$RUNNER_TEMP/smoke.json"';
+const RUN_SMOKE_PO =
+  'node scripts/preview-smoke.mjs --url "$SMOKE_URL" --limit-s 100 --raport "$RUNNER_TEMP/smoke-po.json"';
+const RUN_WYBOR = 'node scripts/preview-rollback.mjs wybierz';
+const RUN_ALARM = 'node scripts/preview-rollback.mjs alarm';
+const KOMENDA_WYCOFANIA =
+  'pages deploy dist --project-name=mixturemarketing-stona --branch=dev --commit-dirty=true --commit-message="${{ steps.commit_wycofanie.outputs.msg }}" --commit-hash=${{ steps.wybor.outputs.sha }}';
+const URL_WGRANIA = '${{ steps.deploy.outputs.deployment-url }}';
 /** Tokeny Cloudflare: wyłącznie sekrety środowisk (sekret repo CLOUDFLARE_API_TOKEN = naruszenie). */
 const SEKRET_REPO = 'CLOUDFLARE_API_TOKEN';
 const SEKRET_PROD = 'CLOUDFLARE_API_TOKEN_PRODUCTION';
@@ -84,6 +160,12 @@ const SEKRETY_JOBU: Record<string, string[]> = {
     'VITE_STRIPE_PUBLISHABLE_KEY',
   ],
   [JOB_PREVIEW]: ['CLOUDFLARE_ACCOUNT_ID', SEKRET_PREVIEW],
+  [JOB_SMOKE]: [
+    'CF_ACCESS_CLIENT_ID',
+    'CF_ACCESS_CLIENT_SECRET',
+    'CLOUDFLARE_ACCOUNT_ID',
+    SEKRET_PREVIEW,
+  ],
   [JOB_PROD]: ['CLOUDFLARE_ACCOUNT_ID', SEKRET_PROD],
 };
 const API_TOKEN = (sekret: string) => `\${{ secrets.${sekret} }}`;
@@ -168,13 +250,18 @@ const jestWdrozeniem = (k: Krok) => (k.uses ?? '').startsWith('cloudflare/wrangl
 /** Wdrożenia ze WSZYSTKICH jobów (MIX-1976: produkcja w deploy-prod, Preview w deploy-preview). */
 const wdrozenia = (w: Workflow) =>
   Object.values(w.jobs ?? {}).flatMap((z) => (z.steps ?? []).filter(jestWdrozeniem));
+/** MIX-2726: wdrożenia poza jobem wycofania (wycofanie sprawdza osobno naruszeniaSmoke). */
+const wdrozeniaBezWycofania = (w: Workflow) =>
+  Object.entries(w.jobs ?? {})
+    .filter(([id]) => id !== JOB_SMOKE)
+    .flatMap(([, z]) => (z.steps ?? []).filter(jestWdrozeniem));
 // Kroki wdrożeń rozpoznajemy po nazwie (komenda bywa psuta w testach, więc nie po niej).
 const wdrozenieMain = (w: Workflow) =>
-  wdrozenia(w).find((k) => !(k.name ?? '').includes('Preview dev'));
+  wdrozeniaBezWycofania(w).find((k) => !(k.name ?? '').includes('Preview dev'));
 const krokiProd = (w: Workflow) => w.jobs[JOB_PROD]?.steps ?? [];
 const krokiPreview = (w: Workflow) => w.jobs[JOB_PREVIEW]?.steps ?? [];
 const wdrozenieDev = (w: Workflow) =>
-  wdrozenia(w).find((k) => (k.name ?? '').includes('Preview dev'));
+  wdrozeniaBezWycofania(w).find((k) => (k.name ?? '').includes('Preview dev'));
 const krokBuild = (w: Workflow) => w.jobs.ci.steps.find((k) => k.run === 'npm run build')!;
 /** Zmienne środowiska kroku budowy (rozszerzalny słownik, żeby testy mogły je psuć). */
 const zmienneBuildu = (w: Workflow): Record<string, string> => {
@@ -370,6 +457,137 @@ function naruszeniaPreview(w: Workflow): string[] {
   return bledy;
 }
 
+/**
+ * MIX-2726 (allowlista, fail-closed): test dymny Preview i automatyczne wycofanie. Job smoke-preview
+ * po ci i deploy-preview, tylko na celu preview, ze środowiskiem preview i dokładnymi uprawnieniami.
+ * Test dymny bez warunku i bez continue-on-error (czerwony = job czerwony). Każdy krok po teście
+ * tylko po czerwonym wyniku (`failure() && …`). Jedno wgranie (wycofanie) wyłącznie na dev, po wyborze
+ * wersji, po sprawdzeniu tokenu i strażniku Turnstile, z artefaktu wybranego biegu. Ostatni krok =
+ * alarm po czerwonym teście, bez sekretów. Produkcji to nie dotyczy (naruszeniaProd bez zmian).
+ */
+function naruszeniaSmoke(w: Workflow): string[] {
+  const bledy: string[] = [];
+  const z = w.jobs[JOB_SMOKE];
+  if (!z) return [`brak joba ${JOB_SMOKE}`];
+  const e = 'job testu dymnego';
+  if (z.environment !== 'preview') bledy.push(`${e} bez środowiska preview`);
+  const needs = Array.isArray(z.needs) ? z.needs : [z.needs];
+  if (JSON.stringify(needs) !== JSON.stringify(['ci', JOB_PREVIEW]))
+    bledy.push(`${e} nie czeka na ci i ${JOB_PREVIEW}`);
+  if (z.if !== IF_JOB_PREVIEW) bledy.push(`${e} nie wymaga target=preview`);
+  if ('continue-on-error' in z) bledy.push(`${e} z continue-on-error`);
+  if (JSON.stringify(z.permissions) !== JSON.stringify(UPRAWNIENIA_SMOKE))
+    bledy.push(`${e}: inne uprawnienia tokenu`);
+  const p = w.jobs[JOB_PREVIEW];
+  if (p?.outputs?.url !== URL_WGRANIA) bledy.push(`${JOB_PREVIEW} nie wystawia adresu wgrania`);
+  if (p && krokiPreview(w).find(jestWdrozeniem)?.id !== 'deploy')
+    bledy.push(`${JOB_PREVIEW}: wdrożenie bez id deploy`);
+  const kroki = z.steps ?? [];
+  const podpisy = kroki.map(podpisKroku);
+  if (JSON.stringify(podpisy) !== JSON.stringify(KROKI_SMOKE))
+    bledy.push(`${e}: lista kroków inna niż allowlista (${podpisy.join(', ')})`);
+  for (const k of kroki)
+    if ('continue-on-error' in k) bledy.push(`${e}: krok „${k.name}” nieblokujący`);
+  const i = (pred: (k: Krok) => boolean) => kroki.findIndex(pred);
+  const iSmoke = i((k) => k.id === 'smoke');
+  if (iSmoke < 0) return [...bledy, `${e}: brak kroku smoke`];
+  const smoke = kroki[iSmoke];
+  if (smoke.run !== RUN_SMOKE) bledy.push(`${e}: krok smoke zmieniony`);
+  if (smoke.if !== undefined) bledy.push(`${e}: krok smoke ma warunek`);
+  if (smoke.env?.SMOKE_URL !== '${{ needs.deploy-preview.outputs.url }}')
+    bledy.push(`${e}: smoke nie sprawdza adresu tego wgrania`);
+  for (const k of kroki.slice(0, iSmoke))
+    if (k.if !== undefined || jestWdrozeniem(k)) bledy.push(`${e}: krok „${k.name}” przed smoke`);
+  for (const k of kroki.slice(iSmoke + 1))
+    if (!(k.if ?? '').startsWith('failure() && '))
+      bledy.push(`${e}: krok „${k.name}” nie tylko po czerwonym teście`);
+  const iWybor = i((k) => k.id === 'wybor');
+  if (iWybor < 0) bledy.push(`${e}: brak wyboru wersji`);
+  else if (kroki[iWybor].run !== RUN_WYBOR || kroki[iWybor].if !== IF_PO_CZERWONYM)
+    bledy.push(`${e}: wybór wersji zmieniony`);
+  const wd = kroki.filter(jestWdrozeniem);
+  if (wd.length !== 1) bledy.push(`${e}: liczba wdrożeń ≠ 1`);
+  const iWd = kroki.findIndex(jestWdrozeniem);
+  const d = kroki[iWd];
+  if (d) {
+    if (d.id !== 'wycofanie') bledy.push(`${e}: wycofanie bez id`);
+    if (d.with?.command !== KOMENDA_WYCOFANIA)
+      bledy.push(`${e}: komenda wycofania inna niż dokładna`);
+    if (d.with?.apiToken !== API_TOKEN(SEKRET_PREVIEW))
+      bledy.push(`${e}: apiToken inny niż sekret środowiska preview`);
+    if (d.with?.workingDirectory !== 'wycofanie') bledy.push(`${e}: wycofanie z bieżącego drzewa`);
+    if (d.if !== IF_WYCOFANIA)
+      bledy.push(`${e}: wycofanie bez warunku success każdego kroku przygotowania`);
+    if (iWybor < 0 || iWd < iWybor) bledy.push(`${e}: wycofanie przed wyborem wersji`);
+  }
+  const przed = (pred: (k: Krok) => boolean, opis: string) => {
+    const j = i(pred);
+    if (j < 0) bledy.push(`${e}: brak kroku ${opis}`);
+    else {
+      if (kroki[j].if !== IF_PO_WYBORZE) bledy.push(`${e}: krok ${opis} bez warunku wyboru`);
+      if (iWd >= 0 && j > iWd) bledy.push(`${e}: krok ${opis} po wycofaniu`);
+      if (iWybor >= 0 && j < iWybor) bledy.push(`${e}: krok ${opis} przed wyborem wersji`);
+      const id = Object.keys(KROKI_PRZYGOTOWANIA).find((x) => KROKI_PRZYGOTOWANIA[x] === opis);
+      if (kroki[j].id !== id) bledy.push(`${e}: krok ${opis} bez id ${id}`);
+    }
+  };
+  // W3: sekrety Access wyłącznie w env kroków testu dymnego; żadnych sekretów na poziomie joba.
+  const poziomJoba = { ...z, steps: undefined };
+  if (/\bsecrets\b/i.test(tekst(poziomJoba))) bledy.push(`${e}: sekret na poziomie joba`);
+  for (const k of kroki) {
+    const s = nazwySekretow(tekst(k));
+    if (SEKRETY_ACCESS.some((n) => s.includes(n)) && !KROKI_Z_ACCESS.includes(k.id ?? ''))
+      bledy.push(`${e}: sekret Access w kroku „${k.name}”`);
+  }
+  przed(
+    (k) =>
+      (k.run ?? '').startsWith('echo "msg=CI rollback ') &&
+      k.env?.WYBOR_SHA === '${{ steps.wybor.outputs.sha }}',
+    'commit message wycofania',
+  );
+  przed(
+    (k) =>
+      k.run === RUN_TOKEN('preview', SEKRET_PREVIEW) &&
+      JSON.stringify(k.env) === JSON.stringify({ CF_TOKEN: API_TOKEN(SEKRET_PREVIEW) }),
+    'sprawdzenia tokenu',
+  );
+  przed(
+    (k) =>
+      k.run === 'bash scripts/ci-turnstile-deploy.sh preview dev' &&
+      k.env?.DIST_DIR === 'wycofanie/dist',
+    'strażnika Turnstile',
+  );
+  przed(
+    (k) =>
+      (k.uses ?? '').startsWith('actions/download-artifact') &&
+      k.with?.name === ARTEFAKT_PREVIEW &&
+      k.with?.path === 'wycofanie/dist' &&
+      k.with?.['run-id'] === '${{ steps.wybor.outputs.run_id }}' &&
+      // W4: bez github-token download-artifact ignoruje run-id i bierze dist BIEŻĄCEGO biegu.
+      k.with?.['github-token'] === '${{ github.token }}',
+    'pobrania dist wybranego biegu',
+  );
+  przed(
+    (k) =>
+      (k.uses ?? '').startsWith('actions/checkout') &&
+      k.with?.ref === '${{ steps.wybor.outputs.sha }}' &&
+      k.with?.path === 'wycofanie',
+    'checkout wybranego SHA',
+  );
+  const po = kroki.find((k) => k.id === 'smoke_po');
+  if (!po || po.run !== RUN_SMOKE_PO || po.if !== IF_PO_WYCOFANIU)
+    bledy.push(`${e}: brak testu dymnego po wycofaniu`);
+  else if (po.env?.SMOKE_URL !== '${{ steps.wycofanie.outputs.deployment-url }}')
+    bledy.push(`${e}: test po wycofaniu nie sprawdza adresu wycofania`);
+  const alarm = kroki[kroki.length - 1];
+  if (!alarm || alarm.run !== RUN_ALARM || alarm.if !== IF_PO_CZERWONYM)
+    bledy.push(`${e}: ostatni krok nie jest alarmem po czerwonym teście`);
+  else if (/\bsecrets\b/.test(tekst(alarm))) bledy.push(`${e}: alarm z sekretem`);
+  for (const k of krokiProd(w))
+    if (/preview-(smoke|rollback)/.test(tekst(k))) bledy.push('job produkcji używa testu Preview');
+  return bledy;
+}
+
 /** Napisy z wyrażeniami (całe zadanie / reszta workflow) do przeszukania pod kątem `secrets`. */
 const tekst = (x: unknown) => JSON.stringify(x ?? null);
 /** Odwołania nazwane `secrets.NAZWA` (nazwa wielkimi literami, jak w GitHub). */
@@ -424,10 +642,10 @@ function naruszeniaSekretow(w: Workflow): string[] {
 function naruszeniaProd(w: Workflow): string[] {
   const bledy: string[] = [];
   const nazwy = Object.keys(w.jobs ?? {}).sort();
-  if (JSON.stringify(nazwy) !== JSON.stringify(['ci', JOB_PREVIEW, JOB_PROD].sort()))
-    bledy.push(`joby inne niż ci, ${JOB_PREVIEW} i ${JOB_PROD}: ${nazwy.join(',')}`);
+  if (JSON.stringify(nazwy) !== JSON.stringify(['ci', JOB_PREVIEW, JOB_SMOKE, JOB_PROD].sort()))
+    bledy.push(`joby inne niż ci, ${JOB_PREVIEW}, ${JOB_SMOKE} i ${JOB_PROD}: ${nazwy.join(',')}`);
   for (const [id, zad] of Object.entries(w.jobs ?? {}))
-    if (id !== JOB_PROD && id !== JOB_PREVIEW && zad.environment !== undefined)
+    if (id !== JOB_PROD && id !== JOB_PREVIEW && id !== JOB_SMOKE && zad.environment !== undefined)
       bledy.push(`job „${id}” ma środowisko (PR i main biegną w nim bez akceptacji)`);
   const ci = w.jobs.ci;
   if (ci.outputs?.target !== OUTPUT_TARGET) bledy.push('job ci nie wystawia celu (outputs.target)');
@@ -504,8 +722,10 @@ function naruszenia(w: Workflow): string[] {
     if (kroki[iTarget].run !== RUN_TARGET) bledy.push('krok target nie woła skryptu strażnika');
     if (kroki[iTarget].if) bledy.push('krok target ma warunek');
   }
-  const wd = wdrozenia(w);
+  // Wdrożenia main i dev; jedyne dodatkowe (wycofanie Preview, MIX-2726) sprawdza naruszeniaSmoke.
+  const wd = wdrozeniaBezWycofania(w);
   if (wd.length !== 2) bledy.push(`oczekiwano 2 wdrożeń, jest ${wd.length}`);
+  bledy.push(...naruszeniaSmoke(w));
   const main = wdrozenieMain(w);
   const dev = wdrozenieDev(w);
   if (!main) bledy.push('brak wdrożenia main');
@@ -653,7 +873,7 @@ describe('ci.yml: wdrożenie Preview z gałęzi dev i produkcji z main', () => {
 
   it('żaden warunek nie porównuje github.ref ani github.event_name', () => {
     const w = wczytaj();
-    expect(Object.keys(w.jobs).length).toBe(3);
+    expect(Object.keys(w.jobs).length).toBe(4);
     for (const z of Object.values(w.jobs)) {
       expect(String(z.if ?? '')).not.toMatch(/github\.(ref|event_name)/);
       for (const k of z.steps) expect(k.if ?? '').not.toMatch(/github\.(ref|event_name)/);
@@ -1332,7 +1552,7 @@ describe('MIX-1846: package.json nie ustawia przełączników poza ci.yml', () =
 describe('ci.yml: MIX-1976 produkcja tylko przez środowisko production', () => {
   it('prawdziwy plik: deploy-prod ze środowiskiem production, po ci, tylko na celu prod', () => {
     const w = wczytaj();
-    expect(Object.keys(w.jobs).sort()).toEqual(['ci', JOB_PREVIEW, JOB_PROD]);
+    expect(Object.keys(w.jobs).sort()).toEqual(['ci', JOB_PREVIEW, JOB_PROD, JOB_SMOKE]);
     expect(w.jobs[JOB_PROD].environment).toBe('production');
     expect(w.jobs[JOB_PROD].needs).toBe('ci');
     expect(w.jobs[JOB_PROD].if).toBe(IF_JOB_PROD);
@@ -1419,7 +1639,7 @@ describe('ci.yml: MIX-1976 produkcja tylko przez środowisko production', () => 
     [
       'dodatkowy job z wdrożeniem',
       (w) => (w.jobs.obejscie = { steps: [{ ...wdrozenieMain(w)! }] }),
-      'joby inne niż ci, deploy-preview i deploy-prod: ci,deploy-preview,deploy-prod,obejscie',
+      'joby inne niż ci, deploy-preview, smoke-preview i deploy-prod: ci,deploy-preview,deploy-prod,obejscie,smoke-preview',
     ],
     [
       'brak przekazania dist',
@@ -1916,5 +2136,353 @@ describe('ci.yml: MIX-1976 r2 tokeny Cloudflare tylko w sekretach środowisk', (
       expect(r.stderr).toBe('');
       expect(`${r.stdout}${r.stderr}`).not.toContain(wartosc);
     });
+  });
+});
+
+// MIX-2726: test dymny Preview + automatyczne wycofanie. Prawdziwy plik przechodzi; każda psuta
+// wersja daje oczekiwane naruszenie (negatywne nogi z bliźniakiem).
+describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
+  const smokeKroki = (w: Workflow) => w.jobs[JOB_SMOKE].steps;
+  const krok = (w: Workflow, id: string) => smokeKroki(w).find((k) => k.id === id)!;
+
+  it('prawdziwy plik: smoke-preview po deploy-preview, wycofanie tylko po czerwonym teście, alarm na końcu', () => {
+    const w = wczytaj();
+    expect(naruszeniaSmoke(w)).toEqual([]);
+    expect(naruszenia(w)).toEqual([]);
+    expect(w.jobs[JOB_SMOKE].needs).toEqual(['ci', JOB_PREVIEW]);
+    expect(krok(w, 'smoke').if).toBeUndefined();
+    expect(krok(w, 'wycofanie').with?.command).toContain('--branch=dev');
+    expect(smokeKroki(w).at(-1)?.run).toBe(RUN_ALARM);
+  });
+
+  it('produkcja bez testu Preview i bez zmian uprawnień', () => {
+    const w = wczytaj();
+    expect(JSON.stringify(w.jobs[JOB_PROD])).not.toMatch(/preview-(smoke|rollback)/);
+    expect(w.jobs[JOB_PROD].permissions).toEqual(UPRAWNIENIA_PROD);
+  });
+
+  const zmien = (f: (w: Workflow) => void) => {
+    const w = kopia();
+    f(w);
+    return naruszeniaSmoke(w);
+  };
+  const przenies = (w: Workflow, pred: (k: Krok) => boolean) => {
+    const s = smokeKroki(w);
+    const [t] = s.splice(s.findIndex(pred), 1);
+    s.splice(s.length - 1, 0, t);
+  };
+  it.each<[string, (w: Workflow) => void, string]>([
+    ['brak joba', (w) => delete w.jobs[JOB_SMOKE], `brak joba ${JOB_SMOKE}`],
+    [
+      'bez środowiska',
+      (w) => delete w.jobs[JOB_SMOKE].environment,
+      'job testu dymnego bez środowiska preview',
+    ],
+    [
+      'nie czeka na deploy-preview',
+      (w) => (w.jobs[JOB_SMOKE].needs = ['ci']),
+      'job testu dymnego nie czeka na ci i deploy-preview',
+    ],
+    [
+      'job always()',
+      (w) => (w.jobs[JOB_SMOKE].if = `always() && ${IF_JOB_PREVIEW}`),
+      'job testu dymnego nie wymaga target=preview',
+    ],
+    [
+      'szersze uprawnienia',
+      (w) => ((w.jobs[JOB_SMOKE].permissions as Record<string, string>).contents = 'write'),
+      'job testu dymnego: inne uprawnienia tokenu',
+    ],
+    [
+      'smoke nieblokujący',
+      (w) => (krok(w, 'smoke')['continue-on-error'] = true),
+      'job testu dymnego: krok „🩺 Test dymny (nowa wersja)” nieblokujący',
+    ],
+    [
+      'smoke z warunkiem',
+      (w) => (krok(w, 'smoke').if = 'false'),
+      'job testu dymnego: krok smoke ma warunek',
+    ],
+    [
+      'smoke na aliasie zamiast adresu wgrania',
+      (w) => (krok(w, 'smoke').env!.SMOKE_URL = 'https://dev.mixturemarketing-stona.pages.dev'),
+      'job testu dymnego: smoke nie sprawdza adresu tego wgrania',
+    ],
+    [
+      'deploy-preview bez adresu',
+      (w) => delete w.jobs[JOB_PREVIEW].outputs,
+      'deploy-preview nie wystawia adresu wgrania',
+    ],
+    [
+      'wycofanie bez warunku',
+      (w) => delete krok(w, 'wycofanie').if,
+      'job testu dymnego: krok „⏪ Wycofanie Preview dev (ponowne wgranie ostatniej zielonej wersji)” nie tylko po czerwonym teście',
+    ],
+    [
+      'wycofanie na main',
+      (w) =>
+        (krok(w, 'wycofanie').with!.command = KOMENDA_WYCOFANIA.replace(
+          '--branch=dev',
+          '--branch=main',
+        )),
+      'job testu dymnego: komenda wycofania inna niż dokładna',
+    ],
+    [
+      'wycofanie tokenem produkcji',
+      (w) => (krok(w, 'wycofanie').with!.apiToken = API_TOKEN(SEKRET_PROD)),
+      'job testu dymnego: apiToken inny niż sekret środowiska preview',
+    ],
+    [
+      'dwa wycofania',
+      (w) => smokeKroki(w).splice(-1, 0, { ...krok(w, 'wycofanie'), id: 'x' }),
+      'job testu dymnego: liczba wdrożeń ≠ 1',
+    ],
+    [
+      'brak alarmu',
+      (w) => smokeKroki(w).pop(),
+      'job testu dymnego: ostatni krok nie jest alarmem po czerwonym teście',
+    ],
+    [
+      'alarm z sekretem',
+      (w) => (smokeKroki(w).at(-1)!.env!.X = '${{ secrets.CF_ACCESS_CLIENT_SECRET }}'),
+      'job testu dymnego: alarm z sekretem',
+    ],
+    [
+      'brak testu po wycofaniu',
+      (w) => (w.jobs[JOB_SMOKE].steps = smokeKroki(w).filter((k) => k.id !== 'smoke_po')),
+      'job testu dymnego: brak testu dymnego po wycofaniu',
+    ],
+    [
+      'strażnik Turnstile po wycofaniu',
+      (w) => przenies(w, (k) => (k.run ?? '').includes('ci-turnstile-deploy')),
+      'job testu dymnego: krok strażnika Turnstile po wycofaniu',
+    ],
+    [
+      'artefakt z bieżącego biegu',
+      (w) =>
+        delete smokeKroki(w).find((k) => (k.uses ?? '').startsWith('actions/download-artifact'))!
+          .with!['run-id'],
+      'job testu dymnego: brak kroku pobrania dist wybranego biegu',
+    ],
+    [
+      'test Preview w produkcji',
+      (w) => krokiProd(w).push({ name: 'x', run: RUN_SMOKE }),
+      'job produkcji używa testu Preview',
+    ],
+    // MIX-2726 r2 (B1): stary wspólny warunek, brak członu dowolnego kroku przygotowania, brak id.
+    [
+      'B1: wycofanie ze starym wspólnym warunkiem wyboru',
+      (w) => (krok(w, 'wycofanie').if = IF_PO_WYBORZE),
+      'job testu dymnego: wycofanie bez warunku success każdego kroku przygotowania',
+    ],
+    ...Object.keys(KROKI_PRZYGOTOWANIA).map<[string, (w: Workflow) => void, string]>((id) => [
+      `B1: wycofanie bez warunku na ${id}`,
+      (w) =>
+        (krok(w, 'wycofanie').if = IF_WYCOFANIA.replace(
+          ` && steps.${id}.outcome == 'success'`,
+          '',
+        )),
+      'job testu dymnego: wycofanie bez warunku success każdego kroku przygotowania',
+    ]),
+    ...Object.entries(KROKI_PRZYGOTOWANIA).map<[string, (w: Workflow) => void, string]>(
+      ([id, opis]) => [
+        `B1: krok ${id} bez id`,
+        (w) => delete krok(w, id).id,
+        `job testu dymnego: krok ${opis} bez id ${id}`,
+      ],
+    ),
+    [
+      'B1: strażnik Turnstile przed wyborem wersji',
+      (w) => {
+        const s = smokeKroki(w);
+        const [t] = s.splice(
+          s.findIndex((k) => k.id === 'straznik_wyc'),
+          1,
+        );
+        s.splice(
+          s.findIndex((k) => k.id === 'wybor'),
+          0,
+          t,
+        );
+      },
+      'job testu dymnego: krok strażnika Turnstile przed wyborem wersji',
+    ],
+    // MIX-2726 r2 (W3): sekrety Access tylko w env kroków smoke/smoke_po.
+    [
+      'W3: sekret Access w env joba',
+      (w) => {
+        w.jobs[JOB_SMOKE].env = {
+          CF_ACCESS_CLIENT_SECRET: '${{ secrets.CF_ACCESS_CLIENT_SECRET }}',
+        };
+        delete krok(w, 'smoke').env!.CF_ACCESS_CLIENT_SECRET;
+      },
+      'job testu dymnego: sekret na poziomie joba',
+    ],
+    [
+      'W3: sekret Access w kroku wycofania (wrangler)',
+      (w) =>
+        (krok(w, 'wycofanie').env = { CF_ACCESS_CLIENT_ID: '${{ secrets.CF_ACCESS_CLIENT_ID }}' }),
+      'job testu dymnego: sekret Access w kroku „⏪ Wycofanie Preview dev (ponowne wgranie ostatniej zielonej wersji)”',
+    ],
+    [
+      'W3: sekret Access w checkout starego SHA',
+      (w) =>
+        (krok(w, 'checkout_wyc').env = {
+          CF_ACCESS_CLIENT_SECRET: '${{ secrets.CF_ACCESS_CLIENT_SECRET }}',
+        }),
+      'job testu dymnego: sekret Access w kroku „📥 Checkout wersji do wycofania”',
+    ],
+    // MIX-2726 r2 (W4): bez github-token download-artifact bierze dist bieżącego biegu.
+    [
+      'W4: pobranie bez github-token',
+      (w) => delete krok(w, 'pobranie_wyc').with!['github-token'],
+      'job testu dymnego: brak kroku pobrania dist wybranego biegu',
+    ],
+    [
+      'W4: pobranie z innym tokenem',
+      (w) => (krok(w, 'pobranie_wyc').with!['github-token'] = '${{ secrets.GITHUB_TOKEN }}x'),
+      'job testu dymnego: brak kroku pobrania dist wybranego biegu',
+    ],
+  ])('%s', (_n, f, oczekiwane) => {
+    expect(zmien(f)).toContain(oczekiwane);
+  });
+
+  // MIX-2739 (uwaga U1 MIX-2726): allowlista listy i kolejności kroków joba smoke-preview.
+  describe('MIX-2739: allowlista kroków smoke-preview', () => {
+    const ALLOW = 'job testu dymnego: lista kroków inna niż allowlista';
+    const maAllow = (b: string[]) => b.some((x) => x.startsWith(`${ALLOW} (`));
+    const wstaw = (w: Workflow, i: number, k: Krok) => smokeKroki(w).splice(i, 0, k);
+    const PODMIANA: Krok = {
+      name: '♻️ Odświeżenie dist',
+      if: IF_PO_WYBORZE,
+      run: 'curl -sSfL https://example.invalid/dist.tgz | tar -xz -C wycofanie/dist',
+    };
+
+    it('bliźniak: prawdziwy plik ma dokładnie listę z allowlisty, w tej kolejności', () => {
+      const w = wczytaj();
+      expect(smokeKroki(w).map(podpisKroku)).toEqual(KROKI_SMOKE);
+      expect(maAllow(naruszeniaSmoke(w))).toBe(false);
+    });
+
+    it('V6: krok po strażniku Turnstile podmieniający wycofanie/dist łapie TYLKO allowlista', () => {
+      const b = zmien((w) => {
+        const s = smokeKroki(w);
+        wstaw(w, s.findIndex((k) => k.id === 'straznik_wyc') + 1, structuredClone(PODMIANA));
+      });
+      expect(b).toHaveLength(1);
+      expect(maAllow(b)).toBe(true);
+      expect(b[0]).toContain('id:straznik_wyc, run:curl -sSfL');
+    });
+
+    it.each(KROKI_SMOKE.map((_p, i) => i).concat(KROKI_SMOKE.length))(
+      'dodatkowy krok na pozycji %i = naruszenie',
+      (i) => {
+        for (const k of [
+          structuredClone(PODMIANA),
+          { name: 'z id', id: 'dodatkowy', if: IF_PO_WYBORZE, run: 'true' },
+          { name: 'akcja', uses: 'actions/cache@v4' },
+        ])
+          expect(maAllow(zmien((w) => wstaw(w, i, k)))).toBe(true);
+      },
+    );
+
+    it.each<[string, (w: Workflow) => void]>([
+      ['brak checkout', (w) => smokeKroki(w).splice(0, 1)],
+      ['brak setup-node', (w) => smokeKroki(w).splice(1, 1)],
+      ['brak alarmu', (w) => smokeKroki(w).pop()],
+      [
+        'zamiana kolejności checkout i setup-node',
+        (w) => smokeKroki(w).splice(0, 2, smokeKroki(w)[1], smokeKroki(w)[0]),
+      ],
+      [
+        'zamiana kolejności token_wyc i commit_wycofanie',
+        (w) => {
+          const s = smokeKroki(w);
+          const a = s.findIndex((k) => k.id === 'token_wyc');
+          s.splice(a, 2, s[a + 1], s[a]);
+        },
+      ],
+      ['checkout z innej akcji', (w) => (smokeKroki(w)[0].uses = 'evil/checkout@v7')],
+      ['id dodane do kroku bez id', (w) => (smokeKroki(w)[1].id = 'setup')],
+      ['zmienione id kroku', (w) => (krok(w, 'smoke_po').id = 'smoke_po2')],
+      [
+        'duplikat id strażnika',
+        (w) => wstaw(w, 9, { ...structuredClone(PODMIANA), id: 'straznik_wyc' }),
+      ],
+      ['alarm innym poleceniem', (w) => (smokeKroki(w).at(-1)!.run = `${RUN_ALARM} || true`)],
+    ])('%s = naruszenie allowlisty', (_n, f) => {
+      expect(maAllow(zmien(f))).toBe(true);
+    });
+
+    it('bliźniak: inna nazwa i inna wersja akcji kroku bez id nie zmienia podpisu', () => {
+      const b = zmien((w) => {
+        smokeKroki(w)[0].name = 'Checkout (repo)';
+        smokeKroki(w)[1].uses = 'actions/setup-node@v8';
+      });
+      expect(maAllow(b)).toBe(false);
+    });
+  });
+
+  it('bliźniak W3/W4/B1: prawdziwe kroki przechodzą (sekrety Access tylko w smoke i smoke_po)', () => {
+    const w = wczytaj();
+    for (const k of smokeKroki(w)) {
+      const maAccess = /CF_ACCESS_CLIENT_(ID|SECRET)/.test(JSON.stringify(k));
+      expect([k.id, maAccess]).toEqual([k.id, ['smoke', 'smoke_po'].includes(k.id ?? '')]);
+    }
+    expect(w.jobs[JOB_SMOKE].env).toBeUndefined();
+    expect(krok(w, 'pobranie_wyc').with).toMatchObject({
+      'run-id': '${{ steps.wybor.outputs.run_id }}',
+      'github-token': '${{ github.token }}',
+    });
+    expect(krok(w, 'wycofanie').if).toBe(IF_WYCOFANIA);
+  });
+
+  // MIX-2726 r2 (B1), nogi zachowania: warunek wgrania z PRAWDZIWEGO ci.yml oceniony dla wyników kroków.
+  describe('B1: czerwony krok przygotowania = brak wgrania (warunek z prawdziwego pliku)', () => {
+    const czerwonySmoke = { smoke: 'failure', wybor: 'success' };
+    const wszystkieZielone = Object.fromEntries(
+      Object.keys(KROKI_PRZYGOTOWANIA).map((id) => [id, 'success']),
+    );
+    const wgra = (wyniki: Record<string, string>) =>
+      ocenWarunek(krok(wczytaj(), 'wycofanie').if!, true, { ...czerwonySmoke, ...wyniki });
+
+    it('bliźniak: wszystkie kroki przygotowania success = wgranie', () => {
+      expect(wgra(wszystkieZielone)).toBe(true);
+    });
+    it.each([
+      ['strażnik Turnstile czerwony', 'straznik_wyc', 'failure'],
+      ['token check czerwony', 'token_wyc', 'failure'],
+      ['pobranie dist czerwone', 'pobranie_wyc', 'failure'],
+      ['checkout czerwony', 'checkout_wyc', 'failure'],
+      ['commit message czerwony', 'commit_wycofanie', 'failure'],
+      ['strażnik anulowany', 'straznik_wyc', 'cancelled'],
+      ['pobranie pominięte', 'pobranie_wyc', 'skipped'],
+    ])('%s → brak wgrania', (_n, id, wynik) => {
+      expect(wgra({ ...wszystkieZielone, [id]: wynik })).toBe(false);
+    });
+    it('wybór wersji czerwony → brak wgrania', () => {
+      expect(wgra({ ...wszystkieZielone, wybor: 'failure' })).toBe(false);
+    });
+    it('bez failure() (zielony test dymny) → brak wgrania', () => {
+      const w = wczytaj();
+      expect(
+        ocenWarunek(krok(w, 'wycofanie').if!, false, { ...wszystkieZielone, wybor: 'success' }),
+      ).toBe(false);
+    });
+    it('każdy krok przygotowania jest w warunku wgrania (żaden czerwony nie przejdzie)', () => {
+      for (const id of Object.keys(KROKI_PRZYGOTOWANIA))
+        expect(wgra({ ...wszystkieZielone, [id]: 'failure' }), id).toBe(false);
+    });
+    it('nieznany człon warunku = wyjątek (ocena nie zgaduje)', () => {
+      expect(() => ocenWarunek('always()', true, {})).toThrow(/nieznany człon/);
+    });
+  });
+
+  it('sekrety Access tylko w jobie testu dymnego (allowlista)', () => {
+    const w = kopia();
+    w.jobs[JOB_PREVIEW].steps[0].env = { X: '${{ secrets.CF_ACCESS_CLIENT_ID }}' };
+    expect(naruszeniaSekretow(w)).toContain(
+      'job „deploy-preview”: sekret CF_ACCESS_CLIENT_ID spoza listy',
+    );
   });
 });

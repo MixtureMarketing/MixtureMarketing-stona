@@ -1,0 +1,287 @@
+// MIX-2726 (K2, K4): test dymny Preview (scripts/preview-smoke.mjs). Atrapa fetch, bez sieci.
+// Zasada: ZIELONY wyłącznie, gdy każda kontrola przeszła; każdy błąd = CZERWONY (nigdy „zielony na błędzie”).
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import * as smokeMod from '../../scripts/preview-smoke.mjs';
+
+type Wynik = {
+  ok: boolean;
+  powod?: string;
+  ms: number;
+  wyniki: { nazwa: string; ok: boolean; powod?: string; ms: number }[];
+};
+const { API, TRASY, sprawdzAdres, sprawdzZnacznik } = smokeMod;
+const testDymny = smokeMod.testDymny as unknown as (o: Record<string, unknown>) => Promise<Wynik>;
+const parsujArgi = smokeMod.parsujArgi as unknown as (a: string[]) => {
+  blad?: string;
+  url?: string;
+  limitS?: number;
+};
+
+const ROOT = path.resolve(__dirname, '../..');
+const URL_DEV = 'https://dev.mixturemarketing-stona.pages.dev';
+const ID = 'id-testowe-1234.access';
+const SEKRET = 'sekret-testowy-abcdef';
+const ENV = { CF_ACCESS_CLIENT_ID: ID, CF_ACCESS_CLIENT_SECRET: SEKRET };
+
+const strona = (trasa: string) =>
+  `<!doctype html><html><head><title data-rh="true">Strona — Mixture Marketing</title>` +
+  `<link data-rh="true" rel="canonical" href="https://mixturemarketing.pl${trasa}"/></head>` +
+  `<body><div id="root">treść</div></body></html>`;
+const apiOk = () => JSON.stringify({ message: API.komunikat });
+
+type Odp = { status: number; body?: string; headers?: Record<string, string> } | Error | 'wisi';
+type Wywolanie = { url: string; init: RequestInit };
+
+/** Atrapa fetch: odpowiedź per ścieżka; domyślnie zielona strona. Zapisuje wywołania. */
+function atrapa(nadpisz: Record<string, Odp> = {}) {
+  const wywolania: Wywolanie[] = [];
+  const fetchImpl = (url: string, init: RequestInit) => {
+    wywolania.push({ url, init });
+    const p = new URL(url).pathname;
+    const o: Odp =
+      nadpisz[p] ??
+      (p === API.sciezka ? { status: 400, body: apiOk() } : { status: 200, body: strona(p) });
+    if (o === 'wisi')
+      return new Promise<Response>((_res, rej) =>
+        init.signal?.addEventListener('abort', () => rej(new Error('This operation was aborted'))),
+      );
+    if (o instanceof Error) return Promise.reject(o);
+    return Promise.resolve(new Response(o.body ?? '', { status: o.status, headers: o.headers }));
+  };
+  return { fetchImpl: fetchImpl as unknown as typeof fetch, wywolania };
+}
+
+const bieg = (nadpisz: Record<string, Odp> = {}, extra: Record<string, unknown> = {}) => {
+  const a = atrapa(nadpisz);
+  return testDymny({ url: URL_DEV, env: ENV, fetchImpl: a.fetchImpl, ...extra }).then((r) => ({
+    ...r,
+    wywolania: a.wywolania,
+  }));
+};
+const czerwone = (r: { wyniki: { nazwa: string; ok: boolean; powod?: string }[] }) =>
+  r.wyniki.filter((w) => !w.ok).map((w) => `${w.nazwa}: ${w.powod}`);
+
+describe('preview-smoke: ścieżka zielona', () => {
+  it('wszystkie trasy 200 ze znacznikiem i żywe Functions = ZIELONY', async () => {
+    const r = await bieg();
+    expect(r.ok).toBe(true);
+    expect(r.wyniki.map((w) => w.nazwa)).toEqual([...TRASY, API.sciezka]);
+    expect(r.wyniki.every((w) => w.ok)).toBe(true);
+  });
+  it('trasy zawierają strony z karty (rzeczywiste ścieżki z routes.js)', () => {
+    expect(TRASY).toEqual(['/', '/wycena/', '/audyt-360/', '/privacy-policy/']);
+  });
+  it('wysyła nagłówki Access i UA MixtureE2E/1, bez podążania za przekierowaniem', async () => {
+    const r = await bieg();
+    for (const w of r.wywolania) {
+      const h = w.init.headers as Record<string, string>;
+      expect(h['CF-Access-Client-Id']).toBe(ID);
+      expect(h['CF-Access-Client-Secret']).toBe(SEKRET);
+      expect(h['User-Agent']).toContain('MixtureE2E/1');
+      expect(w.init.redirect).toBe('manual');
+      expect(w.url.startsWith(`${URL_DEV}/`)).toBe(true);
+    }
+  });
+});
+
+describe('preview-smoke: czerwone (nigdy zielony na błędzie)', () => {
+  it('jedna trasa 500 = CZERWONY, reszta sprawdzona', async () => {
+    const r = await bieg({ '/wycena/': { status: 500, body: 'x' } });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r)).toEqual(['/wycena/: HTTP 500']);
+    expect(r.wyniki).toHaveLength(TRASY.length + 1);
+  });
+  it('brak znacznika (canonical innej trasy) = CZERWONY', async () => {
+    const r = await bieg({ '/audyt-360/': { status: 200, body: strona('/') } });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r)).toEqual([
+      '/audyt-360/: brak znacznika: canonical https://mixturemarketing.pl/audyt-360/',
+    ]);
+  });
+  it('brak marki w <title> = CZERWONY', async () => {
+    const body = strona('/').replace('Mixture Marketing', 'Inna');
+    const r = await bieg({ '/': { status: 200, body } });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r)[0]).toContain('w <title>');
+  });
+  it('Access 403 = CZERWONY', async () => {
+    const r = await bieg({ '/': { status: 403, body: 'Forbidden' } });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r)[0]).toContain('HTTP 403');
+  });
+  it('przekierowanie do logowania Access = CZERWONY', async () => {
+    const r = await bieg({
+      '/': {
+        status: 302,
+        headers: { location: 'https://mixture.cloudflareaccess.com/cdn-cgi/access/login' },
+      },
+    });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r)[0]).toBe(
+      '/: HTTP 302 przekierowanie do mixture.cloudflareaccess.com (logowanie Access)',
+    );
+  });
+  it('limit czasu zapytania = CZERWONY (bez czekania w nieskończoność)', async () => {
+    const r = await bieg({ '/privacy-policy/': 'wisi' }, { limitS: 1 });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r).some((c) => c.startsWith('/privacy-policy/: błąd zapytania'))).toBe(true);
+  }, 10000);
+  it('przekroczony limit całości = pozostałe kontrole czerwone', async () => {
+    let t = 0;
+    const r = await bieg({}, { limitS: 1, teraz: () => (t += 600) });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r).some((c) => c.includes('przekroczony limit całości'))).toBe(true);
+  });
+  it('błąd sieci = CZERWONY, komunikat bez danych Access', async () => {
+    const r = await bieg({ '/': new Error(`ECONNRESET ${SEKRET} ${ID}`) });
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r.wyniki)).not.toContain(SEKRET);
+    expect(JSON.stringify(r.wyniki)).not.toContain(ID);
+  });
+  it('Functions: 200 z HTML zamiast 400 JSON = CZERWONY', async () => {
+    const r = await bieg({ [API.sciezka]: { status: 200, body: strona('/') } });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r)[0]).toContain(`oczekiwano ${API.status}`);
+  });
+  it('Functions: 400 bez JSON = CZERWONY', async () => {
+    const r = await bieg({ [API.sciezka]: { status: 400, body: '<html>' } });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r)[0]).toContain('nie jest JSON');
+  });
+  it('Functions: 400 JSON z inną treścią = CZERWONY', async () => {
+    const r = await bieg({ [API.sciezka]: { status: 400, body: '{"message":"inny"}' } });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r)[0]).toContain('nieoczekiwana treść');
+  });
+  it('brak danych Access = CZERWONY bez żadnego zapytania', async () => {
+    const a = atrapa();
+    const r = await testDymny({ url: URL_DEV, env: {}, fetchImpl: a.fetchImpl });
+    expect(r.ok).toBe(false);
+    expect(r.powod).toContain('CF_ACCESS_CLIENT_ID');
+    expect(a.wywolania).toHaveLength(0);
+  });
+  it.each([0, -1, 116, Number.NaN])('limit całości %s poza zakresem = CZERWONY', async (limitS) => {
+    const r = await bieg({}, { limitS });
+    expect(r.ok).toBe(false);
+    expect(r.wywolania).toHaveLength(0);
+  });
+  it('fetch rzuca synchronicznie = CZERWONY, nie wyjątek', async () => {
+    const r = await testDymny({
+      url: URL_DEV,
+      env: ENV,
+      fetchImpl: (() => {
+        throw new Error('boom');
+      }) as unknown as typeof fetch,
+    });
+    expect(r.ok).toBe(false);
+    expect(r.wyniki.every((w) => !w.ok)).toBe(true);
+  });
+});
+
+describe('preview-smoke: adres (dane Access tylko do domeny projektu Pages)', () => {
+  it.each([
+    [URL_DEV, true],
+    [`${URL_DEV}/`, true],
+    ['https://0a1b2c3d.mixturemarketing-stona.pages.dev', true],
+    ['http://dev.mixturemarketing-stona.pages.dev', false],
+    ['https://mixturemarketing.pl', false],
+    ['https://evil.com/?x=.mixturemarketing-stona.pages.dev', false],
+    ['https://mixturemarketing-stona.pages.dev.evil.com', false],
+    ['https://a.b.mixturemarketing-stona.pages.dev', false],
+    // MIX-2726 r2 (R2-4): alias produkcji, domena własna, aliasy innych gałęzi = odmowa.
+    ['https://mixturemarketing-stona.pages.dev', false],
+    ['https://MIXTUREMARKETING-STONA.pages.dev', false],
+    ['https://mixturemarketing-stona.pages.dev.', false],
+    ['https://main.mixturemarketing-stona.pages.dev', false],
+    ['https://www.mixturemarketing.pl', false],
+    ['https://dev.mixturemarketing.pl', false],
+    ['https://0a1b2c3.mixturemarketing-stona.pages.dev', false],
+    ['https://0a1b2c3d9.mixturemarketing-stona.pages.dev', false],
+    ['https://0a1b2c3g.mixturemarketing-stona.pages.dev', false],
+    ['https://dev-x.mixturemarketing-stona.pages.dev', false],
+    ['https://xdev.mixturemarketing-stona.pages.dev', false],
+    ['https://DEV.mixturemarketing-stona.pages.dev', true],
+    ['https://u:p@dev.mixturemarketing-stona.pages.dev', false],
+    ['https://dev.mixturemarketing-stona.pages.dev:8443', false],
+    [`${URL_DEV}/wycena/`, false],
+    ['', false],
+    ['nie-url', false],
+  ])('%s -> %s', (u, ok) => {
+    expect(sprawdzAdres(u).ok).toBe(ok);
+  });
+  it('zły adres = CZERWONY bez zapytania', async () => {
+    const a = atrapa();
+    const r = await testDymny({
+      url: 'https://mixturemarketing.pl',
+      env: ENV,
+      fetchImpl: a.fetchImpl,
+    });
+    expect(r.ok).toBe(false);
+    expect(a.wywolania).toHaveLength(0);
+  });
+});
+
+describe('preview-smoke: znacznik', () => {
+  it('kolejność atrybutów i apostrofy bez znaczenia', () => {
+    const html = `<title>X | Mixture Marketing</title><link href='https://mixturemarketing.pl/wycena/' rel='canonical'>`;
+    expect(sprawdzZnacznik(html, '/wycena/').ok).toBe(true);
+  });
+  it('canonical z prefiksem innej trasy nie wystarcza', () => {
+    const html = `<title>Mixture Marketing</title><link rel="canonical" href="https://mixturemarketing.pl/wycena/x/">`;
+    expect(sprawdzZnacznik(html, '/wycena/').ok).toBe(false);
+  });
+  it('alternate z tym samym href nie jest canonical', () => {
+    const html = `<title>Mixture Marketing</title><link rel="alternate" href="https://mixturemarketing.pl/">`;
+    expect(sprawdzZnacznik(html, '/').ok).toBe(false);
+  });
+});
+
+describe('preview-smoke: CLI (ten sam skrypt lokalnie i w CI)', () => {
+  it('parsujArgi: --url wymagany, nieznany argument = błąd', () => {
+    expect(parsujArgi([]).blad).toBe('brak --url');
+    expect(parsujArgi(['--url', URL_DEV, '--x', 'y']).blad).toContain('nieznany');
+    expect(parsujArgi(['--url']).blad).toContain('brak wartości');
+    expect(parsujArgi(['--url', URL_DEV, '--limit-s', '50'])).toMatchObject({
+      url: URL_DEV,
+      limitS: 50,
+    });
+  });
+  it('bez danych Access: rc 1, linia CZERWONY, bez zapytań sieciowych', () => {
+    const r = spawnSync(process.execPath, ['scripts/preview-smoke.mjs', '--url', URL_DEV], {
+      cwd: ROOT,
+      env: { PATH: process.env.PATH ?? '' },
+      encoding: 'utf8',
+      timeout: 20000,
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('smoke: CZERWONY: brak CF_ACCESS_CLIENT_ID');
+    expect(r.stdout).toContain('smoke: WYNIK CZERWONY kontrole=0');
+  });
+  it('zły adres: rc 1 i dane Access nie są wypisane', () => {
+    const r = spawnSync(
+      process.execPath,
+      ['scripts/preview-smoke.mjs', '--url', 'https://evil.com'],
+      {
+        cwd: ROOT,
+        env: { PATH: process.env.PATH ?? '', ...ENV },
+        encoding: 'utf8',
+        timeout: 20000,
+      },
+    );
+    expect(r.status).toBe(1);
+    expect(`${r.stdout}${r.stderr}`).not.toContain(SEKRET);
+    expect(r.stderr).toContain('host spoza');
+  });
+  it('bez --url: rc 1 z instrukcją użycia', () => {
+    const r = spawnSync(process.execPath, ['scripts/preview-smoke.mjs'], {
+      cwd: ROOT,
+      env: { PATH: process.env.PATH ?? '' },
+      encoding: 'utf8',
+      timeout: 20000,
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('użycie:');
+  });
+});
