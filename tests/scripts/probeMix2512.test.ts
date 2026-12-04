@@ -299,6 +299,8 @@ describe('probe-mix2512: summarizeScenario (liczby w raporcie)', () => {
     const s = summarizeScenario(entries);
     expect(s.analyticsRequests).toBe(5);
     expect(s.analyticsRequestsScenario).toBe(4);
+    // ścieżka audytu: Referer i.js, base64 s.js, dl= w t (treść Google ma tylko example.com)
+    expect(s.auditPathSeenScenario).toBe(3);
     expect(s.zarazRequestsScenario).toBe(3);
     expect(s.otherRequestsScenario).toBe(1);
     expect(s.beaconsScenario).toBe(3);
@@ -314,6 +316,15 @@ describe('probe-mix2512: summarizeScenario (liczby w raporcie)', () => {
     expect(summarizeScenario([entries[4]]).hits.total).toBe(0);
     const empty = summarizeScenario([]);
     expect(empty.analyticsRequestsScenario).toBe(0);
+    expect(empty.auditPathSeenScenario).toBe(0);
+    const clean = b64(JSON.stringify({ l: `${PROD}/AUDYT-360/` }));
+    const one = summarizeScenario([
+      { phase: 'scenariusz', method: 'GET', url: `${PROD}/cdn-cgi/zaraz/s.js?z=${clean}` },
+      { phase: 'zgoda', method: 'GET', url: `${PROD}/cdn-cgi/zaraz/s.js?z=${clean}` },
+      { phase: 'scenariusz', method: 'GET', url: `${PROD}/cdn-cgi/zaraz/s.js?z=x` },
+    ]);
+    expect(one.auditPathSeenScenario).toBe(1);
+    expect(one.hits.total).toBe(0);
     expect(empty.hits.total).toBe(0);
   });
 

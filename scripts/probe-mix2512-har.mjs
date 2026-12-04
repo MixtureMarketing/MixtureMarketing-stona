@@ -179,6 +179,12 @@ export function summarizeScenario(entries) {
   return {
     analyticsRequests: entries.length,
     analyticsRequestsScenario: scen.length,
+    // kontrola dodatnia: żądania, w których (po dekodowaniu) widać ścieżkę audytu — dowód, że pomiar czyta adres
+    auditPathSeenScenario: scen.filter((e) =>
+      [e.url, e.postData, (e.headers || {}).referer].some(
+        (s) => !!s && textForms(s).some((d) => d.toLowerCase().includes('/audyt-360')),
+      ),
+    ).length,
     zarazRequestsScenario: scen.filter((e) => isZaraz(e.url)).length,
     otherRequestsScenario: scen.filter((e) => !isZaraz(e.url)).length,
     beaconsScenario: scen.filter((e) => isBeacon(e.url, e.method)).length,
@@ -485,7 +491,7 @@ async function main() {
   console.log(text);
   for (const [n, r] of Object.entries(summary.scenarios)) {
     console.log(
-      `WYNIK ${n}: trafienia=${r.hits.total} (zaraz=${r.hits.zaraz}, google=${r.hits.google}; url=${r.hits.inUrl}, treść=${r.hits.inBody}, referer=${r.hits.inReferer}) żądania_analityczne=${r.analyticsRequestsScenario} (zaraz=${r.zarazRequestsScenario}) beacony=${r.beaconsScenario} zapisy_przerwane=${r.writesBlocked.length} adres_w_pasku=${r.guestInBarEver} do_ms=${r.guestInBarMs}`,
+      `WYNIK ${n}: trafienia=${r.hits.total} (zaraz=${r.hits.zaraz}, google=${r.hits.google}; url=${r.hits.inUrl}, treść=${r.hits.inBody}, referer=${r.hits.inReferer}) żądania_analityczne=${r.analyticsRequestsScenario} (zaraz=${r.zarazRequestsScenario}) kontrola_sciezki_audytu=${r.auditPathSeenScenario} beacony=${r.beaconsScenario} zapisy_przerwane=${r.writesBlocked.length} adres_w_pasku=${r.guestInBarEver} do_ms=${r.guestInBarMs}`,
     );
   }
   if (summary.fails.length) {
