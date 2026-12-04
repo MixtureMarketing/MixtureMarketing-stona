@@ -23,7 +23,10 @@
 //   E2E_SHA                 SHA wdrożenia (albo --sha), trafia do raportu
 //
 // Kody wyjścia: 0 = każdy przypadek poza pominiętymi (skip z linią powodu) przeszedł; 1 = jest porażka;
-// 2 = ochrona Preview albo konfiguracja odmówiła (przed jakimkolwiek POST); 3 = przebieg niepełny
+// 2 = ochrona Preview albo konfiguracja odmówiła (przed jakimkolwiek POST) albo Preview jest w trybie
+// testowym Turnstile (MIX-2795: odpowiedź z nagłówkiem X-MM-Turnstile-Test: 1, serwer celowo nie
+// zapisuje leadów do LEA; (c) idzie pierwsze jako sonda, sprawdza brak zadania i reszta przypadków
+// nie startuje; linia powodu w logu i raporcie); 3 = przebieg niepełny
 // (brakujące fazy albo skip bez powodu). (c) jest pomijane tylko przy odmowie ścisłego Turnstile
 // (403 z public-quote, powód host/akcja, MIX-1383; Recenzja L-SYS MIX-626), każda inna porażka (c) = 1.
 // Raport: .bieg/e2e-leady/<znacznik>.md (ścieżka względna do katalogu repo, tylko id i liczby).
@@ -219,6 +222,23 @@ export function etykietyPrzypadku(przypadek) {
   }
 }
 
+/** MIX-2795: nagłówek odpowiedzi trybu testowego Turnstile (functions/api/_shared/turnstileMode.ts). */
+export const NAGLOWEK_TRYBU_TESTOWEGO = 'X-MM-Turnstile-Test';
+/** Linia powodu odmowy pomiaru, gdy Preview działa z sekretem testowym Turnstile (MIX-1934). */
+export const POWOD_TRYBU_TESTOWEGO =
+  'Preview w trybie testowym Turnstile (X-MM-Turnstile-Test: 1, MIX-1934): serwer celowo nie zapisuje leadów do LEA, pomiar leady→LEA niemożliwy';
+
+/**
+ * Decyzja trybu testowego (allowlista, fail-closed): `test: true` tylko dla odpowiedzi 200 bez błędu
+ * z nagłówkiem X-MM-Turnstile-Test o wartości dokładnie `1`. Inny kod, brak nagłówka, inna wartość = false.
+ * @param {{status?: unknown, trybTestowy?: unknown, blad?: unknown}} o
+ */
+export function decyzjaTrybuTestowego(o) {
+  if (!o || typeof o !== 'object' || o.blad) return { test: false };
+  if (o.status !== 200) return { test: false };
+  return { test: o.trybTestowy === '1' };
+}
+
 /** Linia powodu pominięcia (c) na Preview ze ścisłym Turnstile (Recenzja L-SYS MIX-626, MIX-1556). */
 export const POWOD_POMINIECIA_C =
   'Preview ze ścisłym Turnstile (token testowy odrzucony), Recenzja L-SYS MIX-626';
@@ -279,12 +299,20 @@ export function podsumuj(wyniki) {
     return [p, s, zPowodem];
   });
   const ok = stany.filter(([, s]) => s === 'pass').length;
-  const zle = stany.filter(([, s]) => s !== 'pass' && s !== 'skip' && s !== 'brak');
+  const testowe = stany.filter(([, s]) => s === 'test');
+  const zle = stany.filter(([, s]) => s !== 'pass' && s !== 'skip' && s !== 'brak' && s !== 'test');
   const niepelne = stany.filter(([, s, zPowodem]) => s === 'brak' || (s === 'skip' && !zPowodem));
   const pominiete = stany.filter(([, , zPowodem]) => zPowodem);
   const opis = stany.map(([p, s]) => `${p}=${s}`).join(' ');
   const listaPom = pominiete.length ? `, pominięte: ${pominiete.map(([p]) => p).join(',')}` : '';
   if (zle.length > 0) return { kod: 1, ok, linia: `${ok}/7, PORAŻKA: ${zle.map(([p]) => p).join(',')} (${opis})` };
+  // MIX-2795: tryb testowy Turnstile = odmowa pomiaru (kod 2) z linią powodu, nigdy cichy 0 ani 3.
+  if (testowe.length > 0)
+    return {
+      kod: 2,
+      ok,
+      linia: `${ok}/7, ODMOWA: ${POWOD_TRYBU_TESTOWEGO}; wykryto w: ${testowe.map(([p]) => p).join(',')} (${opis})`,
+    };
   if (niepelne.length > 0)
     return { kod: 3, ok, linia: `${ok}/7, niepełny: ${niepelne.map(([p]) => p).join(',')} (${opis})` };
   return { kod: 0, ok, linia: `${ok}/7${listaPom} (${opis})` };
@@ -421,6 +449,7 @@ export async function zapytaj(ctx, url, opcje = {}) {
       status: odp.status,
       location: odp.headers?.get?.('location') ?? null,
       typ: odp.headers?.get?.('content-type') ?? null,
+      trybTestowy: odp.headers?.get?.(NAGLOWEK_TRYBU_TESTOWEGO) ?? null,
       json,
     };
   } catch (e) {
@@ -555,6 +584,38 @@ function sprawdzZadanie(przypadek, z) {
   return null;
 }
 
+/**
+ * MIX-2795: ścieżka bez LEA. Odpowiedź ma znacznik trybu testowego, więc oczekiwane jest ZERO nowych zadań
+ * „[Preview] Lead: ” przez cały limit czasu przypadku. Brak = status `test` z linią powodu; jest zadanie =
+ * `fail` (serwer złamał tryb testowy), id trafia do sprzątania (g). Ustawia ctx.trybTestowy (reszta nie startuje).
+ */
+async function sciezkaTestowa(ctx, przed, start) {
+  ctx.trybTestowy = true;
+  const znalezione = await czekaj({
+    start,
+    now: ctx.now,
+    sleep: ctx.sleep,
+    timeoutMs: ctx.timeoutPrzypadkuMs,
+    krokMs: ctx.krokMs,
+    probuj: async () => {
+      const nowe = (await pobierzZadania(ctx.lin)).filter(
+        (z) => !przed.has(z.id) && z.tytul.startsWith(PRZEDROSTEK_TYTULU),
+      );
+      return nowe.length > 0 ? nowe : null;
+    },
+  });
+  if (znalezione) {
+    for (const z of znalezione.wynik) ctx.utworzone.add(z.id);
+    return {
+      status: 'fail',
+      powod: `tryb testowy Turnstile (X-MM-Turnstile-Test: 1), a w LEA powstało zadań: ${znalezione.wynik.length}`,
+      sekundy: znalezione.sekundy,
+    };
+  }
+  const sek = Math.round((ctx.now() - start) / 1000);
+  return { status: 'test', powod: `${POWOD_TRYBU_TESTOWEGO}; 0 nowych zadań w LEA po ${sek} s` };
+}
+
 /** Wspólny szkielet (a)–(d): migawka, POST, odpytywanie `lin`, kontrola tytułu, przypisania i etykiet. */
 async function przypadekZZadaniem(ctx, id, wyslij, wynikAudytu, pominiecie = null) {
   const przed = new Set((await pobierzZadania(ctx.lin)).map((z) => z.id));
@@ -568,6 +629,7 @@ async function przypadekZZadaniem(ctx, id, wyslij, wynikAudytu, pominiecie = nul
       powod: `POST: ${opisBledu(ctx, odp)}${d?.powod ? ` (${d.powod})` : ''}`,
     };
   }
+  if (decyzjaTrybuTestowego(odp).test) return sciezkaTestowa(ctx, przed, start);
   const znalezione = await czekaj({
     start,
     now: ctx.now,
@@ -923,6 +985,8 @@ export function zbudujKontekst({ env = {}, argv = {}, deps = {} }) {
     adres: (litera, domena) => adresE2E(start, litera, domena),
     wynikAudytu: 73,
     utworzone: new Set(),
+    // MIX-2795: ustawiane przez sciezkaTestowa po znaczniku X-MM-Turnstile-Test: 1.
+    trybTestowy: false,
     timeoutPrzypadkuMs: deps.timeoutPrzypadkuMs ?? TIMEOUT_PRZYPADKU_MS,
     krokMs: deps.krokMs ?? KROK_ODPYTYWANIA_MS,
     timeoutZapytaniaMs: deps.timeoutZapytaniaMs,
@@ -967,19 +1031,22 @@ export async function przebieg(ctx, { faza = null } = {}) {
   } catch (e) {
     ctx.log(`lista przed: ${maskuj(e.message, ctx.sekrety)}`);
   }
+  // MIX-2795: (c) pierwsze, bo jego odpowiedź jest sondą trybu testowego Turnstile; w trybie testowym
+  // pozostałe przypadki i (f) nie startują (skip z linią powodu), (g) sprząta jak zawsze, kod 2.
   const kroki = [
+    ['c', przypadekC],
     ['a', przypadekA],
     ['b', przypadekB],
-    ['c', przypadekC],
     ['d', przypadekD],
     ['e', przypadekE],
   ];
+  const pominTestowy = { status: 'skip', powod: `nie uruchomiony: ${POWOD_TRYBU_TESTOWEGO}` };
   for (const [p, fn] of kroki) {
-    wyniki[p] = await bezpiecznie(ctx, p, () => fn(ctx));
+    wyniki[p] = ctx.trybTestowy ? pominTestowy : await bezpiecznie(ctx, p, () => fn(ctx));
     ctx.log(`(${p}) ${wyniki[p].status}${wyniki[p].sekundy !== undefined ? ` ${wyniki[p].sekundy} s` : ''} ${wyniki[p].powod ?? ''}`);
   }
   const stanF = ctx.wczytajStan();
-  wyniki.f = wynikF(stanF, ctx);
+  wyniki.f = ctx.trybTestowy ? pominTestowy : wynikF(stanF, ctx);
   const doSprzatania = new Set(ctx.utworzone);
   // Id z pliku stanu f trafiają do sprzątania dopiero po sprawdzeniu bieżącego tytułu (patrz (g) niżej).
   const kandydaciF = new Set();
