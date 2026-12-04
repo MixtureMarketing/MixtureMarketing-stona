@@ -61,7 +61,8 @@ export function turnstileMode(secret: unknown, requestUrl: string): TurnstileMod
   } catch {
     return { kind: 'refuse', reason: TEST_SECRET_REFUSAL.host };
   }
-  if (!TURNSTILE_TEST_HOSTS.includes(host)) return { kind: 'refuse', reason: TEST_SECRET_REFUSAL.host };
+  if (!TURNSTILE_TEST_HOSTS.includes(host))
+    return { kind: 'refuse', reason: TEST_SECRET_REFUSAL.host };
   if (secret !== TURNSTILE_TEST_SECRET)
     return { kind: 'refuse', reason: TEST_SECRET_REFUSAL.unknown };
   return { kind: 'test' };
