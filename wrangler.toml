@@ -20,8 +20,8 @@
 #   jedynym hostem jest mixturemarketing.pl.
 # - TURNSTILE_SECRET (MIX-1934): w środowisku Preview może być publicznym sekretem testowym
 #   Cloudflare „zawsze przechodzi” (ustawia scripts/preview-turnstile-test-secret.sh). Działa wtedy
-#   tylko na dev.mixturemarketing-stona.pages.dev i leady NIE trafiają do CRM (functions/api/_shared/
-#   turnstileMode.ts); na każdym innym hoście, także produkcji, funkcje odpowiadają 503.
+#   tylko na dev. i integracja.mixturemarketing-stona.pages.dev (MIX-2783) i leady NIE trafiają
+#   do CRM (functions/api/_shared/turnstileMode.ts); na każdym innym hoście, także produkcji, funkcje odpowiadają 503.
 #   Production: wyłącznie prawdziwy sekret.
 # - AUDYT_HOSTY_WLASNE_DOD (MIX-2409, MIX-2424, A7): OPCJONALNY dodatek. Główna lista dodatkowych
 #   WŁASNYCH hostów, których publiczny audyt (/api/audit/run_audit) nie mierzy, leży w

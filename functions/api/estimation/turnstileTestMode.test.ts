@@ -11,6 +11,8 @@ import { verifyTurnstileStrict } from '../_shared/security';
 import {
   TURNSTILE_TEST_HEADER,
   TURNSTILE_TEST_HOST,
+  TURNSTILE_TEST_HOST_INTEGRACJA,
+  TURNSTILE_TEST_HOSTS,
   TURNSTILE_TEST_SECRET,
   TEST_SECRET_REFUSAL,
   isTestLikeSecret,
@@ -21,6 +23,7 @@ const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof impor
 const MIG = readFileSync('migrations/0010_rate_counters.sql', 'utf8');
 
 const PREVIEW = `https://${TURNSTILE_TEST_HOST}`;
+const PREVIEW_INT = `https://${TURNSTILE_TEST_HOST_INTEGRACJA}`;
 const PROD = 'https://mixturemarketing.pl';
 const REAL_SECRET = '0x4AAAAAAAprawdziwySekretXYZ';
 
@@ -83,6 +86,33 @@ describe('turnstileMode: sekret testowy tylko na aliasie Preview dev', () => {
         reason: TEST_SECRET_REFUSAL.unknown,
       });
     }
+  });
+  it('MIX-2783: alias integracja = test; A: hosty podobne do aliasów = odmowa', () => {
+    expect(TURNSTILE_TEST_HOSTS).toEqual([
+      'dev.mixturemarketing-stona.pages.dev',
+      'integracja.mixturemarketing-stona.pages.dev',
+    ]);
+    expect(Object.isFrozen(TURNSTILE_TEST_HOSTS)).toBe(true);
+    expect(turnstileMode(TURNSTILE_TEST_SECRET, `${PREVIEW_INT}/api/x`)).toEqual({ kind: 'test' });
+    for (const h of [
+      'integracja.mixturemarketing-stona.pages.dev.evil.pl',
+      'xintegracja.mixturemarketing-stona.pages.dev',
+      'integracja-x.mixturemarketing-stona.pages.dev',
+      'a.integracja.mixturemarketing-stona.pages.dev',
+      'integracja.mixturemarketing-stona.pages.dev.',
+      'integracja.mixturemarketing.pl',
+      'main.mixturemarketing-stona.pages.dev',
+      'production.mixturemarketing-stona.pages.dev',
+    ])
+      expect(turnstileMode(TURNSTILE_TEST_SECRET, `https://${h}/api/x`)).toEqual({
+        kind: 'refuse',
+        reason: TEST_SECRET_REFUSAL.host,
+      });
+    // Inny sekret testowy na integracji: dalej odmowa „nieznany”.
+    expect(turnstileMode('2x0000000000000000000000000000000AA', `${PREVIEW_INT}/api/x`)).toEqual({
+      kind: 'refuse',
+      reason: TEST_SECRET_REFUSAL.unknown,
+    });
   });
   it('nieczytelny adres żądania z sekretem testowym = odmowa', () => {
     expect(turnstileMode(TURNSTILE_TEST_SECRET, 'nie-url').kind).toBe('refuse');
@@ -251,6 +281,16 @@ describe('public-quote: lead z trybu testowego nie trafia do CRM (obie ścieżki
       expect(writes).toEqual([]);
       expect(outbound()).toEqual([]);
     });
+    it(`QUOTE_LIMITS_D1=${mode}: MIX-2783 integracja + sekret testowy = 200, nagłówek testowy, ZERO zapisów leada i maili`, async () => {
+      const { env, writes } = quoteEnv(mode, TURNSTILE_TEST_SECRET);
+      const res = await runQuote(env, quoteReq(PREVIEW_INT));
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(res.status).toBe(200);
+      expect(body.status).toBe('ok');
+      expect(res.headers.get(TURNSTILE_TEST_HEADER)).toBe('1');
+      expect(writes).toEqual([]);
+      expect(outbound()).toEqual([]);
+    });
     it(`QUOTE_LIMITS_D1=${mode}: bliźniak — sekret prawdziwy na produkcji zapisuje leada i wysyła mail (bez nagłówka)`, async () => {
       siteverify = { success: true, hostname: 'mixturemarketing.pl', action: 'public_quote' };
       const { env, writes } = quoteEnv(mode, REAL_SECRET);
@@ -350,6 +390,20 @@ describe('public-preview: tryb testowy', () => {
     expect(ok.status).toBe(200);
     const bad = await handlePreview(
       req(PROD),
+      previewEnv(TURNSTILE_TEST_SECRET) as never,
+      Date.now(),
+    );
+    expect(bad.status).toBe(503);
+  });
+  it('MIX-2783: integracja + sekret testowy = 200 (cena); A: inny alias *.pages.dev + sekret testowy = 503', async () => {
+    const ok = await handlePreview(
+      req(PREVIEW_INT),
+      previewEnv(TURNSTILE_TEST_SECRET) as never,
+      Date.now(),
+    );
+    expect(ok.status).toBe(200);
+    const bad = await handlePreview(
+      req('https://main.mixturemarketing-stona.pages.dev'),
       previewEnv(TURNSTILE_TEST_SECRET) as never,
       Date.now(),
     );
