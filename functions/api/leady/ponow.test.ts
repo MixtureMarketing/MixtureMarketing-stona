@@ -515,6 +515,7 @@ describe('podpis: wektor i zgodność z CRM', () => {
 // MIX-2803: 503 mówi, KTÓRY warunek zawiódł, samymi true/false. Pole `diagnoza` tylko na aliasach Preview
 // za Cloudflare Access (dev., integracja.); log zawsze. Nigdy wartości ani długości sekretów.
 describe('POST /api/leady/ponow: diagnoza 503 (MIX-2803)', () => {
+  const DEV = 'dev.mixturemarketing-stona.pages.dev';
   const OAUTH_ID = ['app', 'leady', 'ID', 'TESTOWE'].join('-');
   const OAUTH_SEKRET = ['oauth', 'SEKRET', 'APLIKACJI', 'x'.repeat(20)].join('-');
   type Diag = Record<string, boolean | string>;
@@ -528,7 +529,11 @@ describe('POST /api/leady/ponow: diagnoza 503 (MIX-2803)', () => {
     zespol_jest: true,
   };
   const przypadki: [string, Env, Diag][] = [
-    ['brak sekretu', { LINEAR_PONOW_SECRET: undefined }, { sekret_jest: false, sekret_min_32: false }],
+    [
+      'brak sekretu',
+      { LINEAR_PONOW_SECRET: undefined },
+      { sekret_jest: false, sekret_min_32: false },
+    ],
     ['sekret 31 znaków', { LINEAR_PONOW_SECRET: 'p'.repeat(31) }, { sekret_min_32: false }],
     [
       'OAuth: sam ID, bez sekretu aplikacji i bez klucza',
@@ -546,7 +551,7 @@ describe('POST /api/leady/ponow: diagnoza 503 (MIX-2803)', () => {
   for (const [nazwa, over, oczekiwane] of przypadki) {
     it(`(−) ${nazwa}: dev. ma diagnozę z dokładnie jednym zestawem fałszów, log ten sam`, async () => {
       const { env } = srodowisko(over);
-      const odp = await wywolaj(await zadanie({ host: 'dev.mixturemarketing-stona.pages.dev' }), env);
+      const odp = await wywolaj(await zadanie({ host: DEV }), env);
       expect(odp.status).toBe(503);
       const cialo = (await odp.json()) as { blad: string; diagnoza: Diag };
       expect(cialo.blad).toBe('Ponawianie leadów jest wyłączone.');
@@ -592,13 +597,15 @@ describe('POST /api/leady/ponow: diagnoza 503 (MIX-2803)', () => {
       const odp = await wywolaj(await zadanie({ host }), env);
       expect(odp.status).toBe(503);
       expect(await odp.json()).toEqual({ blad: 'Ponawianie leadów jest wyłączone.' });
-      expect(logi.some((l) => l.startsWith('leady-ponow:wylaczone ') && l.includes('zespol_jest=false'))).toBe(true);
+      expect(
+        logi.some((l) => l.startsWith('leady-ponow:wylaczone ') && l.includes('zespol_jest=false')),
+      ).toBe(true);
     }
   });
 
   it('(+) moduł włączony: 200 bez pola diagnoza i bez linii leady-ponow:wylaczone', async () => {
     const { env } = srodowisko();
-    const odp = await wywolaj(await zadanie({ host: 'dev.mixturemarketing-stona.pages.dev' }), env);
+    const odp = await wywolaj(await zadanie({ host: DEV }), env);
     expect(odp.status).toBe(200);
     expect(Object.keys((await odp.json()) as object)).not.toContain('diagnoza');
     expect(logi.some((l) => l.startsWith('leady-ponow:wylaczone'))).toBe(false);
@@ -611,7 +618,7 @@ describe('POST /api/leady/ponow: diagnoza 503 (MIX-2803)', () => {
       LINEAR_CLIENT_ID: OAUTH_ID,
       LINEAR_CLIENT_SECRET: OAUTH_SEKRET,
     });
-    const odp = await wywolaj(await zadanie({ host: 'dev.mixturemarketing-stona.pages.dev' }), env);
+    const odp = await wywolaj(await zadanie({ host: DEV }), env);
     const tekst = [await odp.text(), ...logi].join('\n');
     for (const tajne of [KROTKI, OAUTH_ID, OAUTH_SEKRET, KLUCZ_API, SEKRET_CRM, 'team-1'])
       expect(tekst).not.toContain(tajne);
