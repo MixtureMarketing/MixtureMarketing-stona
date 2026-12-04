@@ -411,6 +411,69 @@ describe('public-preview: tryb testowy', () => {
   });
 });
 
+// MIX-2789 (mutant V6 z MIX-2783): linia powodu odmowy przypięta LITERAŁEM, nie stałą
+// TEST_SECRET_REFUSAL — pusta albo zmieniona treść stałej musi zaczerwienić test.
+describe('MIX-2789: linia powodu odmowy sekretu testowego (literał)', () => {
+  const HOST_REASON = 'captcha: sekret testowy poza Preview';
+  const UNKNOWN_REASON = 'captcha: nieznany sekret testowy';
+  const logi = () =>
+    (console.error as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) =>
+      String(c[0]),
+    );
+  it('turnstileMode: produkcja = dokładnie literał hosta; nieznany sekret na Preview = literał „nieznany”', () => {
+    expect(turnstileMode(TURNSTILE_TEST_SECRET, `${PROD}/api/x`)).toEqual({
+      kind: 'refuse',
+      reason: HOST_REASON,
+    });
+    expect(turnstileMode(TURNSTILE_TEST_SECRET, 'nie-adres')).toEqual({
+      kind: 'refuse',
+      reason: HOST_REASON,
+    });
+    expect(turnstileMode('2x0000000000000000000000000000000AA', `${PREVIEW}/api/x`)).toEqual({
+      kind: 'refuse',
+      reason: UNKNOWN_REASON,
+    });
+  });
+  for (const mode of ['0', '1']) {
+    it(`public-quote QUOTE_LIMITS_D1=${mode}: produkcja + sekret testowy = 503, reason i linia logu = literał`, async () => {
+      const { env, writes } = quoteEnv(mode, TURNSTILE_TEST_SECRET);
+      const res = await runQuote(env, quoteReq(PROD));
+      expect(res.status).toBe(503);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.reason).toBe('captcha: sekret testowy poza Preview');
+      expect(
+        logi().some((l) =>
+          l.startsWith('[quote] odmowa 503: captcha: sekret testowy poza Preview ray='),
+        ),
+      ).toBe(true);
+      expect(writes).toEqual([]);
+    });
+  }
+  it('public-preview: produkcja + sekret testowy = 503, reason i linia logu = literał', async () => {
+    const { env } = quoteEnv('1', TURNSTILE_TEST_SECRET);
+    const res = await handlePreview(
+      new Request(`${PROD}/api/estimation/public-preview`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7' },
+        body: JSON.stringify({
+          answers: { project_goal: 'x' },
+          captcha_token: 'XXXX.DUMMY.TOKEN.XXXX',
+        }),
+      }),
+      { ...env, PREVIEW_TOKEN_SECRET: 'p'.repeat(48) } as never,
+      Date.now(),
+    );
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.reason).toBe('captcha: sekret testowy poza Preview');
+    expect(
+      logi().some((l) =>
+        l.startsWith('[preview] odmowa 503: captcha: sekret testowy poza Preview ray='),
+      ),
+    ).toBe(true);
+  });
+});
+
 // ---------- 4. formularz kontaktowy ----------
 function contactEnv(secret: string, leadTokenSecret?: string) {
   const sql: string[] = [];
