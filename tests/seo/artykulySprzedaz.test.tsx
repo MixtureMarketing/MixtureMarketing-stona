@@ -162,6 +162,10 @@ describe('llms.txt przy włączonym przełączniku (scripts/lib/artykulySprzedaz
     expect(() => addArtykulyToLlms(`${llms}\n${ARTYKULY_LLMS_LINES[0]}`)).toThrow(/część linii/);
   });
 
+  // MIX-2788: dwa uruchomienia skryptu w osobnym procesie node; pod obciążeniem pełnej kontroli zmierzone
+  // 13,4 s (bieg-id 261204092711-mixt-17dc39) > domyślne 5 s vitest. Limit jawny ≥ 4 × pomiar.
+  const SKRYPT_BUDOWY_LIMIT_MS = 60_000;
+
   it('skrypt budowy: wyłączony nie rusza dist, włączony dopisuje linie', () => {
     const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'mix1856-'));
     const file = path.join(dist, 'llms.txt');
@@ -177,7 +181,7 @@ describe('llms.txt przy włączonym przełączniku (scripts/lib/artykulySprzedaz
     run('1');
     expect(fs.readFileSync(file, 'utf8')).toBe(addArtykulyToLlms(llms));
     fs.rmSync(dist, { recursive: true, force: true });
-  });
+  }, SKRYPT_BUDOWY_LIMIT_MS);
 
   // Werdykt r1 (mutant v5): błąd kroku musi zatrzymać build (rc ≠ 0), a nie tylko wypisać komunikat.
   it.each([
