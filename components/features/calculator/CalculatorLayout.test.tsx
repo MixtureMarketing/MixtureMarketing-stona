@@ -7,7 +7,7 @@
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve as resolvePath } from 'node:path';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
@@ -134,7 +134,8 @@ describe('MIX-2832 jeden wygląd: układ A bez parametru', () => {
     expect(h1.outerHTML).not.toMatch(/text-white|text-primary/);
   });
 
-  // Dawny przełącznik czytał małe litery (a|b|c), więc test regresji MUSI podać właśnie je.
+  // Dawny przełącznik czytał małe litery (a|b|c) z window.location.search (nie z routera), więc
+  // test regresji MUSI podać właśnie je i to w adresie okna (MemoryRouter go nie zmienia).
   // Adres składa URLSearchParams: w źródle nie ma dosłownego tekstu dawnego parametru (grep K2),
   // a w czasie testu adres jest dokładnie taki, jaki przyjmował stary przełącznik.
   it.each(['a', 'b', 'c', 'B', 'C', ''])(
@@ -142,6 +143,9 @@ describe('MIX-2832 jeden wygląd: układ A bez parametru', () => {
     async (v) => {
       const search = `?${new URLSearchParams({ wariant: v })}`;
       expect(search).toBe(`?wariant=${v}`);
+      window.history.replaceState(null, '', `/wycena/${search}`);
+      expect(window.location.search).toBe(search);
+      onTestFinished(() => window.history.replaceState(null, '', '/'));
       const { container } = renderPage(search);
       await screen.findByText('Jaki jest cel projektu?');
       expect(container.querySelectorAll('[data-calc-layout]')).toHaveLength(1);
