@@ -3,13 +3,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyzeDocument,
+  ALLOWED_FOREIGN,
   buildHar,
   decideRequest,
   entryHit,
   guestInBar,
   harHeaders,
   has,
+  offListEntry,
   isAnalytics,
+  isAllowed,
   isBeacon,
   isZaraz,
   requestHeaders,
@@ -437,5 +440,125 @@ describe('probe-mix2512: buildHar (artefakt bez tokenu i ciasteczek)', () => {
     expect(e.request.url).toBe(`${PROD}/cdn-cgi/zaraz/t?k=***`);
     expect(e.comment).toBe('faza=scenariusz');
     expect(e.response.status).toBe(0);
+  });
+});
+
+describe('MIX-2826: lista dozwolonych z odmową domyślną (U3 z MIX-2512, forma ataku W-A5)', () => {
+  const base = 'https://integracja.mixturemarketing-stona.pages.dev';
+  const dec = (u: string, b = PROD, m = 'GET') => decideRequest(u, m, {}, b, {});
+
+  // W-A5: trzy adresy Google, których lista zabronionych prod-safe nie zna (werdykt MIX-2512).
+  const WA5 = [
+    'https://www.googleadservices.com/pagead/conversion/123/?label=x&url=https%3A%2F%2Fexample.com',
+    'https://www.google.com/rmkt/collect/123/?random=1',
+    'https://www.google.com/measurement/conversion/?random=1',
+  ];
+
+  it('W-A5: trzy adresy Google są przerywane (GET i HEAD), choć to nie „analityka” dla prod-safe', () => {
+    for (const u of WA5) {
+      expect(isAnalytics(u)).toBe(false); // świadek: lista zabronionych ich nie zna
+      expect(dec(u)).toEqual({ action: 'abort', kind: 'poza-lista' });
+      expect(dec(u, PROD, 'HEAD').action).toBe('abort');
+      expect(dec(u, base).action).toBe('abort');
+    }
+  });
+
+  it('warianty TLD, wielkości liter, kropki na końcu, portu i subdomen są przerywane', () => {
+    const variants = [
+      'https://www.google.pl/rmkt/collect/1/',
+      'https://www.google.co.uk/measurement/conversion/',
+      'https://google.com/rmkt/collect/1/',
+      'https://WWW.GOOGLE.COM/RMKT/COLLECT/1/',
+      'https://www.Google.Com/measurement/conversion/',
+      'https://www.googleadservices.pl/pagead/conversion/1/',
+      'https://WWW.GOOGLEADSERVICES.COM/PAGEAD/CONVERSION/1/',
+      'https://googleadservices.com./pagead/conversion/1/',
+      'https://www.google.com:443/rmkt/collect/1/',
+      'https://www.google.com:8443/rmkt/collect/1/',
+      'http://www.google.com/rmkt/collect/1/',
+      'https://a.b.googleadservices.com/pagead/conversion/1/',
+      'https://www.google.com/',
+      'https://connect.facebook.net/x.js',
+      'https://bat.bing.com/action/0',
+      'https://images.unsplash.com/photo-1.jpg',
+    ];
+    for (const u of variants) expect(dec(u).action, u).toBe('abort');
+  });
+
+  it('podszywanie pod wpisy listy (sufiks, prefiks, dane logowania, inna ścieżka, %2F) jest przerywane', () => {
+    const spoof = [
+      'https://cdn.sanity.io.evil.example/images/a.png',
+      'https://evilcdn.sanity.io/images/a.png',
+      'https://x.cdn.sanity.io/images/a.png',
+      'https://cdn.sanity.io:8443/images/a.png',
+      'https://user:pw@cdn.sanity.io/images/a.png',
+      'https://cdn.sanity.io/IMAGES/a.png',
+      'https://cdn.sanity.io/imagesx/a.png',
+      'https://cdn.sanity.io/%69mages/a.png',
+      'https://cdn.sanity.io/x/images/a.png',
+      'https://challenges.cloudflare.com/x',
+      'https://challenges.cloudflare.com/turnstile',
+      'https://other.apicdn.sanity.io/v2021-10-21/data/query/production',
+      'https://azuef2ua.apicdn.sanity.io/data/query',
+      'https://mixturemarketing.pl.evil.example/',
+      'https://www.mixturemarketing.pl/',
+      'http://mixturemarketing.pl/',
+      'https://mixturemarketing.pl:8443/',
+      'https://user@mixturemarketing.pl/',
+      'nie-adres',
+      'ftp://cdn.sanity.io/images/a.png',
+      'ws://mixturemarketing.pl/',
+    ];
+    for (const u of spoof) expect(isAllowed(u, PROD), u).toBe(false);
+    for (const u of spoof.slice(0, 18)) expect(dec(u).action, u).toBe('abort');
+  });
+
+  it('przepuszcza origin bazowy, wpisy listy i data:/blob: (strona się renderuje)', () => {
+    const ok = [
+      `${PROD}/`,
+      `${PROD}/audyt-360/?url=https://example.com`,
+      `${PROD}/AUDYT-360/`,
+      'https://MixtureMarketing.pl/assets/a.js',
+      'https://mixturemarketing.pl:443/x',
+      'https://cdn.sanity.io/images/azuef2ua/production/a-1x1.png?w=10',
+      'https://cdn.sanity.io/files/azuef2ua/production/a.pdf',
+      'https://azuef2ua.apicdn.sanity.io/v2021-10-21/data/query/production?query=x',
+      'https://azuef2ua.api.sanity.io/v1/data/query/production',
+      'https://challenges.cloudflare.com/turnstile/v0/api.js',
+      'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/x',
+      'data:image/png;base64,AAAA',
+      'blob:https://mixturemarketing.pl/0b7c',
+    ];
+    for (const u of ok) expect(isAllowed(u, PROD), u).toBe(true);
+    for (const u of ok.slice(0, 11)) expect(dec(u).action, u).toBe('continue');
+    expect(isAllowed(`${base}/audyt-360/`, base)).toBe(true);
+    expect(isAllowed(`${PROD}/`, base)).toBe(false); // origin bazowy to Preview, nie produkcja
+  });
+
+  it('kolejność: analityka przed zapisem, zapis przed listą; lista jest niezmienna', () => {
+    expect(dec(`${PROD}/cdn-cgi/zaraz/t`, PROD, 'POST').kind).toBe('analityka');
+    expect(dec(WA5[0], PROD, 'POST').kind).toBe('zapis');
+    expect(Object.isFrozen(ALLOWED_FOREIGN)).toBe(true);
+    expect(ALLOWED_FOREIGN.map((a) => a.host)).toEqual([
+      'cdn.sanity.io',
+      'azuef2ua.apicdn.sanity.io',
+      'azuef2ua.api.sanity.io',
+      'challenges.cloudflare.com',
+    ]);
+  });
+
+  it('offListEntry: ślad bez zapytania, z flagą adresu gościa (url, referer, treść)', () => {
+    expect(offListEntry('scenariusz', 'GET', WA5[0], undefined, null)).toEqual({
+      phase: 'scenariusz',
+      method: 'GET',
+      path: 'www.googleadservices.com/pagead/conversion/123/',
+      guestHit: true,
+    });
+    expect(offListEntry('zgoda', 'GET', WA5[1], undefined, null).guestHit).toBe(false);
+    expect(
+      offListEntry('z', 'GET', WA5[1], `${PROD}/audyt-360/?url=example.com`, null).guestHit,
+    ).toBe(true);
+    expect(offListEntry('z', 'GET', WA5[2], undefined, 'u=EXAMPLE.COM').guestHit).toBe(true);
+    expect(offListEntry('z', 'GET', 'nie-adres', undefined, null).path).toBe('zły adres');
   });
 });

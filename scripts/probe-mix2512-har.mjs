@@ -13,6 +13,7 @@
 // - blokada analityki z scripts/lib/prod-safe.mjs (wymóg repo) i druga linia w decideRequest: KAŻDE żądanie
 //   analityki (także i.js, s.js?z=, gtm.js) jest ZAPISYWANE (adres, nagłówki, treść), a potem PRZERYWANE;
 //   nic nie dochodzi do GA4;
+// - lista dozwolonych (MIX-2826): poza originem bazowym tylko ALLOWED_FOREIGN; reszta przerwana i policzona;
 // - TYLKO ODCZYT: każde żądanie inne niż GET/HEAD (np. POST run_audit, który kreator wysyła sam po wejściu
 //   z ?url=) jest przerywane i liczone; na produkcji nic się nie zapisuje;
 // - trafienie = „example.com” (bez wielkości liter) w adresie, treści POST albo nagłówku Referer żądania
@@ -90,13 +91,50 @@ export function requestHeaders(url, baseOrigin, reqHeaders, access) {
   );
 }
 
+// MIX-2826 (U3 z MIX-2512): lista dozwolonych z odmową domyślną (fail-closed). Lista zabronionych z prod-safe
+// nie zna wszystkich adresów Google (np. googleadservices.com/pagead/conversion, google.com/rmkt/collect,
+// google.com/measurement/conversion), więc poza originem bazowym przepuszczamy TYLKO te hosty i ścieżki,
+// bez których strona się nie renderuje (obce hosty widziane na produkcji w MIX-2512: Turnstile i Sanity).
+// Dopasowanie: dokładny host (bez portu, bez danych logowania w adresie) i prefiks surowej ścieżki
+// (wielkość liter ma znaczenie, %2F nie jest ukośnikiem). Wszystko inne jest przerywane.
+export const ALLOWED_FOREIGN = Object.freeze([
+  { host: 'cdn.sanity.io', path: /^\/(images|files)\// },
+  { host: 'azuef2ua.apicdn.sanity.io', path: /^\/v\d/ },
+  { host: 'azuef2ua.api.sanity.io', path: /^\/v\d/ },
+  { host: 'challenges.cloudflare.com', path: /^\/(turnstile\/|cdn-cgi\/challenge-platform\/)/ },
+]);
+
+/** true tylko dla originu bazowego (schemat+host+port), wpisów ALLOWED_FOREIGN i data:/blob: (bez sieci). */
+export function isAllowed(u, baseOrigin) {
+  const x = parse(u);
+  if (!x) return false;
+  if (x.protocol === 'data:' || x.protocol === 'blob:') return true;
+  if (x.protocol !== 'https:' || x.username || x.password) return false;
+  if (x.origin === baseOrigin) return true;
+  if (x.port) return false;
+  return ALLOWED_FOREIGN.some((a) => a.host === x.hostname && a.path.test(x.pathname));
+}
+
+/** Ślad żądania spoza listy (bez zapytania i treści) + czy niosło adres gościa. */
+export function offListEntry(phase, method, url, referer, postData) {
+  const x = parse(url);
+  return {
+    phase,
+    method,
+    path: x ? x.host + x.pathname : 'zły adres',
+    guestHit: [url, referer, postData].some((s) => has(s)),
+  };
+}
+
 /**
  * Decyzja dla żądania (poza prod-safe, który przerywa analitykę wcześniej):
- * analityka -> przerwij i zapisz; zapis (metoda inna niż GET/HEAD) -> przerwij i policz; reszta -> dalej.
+ * analityka -> przerwij i zapisz; zapis (metoda inna niż GET/HEAD) -> przerwij i policz;
+ * spoza listy dozwolonych -> przerwij i policz (fail-closed); reszta -> dalej.
  */
 export function decideRequest(url, method, reqHeaders, baseOrigin, access) {
   if (isAnalytics(url)) return { action: 'abort', kind: 'analityka' };
   if (!/^(GET|HEAD)$/i.test(String(method))) return { action: 'abort', kind: 'zapis' };
+  if (!isAllowed(url, baseOrigin)) return { action: 'abort', kind: 'poza-lista' };
   return {
     action: 'continue',
     kind: 'strona',
@@ -373,6 +411,7 @@ async function main() {
     const entries = [];
     const docs = [];
     const writes = [];
+    const offList = [];
     let phase = 'zgoda';
     const thirdPartyHosts = {};
     // Oś czasu adresu w pasku (U1): adres przy starcie dokumentu i każda zmiana historii, zanim ruszy kod strony.
@@ -422,7 +461,10 @@ async function main() {
         const d = decideRequest(u, req.method(), req.headers(), base.origin, access);
         if (d.action === 'abort') {
           if (d.kind === 'analityka') record(req);
-          else {
+          else if (d.kind === 'poza-lista') {
+            const h = req.headers();
+            offList.push(offListEntry(phase, req.method(), u, h.referer, req.postData()));
+          } else {
             const x = parse(u);
             writes.push({ phase, method: req.method(), path: x ? x.host + x.pathname : '?' });
           }
@@ -473,6 +515,7 @@ async function main() {
     Object.assign(r, summarizeScenario(entries));
     r.thirdPartyHostsScenario = thirdPartyHosts;
     r.writesBlocked = writes;
+    r.offListBlocked = offList;
     r.documents = docs.map((d) => ({
       phase: d.phase,
       path: parse(d.url).pathname,
@@ -496,7 +539,7 @@ async function main() {
   console.log(text);
   for (const [n, r] of Object.entries(summary.scenarios)) {
     console.log(
-      `WYNIK ${n}: trafienia=${r.hits.total} (zaraz=${r.hits.zaraz}, google=${r.hits.google}; url=${r.hits.inUrl}, treść=${r.hits.inBody}, referer=${r.hits.inReferer}) żądania_analityczne=${r.analyticsRequestsScenario} (zaraz=${r.zarazRequestsScenario}) kontrola_sciezki_audytu=${r.auditPathSeenScenario} beacony=${r.beaconsScenario} zapisy_przerwane=${r.writesBlocked.length} adres_w_pasku=${r.guestInBarEver} do_ms=${r.guestInBarMs}`,
+      `WYNIK ${n}: trafienia=${r.hits.total} (zaraz=${r.hits.zaraz}, google=${r.hits.google}; url=${r.hits.inUrl}, treść=${r.hits.inBody}, referer=${r.hits.inReferer}) żądania_analityczne=${r.analyticsRequestsScenario} (zaraz=${r.zarazRequestsScenario}) kontrola_sciezki_audytu=${r.auditPathSeenScenario} beacony=${r.beaconsScenario} zapisy_przerwane=${r.writesBlocked.length} poza_lista=${r.offListBlocked.length} (z_adresem_goscia=${r.offListBlocked.filter((e) => e.guestHit).length}) adres_w_pasku=${r.guestInBarEver} do_ms=${r.guestInBarMs}`,
     );
   }
   if (summary.fails.length) {
