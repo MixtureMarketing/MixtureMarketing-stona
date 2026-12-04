@@ -141,9 +141,7 @@ const LivePriceBar: React.FC<{ state: LivePriceState; layout?: LivePriceBarLayou
         </p>
       )}
       {!priceRange && status === 'loading' && <p className="text-base text-gray-300">Liczę…</p>}
-      {problem && (
-        <p className="mt-1 text-sm text-gray-300">{problemText}</p>
-      )}
+      {problem && <p className="mt-1 text-sm text-gray-300">{problemText}</p>}
       {!problem && priceRange && (
         <p className="mt-1 text-xs text-gray-400">
           Orientacyjne widełki, zmieniają się z Twoimi odpowiedziami.

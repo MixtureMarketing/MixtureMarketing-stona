@@ -86,7 +86,10 @@ export const ProjectAside: React.FC<{ state: LivePriceState }> = ({ state }) => 
       <ul className="space-y-2 text-sm text-white/75">
         {VARIANT_TRUST.map((t) => (
           <li key={t} className="flex gap-2">
-            <span aria-hidden="true" className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
+            <span
+              aria-hidden="true"
+              className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
+            />
             {t}
           </li>
         ))}
@@ -157,31 +160,25 @@ export const SubmittingOverlay: React.FC<{ variant: CalcVariant; active: boolean
       {active && (
         <>
           {variant === 'c' ? (
-            <div
-              aria-hidden="true"
-              className="h-1 w-48 overflow-hidden rounded-full bg-white/15"
-            >
+            <div aria-hidden="true" className="h-1 w-48 overflow-hidden rounded-full bg-white/15">
               <div className="h-full w-1/3 rounded-full bg-primary motion-safe:animate-shimmer" />
             </div>
           ) : (
             <span
               aria-hidden="true"
               className={`h-10 w-10 rounded-full border-4 motion-safe:animate-spin ${
-                light ? 'border-secondary/20 border-t-secondary' : 'border-white/15 border-t-primary'
+                light
+                  ? 'border-secondary/20 border-t-secondary'
+                  : 'border-white/15 border-t-primary'
               }`}
             />
           )}
           <p className="text-xl font-extrabold">Liczę Twoje widełki…</p>
           {variant === 'a' && (
             <ul className="space-y-1 text-sm text-white/75">
-              {STEPS_TEXT.map((t, i) => (
-                <li
-                  key={t}
-                  className="motion-safe:animate-fade-in-up motion-safe:opacity-0"
-                  style={{ animationDelay: `${300 + i * 600}ms` }}
-                >
-                  {t}
-                </li>
+              {/* Bez animacji przezroczystości: tekst w trakcie wygaszania łamał kontrast (axe, MIX-2793 r2). */}
+              {STEPS_TEXT.map((t) => (
+                <li key={t}>{t}</li>
               ))}
             </ul>
           )}

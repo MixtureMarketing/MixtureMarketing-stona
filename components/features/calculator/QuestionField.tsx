@@ -140,7 +140,9 @@ const QuestionField: React.FC<QuestionFieldProps> = ({
         return (
           <div
             id={fieldId}
-            className={optGrid ?? (newUi ? 'grid gap-3 sm:grid-cols-2' : 'grid gap-2 sm:grid-cols-2')}
+            className={
+              optGrid ?? (newUi ? 'grid gap-3 sm:grid-cols-2' : 'grid gap-2 sm:grid-cols-2')
+            }
             role="radiogroup"
             aria-label={text}
             aria-invalid={invalid}
@@ -168,7 +170,9 @@ const QuestionField: React.FC<QuestionFieldProps> = ({
         return (
           <div
             id={fieldId}
-            className={optGrid ?? (newUi ? 'grid gap-3 sm:grid-cols-2' : 'grid gap-2 sm:grid-cols-2')}
+            className={
+              optGrid ?? (newUi ? 'grid gap-3 sm:grid-cols-2' : 'grid gap-2 sm:grid-cols-2')
+            }
             role="group"
             aria-label={text}
             aria-describedby={describedBy}

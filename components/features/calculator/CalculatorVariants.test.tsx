@@ -81,13 +81,13 @@ const renderPage = (search: string) => {
 /** Tekst z normalizacją spacji (Intl pl-PL wstawia twarde spacje). */
 const norm = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
-const fillAndSubmit = async () => {
+const fillAndSubmit = async (submit: string | RegExp = 'Poznaj widełki') => {
   await screen.findByText('Jaki jest cel projektu?');
   fireEvent.click(screen.getByRole('radio', { name: /Sklep/ }));
   fireEvent.click(screen.getByRole('button', { name: /Dalej/ }));
   fireEvent.click(screen.getByRole('button', { name: /Dalej/ }));
   fireEvent.change(screen.getByLabelText('Twój e-mail'), { target: { value: 'jan@firma.pl' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Poznaj widełki' }));
+  fireEvent.click(screen.getByRole('button', { name: submit }));
 };
 
 beforeEach(() => {
@@ -145,9 +145,7 @@ describe('MIX-2793 bez wariantu: kalkulator jak dotąd', () => {
       const { container } = renderPage(search);
       await screen.findByText('Jaki jest cel projektu?');
       expect(container.querySelector('[data-calc-variant]')).toBeNull();
-      expect(container.querySelector('div.max-w-2xl > div')!.getAttribute('class')).toBe(
-        OLD_SHELL,
-      );
+      expect(container.querySelector('div.max-w-2xl > div')!.getAttribute('class')).toBe(OLD_SHELL);
     },
   );
 });
@@ -231,6 +229,19 @@ describe('MIX-2793 stan „liczę” po wysyłce', () => {
     },
   );
 
+  it('A: kroki „liczę” widoczne od razu, bez wygaszania przezroczystości (kontrast axe)', async () => {
+    submitPublicQuote.mockReturnValue(new Promise(() => {}));
+    renderPage('?wariant=a');
+    await fillAndSubmit();
+    await screen.findByText('Liczę Twoje widełki…');
+    const items = within(screen.getByTestId('calc-submitting')).getAllByRole('listitem');
+    expect(items).toHaveLength(3);
+    for (const li of items) {
+      expect(li.className).not.toMatch(/opacity|animate-/);
+      expect(li.getAttribute('style')).toBeNull();
+    }
+  });
+
   it('przed wysyłką region statusu jest pusty i ukryty (sr-only)', async () => {
     renderPage('?wariant=a');
     await screen.findByText('Jaki jest cel projektu?');
@@ -241,18 +252,26 @@ describe('MIX-2793 stan „liczę” po wysyłce', () => {
 });
 
 describe('MIX-2793 ekran wyniku', () => {
-  it.each(VARIANTS)('wariant %s: widełki i nagłówek „Umów rozmowę” nad harmonogramem', async (v) => {
-    vi.stubEnv('VITE_MM_BOOKING_EMBED', '1');
-    renderPage(`?wariant=${v}`);
-    await fillAndSubmit();
-    const result = await screen.findByTestId('calc-result');
-    expect(norm(screen.getByTestId('calc-result-price'))).toBe('12 000 – 18 000 zł');
-    expect(screen.getByRole('heading', { level: 2, name: /Twój projekt/ })).toHaveFocus();
-    const h = within(result).getByRole('heading', { name: 'Umów rozmowę' });
-    expect(within(h.closest('section')!).getByTestId('booking-embed')).toBeInTheDocument();
-    expect(within(result).getByRole('link', { name: /Umów rozmowę/ })).toBeInTheDocument();
-    expect(within(result).getByRole('button', { name: 'Policz jeszcze raz' })).toBeInTheDocument();
-  });
+  it.each(VARIANTS)(
+    'wariant %s: widełki i nagłówek „Umów rozmowę” nad harmonogramem',
+    async (v) => {
+      vi.stubEnv('VITE_MM_BOOKING_EMBED', '1');
+      // Harmonogram działa tylko razem z VITE_MM_LEAD_CONFIG (isBookingEmbedEnabled), który daje przycisk
+      // „Wyślij i umów rozmowę”.
+      vi.stubEnv('VITE_MM_LEAD_CONFIG', '1');
+      renderPage(`?wariant=${v}`);
+      await fillAndSubmit('Wyślij i umów rozmowę');
+      const result = await screen.findByTestId('calc-result');
+      expect(norm(screen.getByTestId('calc-result-price'))).toBe('12 000 – 18 000 zł');
+      expect(screen.getByRole('heading', { level: 2, name: /Twój projekt/ })).toHaveFocus();
+      const h = within(result).getByRole('heading', { name: 'Umów rozmowę' });
+      expect(within(h.closest('section')!).getByTestId('booking-embed')).toBeInTheDocument();
+      expect(within(result).getByRole('link', { name: /Umów rozmowę/ })).toBeInTheDocument();
+      expect(
+        within(result).getByRole('button', { name: 'Policz jeszcze raz' }),
+      ).toBeInTheDocument();
+    },
+  );
 
   it('bez harmonogramu: brak nagłówka „Umów rozmowę” (zostaje przycisk)', async () => {
     renderPage('?wariant=a');

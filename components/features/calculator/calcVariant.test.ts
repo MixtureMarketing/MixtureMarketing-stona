@@ -78,7 +78,9 @@ describe('MIX-2793 variantUi', () => {
   });
 
   it('B (biała karta): bez primary (#61b6de) i bez szarości z index.css', () => {
-    const b = Object.values(variantUi('b')).filter((x) => typeof x === 'string').join(' ');
+    const b = Object.values(variantUi('b'))
+      .filter((x) => typeof x === 'string')
+      .join(' ');
     expect(b).not.toMatch(/(^|[\s:])(text|border|bg)-primary\b/);
     expect(b).not.toMatch(/text-gray-(300|400|500)\b/);
   });
@@ -91,7 +93,9 @@ describe('MIX-2793 ci.yml: VITE_MM_CALC_VARIANTS tylko w Preview', () => {
 
   /** Wartość wyrażenia `${{ steps.target.outputs.target == '<cel>' && '1' || '' }}` dla celu. */
   const evaluate = (expr: string, target: string): string => {
-    const m = /^\$\{\{ steps\.target\.outputs\.target == '([a-z]+)' && '1' \|\| '' \}\}$/.exec(expr);
+    const m = /^\$\{\{ steps\.target\.outputs\.target == '([a-z]+)' && '1' \|\| '' \}\}$/.exec(
+      expr,
+    );
     if (!m) throw new Error(`nieznana postać wyrażenia: ${expr}`);
     return target === m[1] ? '1' : '';
   };
