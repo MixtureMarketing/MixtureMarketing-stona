@@ -14,11 +14,17 @@
 //   analityki (także i.js, s.js?z=, gtm.js) jest ZAPISYWANE (adres, nagłówki, treść), a potem PRZERYWANE;
 //   nic nie dochodzi do GA4;
 // - lista dozwolonych (MIX-2826): poza originem bazowym tylko ALLOWED_FOREIGN; reszta przerwana i policzona;
+// - MIX-2831 (R1-R4 z MIX-2826): origin bazowy tylko ze ścieżkami z BASE_PATHS; ta sama lista na poziomie całej
+//   przeglądarki (Fetch: service worker, shared worker, okna, ramki OOPIF); cały ruch Chrome (też WebSocket i jego
+//   własne połączenia z Google) idzie przez lokalne proxy z listą hostów (odmowa domyślna); profil Chrome bez UDP
+//   WebRTC poza proxy, bez predykcji sieci; DNS w Chrome wyłączony (rozwiązuje tylko proxy);
 // - TYLKO ODCZYT: każde żądanie inne niż GET/HEAD (np. POST run_audit, który kreator wysyła sam po wejściu
 //   z ?url=) jest przerywane i liczone; na produkcji nic się nie zapisuje;
 // - trafienie = „example.com” (bez wielkości liter) w adresie, treści POST albo nagłówku Referer żądania
 //   analitycznego: surowo, po 1–2 krotnym dekodowaniu procentowym i w ciągach base64 (Zaraz s.js?z=).
 import fs from 'node:fs/promises';
+import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import puppeteer from 'puppeteer';
 import { createProdSafe, isAnalyticsUrl } from './lib/prod-safe.mjs';
@@ -104,15 +110,208 @@ export const ALLOWED_FOREIGN = Object.freeze([
   { host: 'challenges.cloudflare.com', path: /^\/(turnstile\/|cdn-cgi\/challenge-platform\/)/ },
 ]);
 
-/** true tylko dla originu bazowego (schemat+host+port), wpisów ALLOWED_FOREIGN i data:/blob: (bez sieci). */
+// MIX-2831 (R4): origin bazowy też tylko z listy ścieżek (bramka Google na własnej ścieżce, np. /g/collect,
+// nie przejdzie). Dokumenty: dokładnie strony scenariuszy; zasoby: prefiksy katalogów z plikami statycznymi.
+// Ścieżka (już po kanonizacji URL: `..`, `%2e%2e`, `\` rozwiązane) musi mieć tylko znaki [A-Za-z0-9._-] w
+// segmentach: `%` (każde kodowanie), `;`, `//`, pusty segment i inna wielkość liter = odmowa. Zapytanie się nie liczy.
+export const BASE_PATHS = Object.freeze({
+  exact: Object.freeze([
+    '/',
+    '/audyt-360/',
+    '/AUDYT-360/',
+    '/marketing/seo/',
+    '/favicon.png',
+    '/favicon-32.png',
+    '/favicon.ico',
+    '/apple-touch-icon.png',
+  ]),
+  prefix: Object.freeze(['/assets/', '/portfolio/', '/cdn-cgi/challenge-platform/']),
+});
+
+const SAFE_PATH = /^(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\/?$/;
+
+/** Ścieżka originu bazowego z listy (dokładna albo prefiks + bezpieczne segmenty). */
+export function isBasePathAllowed(p) {
+  const s = String(p);
+  if (BASE_PATHS.exact.includes(s)) return true;
+  if (!SAFE_PATH.test(s)) return false;
+  return BASE_PATHS.prefix.some((pre) => s.startsWith(pre) && s.length > pre.length);
+}
+
+// Zakodowane przejścia i separatory w ścieżce obcego hosta (np. /images/..%2f..%2fx) = odmowa.
+const ENCODED_TRICK = /%2e|%2f|%5c|\/\/|;/i;
+
+/** true tylko dla originu bazowego z BASE_PATHS, wpisów ALLOWED_FOREIGN i data:/blob: (bez sieci). */
 export function isAllowed(u, baseOrigin) {
   const x = parse(u);
   if (!x) return false;
   if (x.protocol === 'data:' || x.protocol === 'blob:') return true;
   if (x.protocol !== 'https:' || x.username || x.password) return false;
-  if (x.origin === baseOrigin) return true;
+  if (x.origin === baseOrigin) return isBasePathAllowed(x.pathname);
   if (x.port) return false;
+  if (ENCODED_TRICK.test(x.pathname)) return false;
   return ALLOWED_FOREIGN.some((a) => a.host === x.hostname && a.path.test(x.pathname));
+}
+
+/** CONNECT host:port w proxy: origin bazowy (host+port) albo host z ALLOWED_FOREIGN na 443; reszta = odmowa. */
+export function isConnectAllowed(hostPort, baseOrigin) {
+  const m = /^([a-z0-9-]+(?:\.[a-z0-9-]+)*):([0-9]{1,5})$/.exec(String(hostPort));
+  const b = parse(baseOrigin);
+  if (!m || !b || b.protocol !== 'https:') return false;
+  const [, host, port] = m;
+  if (host === b.hostname && port === (b.port || '443')) return true;
+  return port === '443' && ALLOWED_FOREIGN.some((a) => a.host === host);
+}
+
+/** Proxy wyższego rzędu tylko dla testów e2e: wyłącznie http://127.0.0.1|localhost:port (inaczej błąd). */
+export function parseUpstream(s) {
+  if (!s) return null;
+  const x = parse(s);
+  if (
+    !x ||
+    x.protocol !== 'http:' ||
+    !['127.0.0.1', 'localhost'].includes(x.hostname) ||
+    !x.port ||
+    x.username ||
+    x.password ||
+    x.pathname !== '/' ||
+    x.search
+  )
+    throw new Error(
+      'PROBE_UPSTREAM_PROXY: tylko http://127.0.0.1:<port> albo http://localhost:<port>',
+    );
+  return { host: x.hostname, port: Number(x.port) };
+}
+
+const bump = (o, k) => {
+  o[k] = (o[k] || 0) + 1;
+};
+
+function dial(hostPort, upstream, onReady, onFail) {
+  if (!upstream) {
+    const i = hostPort.lastIndexOf(':');
+    const s = net.connect(Number(hostPort.slice(i + 1)), hostPort.slice(0, i), () =>
+      onReady(s, null),
+    );
+    s.on('error', onFail);
+    return;
+  }
+  const s = net.connect(upstream.port, upstream.host, () =>
+    s.write(`CONNECT ${hostPort} HTTP/1.1\r\nHost: ${hostPort}\r\n\r\n`),
+  );
+  let buf = Buffer.alloc(0);
+  const onData = (d) => {
+    buf = Buffer.concat([buf, d]);
+    const end = buf.indexOf('\r\n\r\n');
+    if (end < 0) return;
+    s.off('data', onData);
+    if (!/^HTTP\/1\.[01] 200/.test(buf.subarray(0, end).toString('latin1'))) return onFail();
+    onReady(s, buf.subarray(end + 4));
+  };
+  s.on('data', onData);
+  s.on('error', onFail);
+}
+
+/**
+ * Lokalne proxy wyjścia (R1/R2): Chrome dostaje je w --proxy-server, więc KAŻDE połączenie przeglądarki (strona,
+ * workery, okna, WebSocket, ruch samego Chrome) przechodzi tutaj. Tylko CONNECT do hosta z listy; zwykłe żądania
+ * HTTP przez proxy i CONNECT spoza listy = 403 i licznik odmów.
+ */
+export async function startEgressProxy(baseOrigin, { upstream = null } = {}) {
+  const stats = { allowed: {}, refused: {} };
+  const server = http.createServer((req, res) => {
+    const x = parse(req.url);
+    bump(stats.refused, `http ${x ? x.host : '?'}`);
+    res.writeHead(403);
+    res.end();
+  });
+  server.on('upgrade', (req, sock) => {
+    bump(stats.refused, `upgrade ${String(req.url).slice(0, 80)}`);
+    sock.destroy();
+  });
+  server.on('connect', (req, sock, head) => {
+    const hp = String(req.url);
+    sock.on('error', () => {});
+    if (!isConnectAllowed(hp, baseOrigin)) {
+      bump(stats.refused, hp.slice(0, 120));
+      sock.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+      return;
+    }
+    bump(stats.allowed, hp);
+    dial(
+      hp,
+      upstream,
+      (up, rest) => {
+        sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        if (rest && rest.length) sock.write(rest);
+        if (head && head.length) up.write(head);
+        up.pipe(sock);
+        sock.pipe(up);
+        up.on('close', () => sock.destroy());
+        sock.on('close', () => up.destroy());
+      },
+      () => sock.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'),
+    );
+  });
+  const socks = new Set();
+  server.on('connection', (c) => {
+    socks.add(c);
+    c.on('close', () => socks.delete(c));
+  });
+  await new Promise((ok, fail) => {
+    server.once('error', fail);
+    server.listen(0, '127.0.0.1', ok);
+  });
+  const close = () =>
+    new Promise((ok) => {
+      server.close(ok);
+      for (const c of socks) c.destroy();
+    });
+  return { port: server.address().port, stats, close };
+}
+
+// Profil Chrome (R1/R2): WebRTC bez UDP poza proxy (STUN omija proxy HTTP), bez predykcji sieci i DNS prefetch.
+export const CHROME_PREFS = Object.freeze({
+  webrtc: {
+    ip_handling_policy: 'disable_non_proxied_udp',
+    multiple_routes_enabled: false,
+    nonproxied_udp_enabled: false,
+  },
+  net: { network_prediction_options: 2 },
+  dns_prefetching: { enabled: false },
+});
+
+/** Opcje puppeteer.launch: wszystko przez proxy (także loopback), DNS tylko w proxy, bez własnego ruchu Chrome. */
+export function chromeLaunchOptions(proxyPort, userDataDir) {
+  return {
+    headless: true,
+    userDataDir,
+    args: [
+      '--no-sandbox',
+      `--proxy-server=http://127.0.0.1:${proxyPort}`,
+      '--proxy-bypass-list=<-loopback>',
+      '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
+      '--disable-quic',
+      '--disable-background-networking',
+      '--disable-component-update',
+      '--disable-domain-reliability',
+      '--disable-sync',
+      '--disable-default-apps',
+      '--disable-client-side-phishing-detection',
+      '--dns-prefetch-disable',
+      '--no-pings',
+      '--metrics-recording-only',
+      '--disable-features=NetworkTimeServiceQuerying,OptimizationGuideModelDownloading,OptimizationHintsFetching,AutofillServerCommunication,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions,MediaRouter,Translate,LensOverlay,ChromeSignin,AccountConsistency',
+    ],
+  };
+}
+
+/** Tworzy świeży katalog profilu z CHROME_PREFS (przed startem Chrome). */
+export async function prepareChromeProfile(parent) {
+  const dir = await fs.mkdtemp(path.join(parent, 'chrome-profil-'));
+  await fs.mkdir(path.join(dir, 'Default'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'Default', 'Preferences'), JSON.stringify(CHROME_PREFS));
+  return dir;
 }
 
 /** Ślad żądania spoza listy (bez zapytania i treści) + czy niosło adres gościa. */
@@ -140,6 +339,65 @@ export function decideRequest(url, method, reqHeaders, baseOrigin, access) {
     kind: 'strona',
     headers: requestHeaders(url, baseOrigin, reqHeaders, access),
   };
+}
+
+/**
+ * Obsługa żądania strony (handler prod-safe w main()): decyzja decideRequest, zapis analityki, licznik spoza listy
+ * i zapisów; przerwane = abort, reszta = continue z nagłówkami (Access tylko do originu bazowego).
+ */
+export function handlePageRequest(req, ctx) {
+  const u = req.url();
+  ctx.countHost?.(u);
+  const d = decideRequest(u, req.method(), req.headers(), ctx.baseOrigin, ctx.access);
+  if (d.action === 'abort') {
+    if (d.kind === 'analityka') ctx.record(req);
+    else if (d.kind === 'poza-lista') {
+      const h = req.headers();
+      ctx.offList.push(offListEntry(ctx.phase(), req.method(), u, h.referer, req.postData()));
+    } else {
+      const x = parse(u);
+      ctx.writes.push({
+        phase: ctx.phase(),
+        method: req.method(),
+        path: x ? x.host + x.pathname : '?',
+      });
+    }
+    return req.abort('blockedbyclient').catch(() => {});
+  }
+  return req.continue({ headers: d.headers }).catch(() => {});
+}
+
+/**
+ * Warstwa całej przeglądarki (R1): Fetch.requestPaused z sesji przeglądarki widzi też service worker, shared
+ * worker, okna i ramki OOPIF. Ta sama decyzja co dla strony; nagłówków nie zmienia (robi to warstwa strony).
+ */
+export function handleBrowserPaused(session, e, baseOrigin, stats) {
+  const { url, method } = e.request;
+  const d = decideRequest(url, method, {}, baseOrigin, {});
+  if (d.action === 'abort') {
+    const x = parse(url);
+    stats.blocked.push({
+      kind: d.kind,
+      type: e.resourceType,
+      method,
+      path: x ? x.host + x.pathname : '?',
+    });
+    return session
+      .send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'BlockedByClient' })
+      .catch(() => {});
+  }
+  stats.passed++;
+  return session.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {});
+}
+
+/** Włącza warstwę przeglądarki i licznik nowych celów (service_worker, shared_worker, page, other). */
+export async function guardBrowser(browser, baseOrigin) {
+  const stats = { blocked: [], passed: 0, targets: {} };
+  browser.on('targetcreated', (t) => bump(stats.targets, t.type()));
+  const session = await browser.target().createCDPSession();
+  session.on('Fetch.requestPaused', (e) => handleBrowserPaused(session, e, baseOrigin, stats));
+  await session.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
+  return stats;
 }
 
 // Nagłówki do HAR: bez cookies, Authorization i nagłówków Access.
@@ -351,9 +609,19 @@ async function main() {
   const secretValues = Object.values(access);
   const scrub = (s) => scrubSecrets(s, secretValues);
 
+  let upstream;
+  try {
+    upstream = parseUpstream(process.env.PROBE_UPSTREAM_PROXY);
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
   const safe = createProdSafe(base.origin);
-  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+  const proxy = await startEgressProxy(base.origin, { upstream });
+  const profile = await prepareChromeProfile(out);
+  const browser = await puppeteer.launch(chromeLaunchOptions(proxy.port, profile));
   safe.watchBrowser(browser);
+  const browserGuard = await guardBrowser(browser, base.origin);
   const summary = {
     base: base.origin,
     accessHeaders: secretValues.length > 0,
@@ -408,6 +676,14 @@ async function main() {
     const ctx = await browser.createBrowserContext();
     const page = await ctx.newPage();
     await page.setViewport({ width: 1366, height: 768 });
+    await page.setBypassServiceWorker(true);
+    const webSockets = [];
+    const cdp = await page.createCDPSession();
+    cdp.on('Network.webSocketCreated', (e) => {
+      const x = parse(e.url);
+      webSockets.push(x ? `${x.protocol}//${x.host}${x.pathname}` : 'zły adres');
+    });
+    await cdp.send('Network.enable');
     const entries = [];
     const docs = [];
     const writes = [];
@@ -455,23 +731,16 @@ async function main() {
         countHost(req.url());
         record(req);
       },
-      handler: (req) => {
-        const u = req.url();
-        countHost(u);
-        const d = decideRequest(u, req.method(), req.headers(), base.origin, access);
-        if (d.action === 'abort') {
-          if (d.kind === 'analityka') record(req);
-          else if (d.kind === 'poza-lista') {
-            const h = req.headers();
-            offList.push(offListEntry(phase, req.method(), u, h.referer, req.postData()));
-          } else {
-            const x = parse(u);
-            writes.push({ phase, method: req.method(), path: x ? x.host + x.pathname : '?' });
-          }
-          return req.abort('blockedbyclient').catch(() => {});
-        }
-        return req.continue({ headers: d.headers }).catch(() => {});
-      },
+      handler: (req) =>
+        handlePageRequest(req, {
+          baseOrigin: base.origin,
+          access,
+          phase: () => phase,
+          countHost,
+          record,
+          offList,
+          writes,
+        }),
     });
     page.on('response', async (res) => {
       const x = parse(res.url());
@@ -516,6 +785,7 @@ async function main() {
     r.thirdPartyHostsScenario = thirdPartyHosts;
     r.writesBlocked = writes;
     r.offListBlocked = offList;
+    r.webSockets = webSockets;
     r.documents = docs.map((d) => ({
       phase: d.phase,
       path: parse(d.url).pathname,
@@ -527,8 +797,11 @@ async function main() {
     await ctx.close();
   }
   await browser.close();
+  await proxy.close();
   const pv = safe.finish(); // exitCode 1 przy przecieku analityki albo karcie bez blokady
   summary.prodSafe = { blocked: safe.stats.blocked, passed: safe.stats.passed, ok: pv.ok };
+  summary.browserLayer = browserGuard;
+  summary.egressProxy = proxy.stats;
   if (!pv.ok) summary.fails.push(`prod-safe: ${pv.problems.join('; ')}`);
   const accessFail = Object.values(summary.scenarios).some((r) =>
     (r.documents || []).some((d) => d.accessLogin),
@@ -539,9 +812,16 @@ async function main() {
   console.log(text);
   for (const [n, r] of Object.entries(summary.scenarios)) {
     console.log(
-      `WYNIK ${n}: trafienia=${r.hits.total} (zaraz=${r.hits.zaraz}, google=${r.hits.google}; url=${r.hits.inUrl}, treść=${r.hits.inBody}, referer=${r.hits.inReferer}) żądania_analityczne=${r.analyticsRequestsScenario} (zaraz=${r.zarazRequestsScenario}) kontrola_sciezki_audytu=${r.auditPathSeenScenario} beacony=${r.beaconsScenario} zapisy_przerwane=${r.writesBlocked.length} poza_lista=${r.offListBlocked.length} (z_adresem_goscia=${r.offListBlocked.filter((e) => e.guestHit).length}) adres_w_pasku=${r.guestInBarEver} do_ms=${r.guestInBarMs}`,
+      `WYNIK ${n}: trafienia=${r.hits.total} (zaraz=${r.hits.zaraz}, google=${r.hits.google}; url=${r.hits.inUrl}, treść=${r.hits.inBody}, referer=${r.hits.inReferer}) żądania_analityczne=${r.analyticsRequestsScenario} (zaraz=${r.zarazRequestsScenario}) kontrola_sciezki_audytu=${r.auditPathSeenScenario} beacony=${r.beaconsScenario} zapisy_przerwane=${r.writesBlocked.length} poza_lista=${r.offListBlocked.length} (z_adresem_goscia=${r.offListBlocked.filter((e) => e.guestHit).length}) websockety=${(r.webSockets || []).length} adres_w_pasku=${r.guestInBarEver} do_ms=${r.guestInBarMs}`,
     );
   }
+  const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+  console.log(
+    `WYNIK przegladarka: przerwane=${browserGuard.blocked.length} przepuszczone=${browserGuard.passed} cele=${JSON.stringify(browserGuard.targets)}`,
+  );
+  console.log(
+    `WYNIK proxy: polaczenia=${sum(proxy.stats.allowed)} odmowy=${sum(proxy.stats.refused)} hosty_odmowy=${Object.keys(proxy.stats.refused).join(',')}`,
+  );
   if (summary.fails.length) {
     console.error('BŁĘDY:\n' + summary.fails.join('\n'));
     process.exit(1);
