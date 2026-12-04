@@ -1,0 +1,81 @@
+# MIX-2733: 20 przebiegów tests/components w chmurze (bieg_testow.py m2733-s4-1..4, 4 maszyny × 5, równolegle), głowa 25627f9
+# karta_czerwone = czerwone w auditWizardDeepLink.test.tsx + cmsSnapshotCanonical.test.tsx
+NPMCI rc=0
+PRETTIER rc=0
+ESLINT rc=0
+TSC rc=0
+PRZEBIEG 1-1:  Test Files  76 passed (76)
+PRZEBIEG 1-1 rc=0 karta_czerwone=0
+PRZEBIEG 1-2:  FAIL  tests/components/heroCoverAndMenu.test.tsx > Navbar — CTA „Wycena Projektu” to jeden link, bez <button> w środku > jeden element interaktywny prowadzący do /wycena/
+PRZEBIEG 1-2:  Test Files  1 failed | 75 passed (76)
+PRZEBIEG 1-2 rc=1 karta_czerwone=0
+PRZEBIEG 1-3:  Test Files  76 passed (76)
+PRZEBIEG 1-3 rc=0 karta_czerwone=0
+PRZEBIEG 1-4:  FAIL  tests/components/sectionOrderMix1850.test.tsx > Google Ads: Rzeszów w pierwszej połowie > zaraz po pierwszej sekcji z ofertą i przed połową sekcji strony
+PRZEBIEG 1-4:  Test Files  1 failed | 75 passed (76)
+PRZEBIEG 1-4 rc=1 karta_czerwone=0
+PRZEBIEG 1-5:  FAIL  tests/components/sectionOrderMix1850.test.tsx > Google Ads: Rzeszów w pierwszej połowie > zaraz po pierwszej sekcji z ofertą i przed połową sekcji strony
+PRZEBIEG 1-5:  Test Files  1 failed | 75 passed (76)
+PRZEBIEG 1-5 rc=1 karta_czerwone=0
+[bieg-na-stacji] rc=0, synchronizacja 11 s, bieg 457 s, log: /home/mixture/.local/state/bieg-na-stacji/logi/bieg-stacja-m2733-s4-1-20261204-125021.log
+NPMCI rc=0
+PRZEBIEG 2-1:  Test Files  76 passed (76)
+PRZEBIEG 2-1 rc=0 karta_czerwone=0
+PRZEBIEG 2-2:  Test Files  76 passed (76)
+PRZEBIEG 2-2 rc=0 karta_czerwone=0
+PRZEBIEG 2-3:  FAIL  tests/components/auditPostepZ7.test.tsx > AuditWizard E2 za flagą — kroki ze strumienia w kolejności ukończenia > kroki zapalają się w kolejności nadejścia (Mapy przed PSI), potem E3a
+PRZEBIEG 2-3:  FAIL  tests/components/auditWizardTracking.test.tsx > AuditWizard — audit_request > po wysłaniu bramki e-mail: dokładnie jedno audit_request ze ścieżką i wynikiem, bez e-maila
+PRZEBIEG 2-3:  FAIL  tests/components/auditWizardZ12.test.tsx > MIX-2499 Z12: zdarzenia audytu na żywo (flaga włączona, zgoda na analitykę) > pełny przebieg: każde zdarzenie dokładnie raz, z dokładnym zestawem parametrów
+PRZEBIEG 2-3:  FAIL  tests/components/heroCoverAndMenu.test.tsx > Navbar — przyciski menu mobilnego mają różne nazwy > po otwarciu jest dokładnie jeden „Zamknij menu nawigacyjne”, przełącznik ma stałą nazwę
+PRZEBIEG 2-3:  Test Files  4 failed | 72 passed (76)
+PRZEBIEG 2-3 rc=1 karta_czerwone=0
+PRZEBIEG 2-4:  FAIL  tests/components/auditPostepZ7.test.tsx > AuditWizard E2 za flagą — kroki ze strumienia w kolejności ukończenia > kroki zapalają się w kolejności nadejścia (Mapy przed PSI), potem E3a
+PRZEBIEG 2-4:  FAIL  tests/components/auditPostepZ7.test.tsx > AuditWizard E2 za flagą — kroki ze strumienia w kolejności ukończenia > flaga wyłączona → dawny kreator z animacją, bez strumienia (runAudit bez onKrok)
+PRZEBIEG 2-4:  Test Files  1 failed | 75 passed (76)
+PRZEBIEG 2-4 rc=1 karta_czerwone=0
+PRZEBIEG 2-5:  FAIL  tests/components/auditPostepZ7.test.tsx > AuditWizard E2 za flagą — kroki ze strumienia w kolejności ukończenia > kroki zapalają się w kolejności nadejścia (Mapy przed PSI), potem E3a
+PRZEBIEG 2-5:  FAIL  tests/components/auditWizardNavState.test.tsx > K1 (U1): zajawka przekazuje adres w stanie nawigacji, nie w URL > zero wywołań history z adresem w URL; audyt na adres; start raz (StrictMode=false)
+PRZEBIEG 2-5:  FAIL  tests/components/auditWizardZ12.test.tsx > MIX-2499 Z12: zdarzenia audytu na żywo (flaga włączona, zgoda na analitykę) > pełny przebieg: każde zdarzenie dokładnie raz, z dokładnym zestawem parametrów
+PRZEBIEG 2-5:  Test Files  3 failed | 73 passed (76)
+PRZEBIEG 2-5 rc=1 karta_czerwone=0
+[bieg-na-stacji] rc=0, synchronizacja 14 s, bieg 398 s, log: /home/mixture/.local/state/bieg-na-stacji/logi/bieg-stacja-m2733-s4-2-20261204-125024.log
+NPMCI rc=0
+PRZEBIEG 3-1:  Test Files  76 passed (76)
+PRZEBIEG 3-1 rc=0 karta_czerwone=0
+PRZEBIEG 3-2:  Test Files  76 passed (76)
+PRZEBIEG 3-2 rc=0 karta_czerwone=0
+PRZEBIEG 3-3:  FAIL  tests/components/auditWizardZ12.test.tsx > MIX-2499 Z12: zdarzenia audytu na żywo (flaga włączona, zgoda na analitykę) > pełny przebieg: każde zdarzenie dokładnie raz, z dokładnym zestawem parametrów
+PRZEBIEG 3-3:  FAIL  tests/components/heroCoverAndMenu.test.tsx > Navbar — przyciski menu mobilnego mają różne nazwy > po otwarciu jest dokładnie jeden „Zamknij menu nawigacyjne”, przełącznik ma stałą nazwę
+PRZEBIEG 3-3:  Test Files  2 failed | 74 passed (76)
+PRZEBIEG 3-3 rc=1 karta_czerwone=0
+PRZEBIEG 3-4:  FAIL  tests/components/auditWizardNavState.test.tsx > K1 (U1): zajawka przekazuje adres w stanie nawigacji, nie w URL > zero wywołań history z adresem w URL; audyt na adres; start raz (StrictMode=false)
+PRZEBIEG 3-4:  FAIL  tests/components/auditWizardNavState.test.tsx > K1 (U1): zajawka przekazuje adres w stanie nawigacji, nie w URL > zero wywołań history z adresem w URL; audyt na adres; start raz (StrictMode=true)
+PRZEBIEG 3-4:  Test Files  1 failed | 75 passed (76)
+PRZEBIEG 3-4 rc=1 karta_czerwone=0
+PRZEBIEG 3-5:  FAIL  tests/components/auditWizardTracking.test.tsx > AuditWizard — audit_request > po wysłaniu bramki e-mail: dokładnie jedno audit_request ze ścieżką i wynikiem, bez e-maila
+PRZEBIEG 3-5:  FAIL  tests/components/auditWizardZ12.test.tsx > MIX-2499 Z12: zdarzenia audytu na żywo (flaga włączona, zgoda na analitykę) > pełny przebieg: każde zdarzenie dokładnie raz, z dokładnym zestawem parametrów
+PRZEBIEG 3-5:  Test Files  2 failed | 74 passed (76)
+PRZEBIEG 3-5 rc=1 karta_czerwone=0
+[bieg-na-stacji] rc=0, synchronizacja 16 s, bieg 413 s, log: /home/mixture/.local/state/bieg-na-stacji/logi/bieg-stacja-m2733-s4-3-20261204-125027.log
+NPMCI rc=0
+PRZEBIEG 4-1:  FAIL  tests/components/auditPostepZ7.test.tsx > AuditWizard E2 za flagą — kroki ze strumienia w kolejności ukończenia > kroki zapalają się w kolejności nadejścia (Mapy przed PSI), potem E3a
+PRZEBIEG 4-1:  Test Files  1 failed | 75 passed (76)
+PRZEBIEG 4-1 rc=1 karta_czerwone=0
+PRZEBIEG 4-2:  Test Files  76 passed (76)
+PRZEBIEG 4-2 rc=0 karta_czerwone=0
+PRZEBIEG 4-3:  Test Files  76 passed (76)
+PRZEBIEG 4-3 rc=0 karta_czerwone=0
+PRZEBIEG 4-4:  FAIL  tests/components/auditPostepZ7.test.tsx > AuditWizard E2 za flagą — kroki ze strumienia w kolejności ukończenia > kroki zapalają się w kolejności nadejścia (Mapy przed PSI), potem E3a
+PRZEBIEG 4-4:  Test Files  1 failed | 75 passed (76)
+PRZEBIEG 4-4 rc=1 karta_czerwone=0
+PRZEBIEG 4-5:  FAIL  tests/components/auditWizardZ12.test.tsx > MIX-2499 Z12: zdarzenia audytu na żywo (flaga włączona, zgoda na analitykę) > pełny przebieg: każde zdarzenie dokładnie raz, z dokładnym zestawem parametrów
+PRZEBIEG 4-5:  FAIL  tests/components/auditWizardZ12.test.tsx > MIX-2499 Z12: zdarzenia audytu na żywo (flaga włączona, zgoda na analitykę) > (−) E4 odrzucone przez serwer (404) → brak audit_report_request
+PRZEBIEG 4-5:  Test Files  1 failed | 75 passed (76)
+PRZEBIEG 4-5 rc=1 karta_czerwone=0
+[bieg-na-stacji] rc=0, synchronizacja 17 s, bieg 425 s, log: /home/mixture/.local/state/bieg-na-stacji/logi/bieg-stacja-m2733-s4-4-20261204-125030.log
+# Wcześniej (25627f9 bez dłuższego czekania, 56dbc4d): 4 pełne zestawy pod 5-krotnym obciążeniem; cms 0 czerwonych; deepLink 1× inny test (zwykły render kreatora, waitFor 1 s) -> naprawione w 25627f9.
+PRZEBIEG 1a:  Test Files  21 failed | 339 passed (360)
+PRZEBIEG 2a:  Test Files  20 failed | 340 passed (360)
+PRZEBIEG 3a:  FAIL  tests/components/auditWizardDeepLink.test.tsx > K1: moduł kreatora (druga linia obrony, np. wejście z nawigacji SPA) > (−) zwykły render kreatora usuwa schowek z pamięci strony
+PRZEBIEG 3a:  Test Files  21 failed | 339 passed (360)
+PRZEBIEG 01a:  Test Files  2 failed | 358 passed (360)
