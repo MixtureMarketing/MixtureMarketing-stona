@@ -23,6 +23,12 @@ const GOOGLE_OWN = [
   'www.google.com',
 ];
 
+// MIX-2834 r2: kod ws dla kanału: bieg czysty = ścieżka z listy bez zapytania; a10 = ścieżka spoza listy + gość.
+const wsJs = (a10: boolean, host: string, okPath: string, badPath: string) =>
+  a10
+    ? `new WebSocket('wss://${host}${badPath}?u=' + encodeURIComponent('https://example.com'));`
+    : `new WebSocket('wss://${host}${okPath}');`;
+
 // MIX-2834: a10 = strona z formą A10 (ws poza listą ścieżek z adresem gościa, ws do hosta spoza listy).
 const page = (udp: number, a10: boolean) => `<!doctype html><html><head><meta charset="utf-8">
 <link rel="preconnect" href="https://preconnect-out.test"><link rel="dns-prefetch" href="https://dnsprefetch-out.test">
@@ -42,8 +48,10 @@ i.addEventListener('keydown', (e) => { if (e.key === 'Enter') history.pushState(
 navigator.serviceWorker && navigator.serviceWorker.register('/assets/sw.js').catch(() => {});
 try { new SharedWorker('/assets/shw.js'); } catch (e) {}
 // okna tylko w scenariuszu bez waitForFunction: karta w tle nie dostaje requestAnimationFrame
-if (location.pathname === '/AUDYT-360/') try { window.open('https://popup-out.test/p'); window.open('https://cdn.sanity.io/images/popup-ok.png'); } catch (e) {}
+if (location.pathname === '/AUDYT-360/') try { window.open('https://popup-out.test/p'); window.open('https://cdn.sanity.io/images/popup-ok.png'); window.open('/assets/pop.html'); } catch (e) {}
 try { new WebSocket('wss://${BASE_HOST}/assets/ws-ok'); } catch (e) {}
+// MIX-2834 r2 (f7): ws z dedykowanego workera (blob)
+try { new Worker(URL.createObjectURL(new Blob([${JSON.stringify(wsJs(a10, BASE_HOST, '/assets/dw-ws', '/g/f7'))}]))); } catch (e) {}
 ${
   a10
     ? `try { new WebSocket('wss://${BASE_HOST}/g/collect?a10=' + encodeURIComponent('https://example.com')); } catch (e) {}
@@ -54,17 +62,23 @@ try { const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${
   pc.createDataChannel('x'); pc.createOffer().then((o) => pc.setLocalDescription(o)); } catch (e) {}
 </script></body></html>`;
 
-const SW = `self.addEventListener('install', (e) => e.waitUntil(Promise.all([
+const SW = (a10: boolean) => `self.addEventListener('install', (e) => e.waitUntil(Promise.all([
   fetch('https://sw-out.test/i'), fetch('https://cdn.sanity.io/images/sw-ok.png'), fetch('/g/collect?sw=1'),
 ].map((p) => p.catch(() => {})))));
-self.addEventListener('activate', (e) => { try { new WebSocket('wss://swws-out.test/w'); } catch (x) {}
+self.addEventListener('activate', (e) => { try { ${wsJs(a10, BASE_HOST, '/assets/sw-ws', '/g/sw')} ${a10 ? "new WebSocket('wss://swws-out.test/w');" : ''} } catch (x) {}
   e.waitUntil(self.clients.claim()); });
 // SW przejmuje żądania strony: bez setBypassServiceWorker strażnik strony by ich nie widział
 self.addEventListener('fetch', (e) => e.respondWith(fetch(e.request)));`;
-const SHW = `fetch('https://shw-out.test/s').catch(() => {}); fetch('https://cdn.sanity.io/images/shw-ok.png').catch(() => {});
-fetch('/g/collect?shw=1').catch(() => {}); try { new WebSocket('wss://shwws-out.test/w'); } catch (e) {}`;
-const FRAME = `<script>fetch('https://frame-out.test/f').catch(() => {});
-fetch('https://cdn.sanity.io/images/frame-ok2.png').catch(() => {});</script>`;
+const SHW = (a10: boolean) => `fetch('https://shw-out.test/s').catch(() => {}); fetch('https://cdn.sanity.io/images/shw-ok.png').catch(() => {});
+fetch('/g/collect?shw=1').catch(() => {});
+try { ${wsJs(a10, BASE_HOST, '/assets/shw-ws', '/g/shw')} ${a10 ? "new WebSocket('wss://shwws-out.test/w');" : ''} } catch (e) {}`;
+// r2 (f9): ws z ramki OOPIF hosta z listy
+const FRAME = (a10: boolean) => `<script>fetch('https://frame-out.test/f').catch(() => {});
+fetch('https://cdn.sanity.io/images/frame-ok2.png').catch(() => {});
+try { ${wsJs(a10, 'cdn.sanity.io', '/images/frame-ws', '/images/f9')} } catch (e) {}</script>`;
+// r2 (f10): ws z okna na originie
+const POP = (a10: boolean) =>
+  `<!doctype html><script>try { ${wsJs(a10, BASE_HOST, '/assets/pop-ws', '/g/f10')} } catch (e) {}</script>`;
 
 const listen = (s: net.Server | dgram.Socket) =>
   new Promise<number>((ok) => {
@@ -135,9 +149,10 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
 
     reached = []; // odszyfrowane żądania, które doszły „na zewnątrz”
     accessSeen = [];
-    const files: Record<string, [string, string]> = {
+    const files: Record<string, [string, (a: boolean) => string]> = {
       [`${BASE_HOST} /assets/sw.js`]: ['text/javascript', SW],
       [`${BASE_HOST} /assets/shw.js`]: ['text/javascript', SHW],
+      [`${BASE_HOST} /assets/pop.html`]: ['text/html', POP],
       ['cdn.sanity.io /images/frame-ok.html']: ['text/html', FRAME],
     };
     const docs = new Set(['/', '/audyt-360/', '/AUDYT-360/', '/marketing/seo/']);
@@ -157,7 +172,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
           return res.end(page(udpPort, a10));
         }
         res.setHeader('content-type', f ? f[0] : 'image/png');
-        res.end(f ? f[1] : '');
+        res.end(f ? f[1](a10) : '');
       },
     );
     S.on('upgrade', (req, sock) => {
@@ -261,11 +276,16 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       (r) => !r.includes(` ${BASE_HOST}/`) && !r.includes(` cdn.sanity.io/`),
     );
     expect(outside, diag).toEqual([]);
-    // proxy narzędzia odmówiło WebSocket spoza listy z shared workera (kanał istniał, a nie „nic się nie stało”)
-    expect(/hosty_odmowy=.*shwws-out\.test:443/.test(run.out), diag).toBe(true);
     // MIX-2834: ws z karty tylko na ścieżkę z listy = brak błędu ws, licznik zle=0 w każdym scenariuszu
     for (const l of scen) expect(/websockety=[1-9]\d* \(zle=0\)/.test(l), l).toBe(true);
-    expect(run.out, diag).not.toMatch(/WebSocket poza listą/);
+    expect(run.out, diag).not.toMatch(/WebSocket poza listą|cel bez licznika/);
+    // r2: licznik ws we wszystkich celach przeglądarki: każdy kanał podpięty, 0 złych, 0 celów bez licznika
+    const bw = /WYNIK websockety_przegladarka: wszystkie=(\d+) zle=(\d+) cele_podpiete=(\d+) cele_bez_licznika=(\d+) typy=(\S*)/.exec(run.out);
+    expect(bw, diag).not.toBeNull();
+    expect([Number(bw?.[2]), Number(bw?.[4])], diag).toEqual([0, 0]);
+    expect(Number(bw?.[1]), diag).toBeGreaterThanOrEqual(5);
+    for (const t of ['page', 'worker', 'shared_worker', 'iframe'])
+      expect(String(bw?.[5]).split(','), `${t}\n${diag}`).toContain(t);
 
     // kontrola dodatnia: każdy kanał do adresu z listy przeszedł
     for (const ok of [
@@ -276,6 +296,10 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       'GET cdn.sanity.io/images/popup-ok.png', // okno window.open
       'GET cdn.sanity.io/images/frame-ok2.png', // ramka OOPIF (inny site niż baza)
       `UPGRADE ${BASE_HOST}/assets/ws-ok`, // WebSocket do hosta z listy, ścieżka z listy
+      `UPGRADE ${BASE_HOST}/assets/dw-ws`, // r2: ws z dedykowanego workera
+      `UPGRADE ${BASE_HOST}/assets/shw-ws`, // r2: ws z shared workera
+      `UPGRADE ${BASE_HOST}/assets/pop-ws`, // r2: ws z okna na originie
+      'UPGRADE cdn.sanity.io/images/frame-ws', // r2: ws z ramki OOPIF
     ])
       expect(reached.includes(ok), `${ok}\n${diag}`).toBe(true);
 
@@ -288,7 +312,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     expect(
       own.filter(
         (r) =>
-          !/^(GET|UPGRADE) mixture-e2e\.test\/(|audyt-360\/|AUDYT-360\/|marketing\/seo\/|favicon\.ico|assets\/(ok\.png|sw\.js|shw\.js|ws-ok))$/.test(
+          !/^(GET|UPGRADE) mixture-e2e\.test\/(|audyt-360\/|AUDYT-360\/|marketing\/seo\/|favicon\.ico|assets\/(ok\.png|sw\.js|shw\.js|ws-ok|dw-ws|shw-ws|sw-ws|pop-ws|pop\.html))$/.test(
             r,
           ),
       ),
@@ -342,7 +366,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     const atk = await runTool(`${dir}/out-a10`);
     const atkDiag = `rc=${atk.rc}\n${atk.out
       .split('\n')
-      .filter((l) => /^WYNIK|BŁĘDY|WebSocket/.test(l))
+      .filter((l) => /^WYNIK|BŁĘDY|WebSocket|cel bez/.test(l))
       .join('\n')}\nDOSZŁO: ${[...new Set(reached)].sort().join(' ')}`;
     expect(atk.rc, atkDiag).toBe(1);
     // forma jest prawdziwa: ws z adresem gościa doszedł „na zewnątrz” (dlatego błąd, nie tylko licznik)
@@ -372,5 +396,25 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       expect([bad > 0, bad * 3 === all * 2], l).toEqual([true, true]);
     }
     expect(atk.out, atkDiag).toMatch(/BŁĘDY:/);
+    // r2 (f7, f9, f10 z werdyktu MIX-2834 + SW, shared worker): ws z innych celów niż karta też jest błędem
+    const bl = atk.out
+      .split('\n')
+      .find((l) => l.startsWith('cele przeglądarki: WebSocket poza listą albo z adresem gościa: '));
+    expect(bl, atkDiag).toBeDefined();
+    for (const w of [
+      `wss://${BASE_HOST}/g/f7 (poza listą) (adres gościa) (zapytanie)`, // dedykowany worker
+      'wss://cdn.sanity.io/images/f9 (adres gościa) (zapytanie)', // ramka OOPIF, ścieżka z listy + gość
+      `wss://${BASE_HOST}/g/f10 (poza listą) (adres gościa) (zapytanie)`, // okno
+      `wss://${BASE_HOST}/g/shw (poza listą) (adres gościa) (zapytanie)`, // shared worker
+      'wss://shwws-out.test/w (poza listą)',
+    ])
+      expect(bl, `${w}\n${atkDiag}`).toContain(w);
+    expect(bl, atkDiag).not.toContain('u=');
+    expect(atk.out, atkDiag).not.toMatch(/cel bez licznika/);
+    // kanały są prawdziwe: ws z gościem z workera, okna i ramki doszły „na zewnątrz”
+    for (const r of [`UPGRADE ${BASE_HOST}/g/f7?u=`, `UPGRADE ${BASE_HOST}/g/f10?u=`, 'UPGRADE cdn.sanity.io/images/f9?u='])
+      expect(reached.some((x) => x.startsWith(r)), `${r}\n${atkDiag}`).toBe(true);
+    // proxy narzędzia odmówiło ws do hosta spoza listy (shared worker)
+    expect(/hosty_odmowy=.*shwws-out\.test:443/.test(atk.out), atkDiag).toBe(true);
   }, 300000);
 });
