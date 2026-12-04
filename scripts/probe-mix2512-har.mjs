@@ -393,6 +393,22 @@ export function handleBrowserPaused(session, e, baseOrigin, stats) {
   return session.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {});
 }
 
+/**
+ * Karta przed nawigacją (R1): service worker omijany (żądania strony idą do sieci przez strażnika strony, nie przez
+ * SW) i licznik WebSocketów (ws nie przechodzi przez przechwytywanie; host sprawdza proxy). Zwraca tablicę ws.
+ */
+export async function preparePage(page) {
+  await page.setBypassServiceWorker(true);
+  const webSockets = [];
+  const cdp = await page.createCDPSession();
+  cdp.on('Network.webSocketCreated', (e) => {
+    const x = parse(e.url);
+    webSockets.push(x ? `${x.protocol}//${x.host}${x.pathname}` : 'zły adres');
+  });
+  await cdp.send('Network.enable');
+  return webSockets;
+}
+
 /** Włącza warstwę przeglądarki i licznik nowych celów (service_worker, shared_worker, page, other). */
 export async function guardBrowser(browser, baseOrigin) {
   const stats = { blocked: [], passed: 0, targets: {} };
@@ -679,14 +695,7 @@ async function main() {
     const ctx = await browser.createBrowserContext();
     const page = await ctx.newPage();
     await page.setViewport({ width: 1366, height: 768 });
-    await page.setBypassServiceWorker(true);
-    const webSockets = [];
-    const cdp = await page.createCDPSession();
-    cdp.on('Network.webSocketCreated', (e) => {
-      const x = parse(e.url);
-      webSockets.push(x ? `${x.protocol}//${x.host}${x.pathname}` : 'zły adres');
-    });
-    await cdp.send('Network.enable');
+    const webSockets = await preparePage(page);
     const entries = [];
     const docs = [];
     const writes = [];

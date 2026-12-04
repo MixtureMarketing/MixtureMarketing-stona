@@ -15,6 +15,7 @@ import {
   isBasePathAllowed,
   isConnectAllowed,
   parseUpstream,
+  preparePage,
   startEgressProxy,
   entryHit,
   guestInBar,
@@ -953,5 +954,30 @@ describe('MIX-2831: proxy wyjścia na prawdziwych gniazdach (bez Chrome, tylko 1
       await px.close();
       up.close();
     }
+  });
+});
+
+describe('MIX-2831 (R1): karta przed nawigacją', () => {
+  it('service worker omijany (setBypassServiceWorker(true)) i WebSockety liczone bez zapytania', async () => {
+    const calls: string[] = [];
+    const handlers: Record<string, (e: { url: string }) => void> = {};
+    const page = {
+      setBypassServiceWorker: async (v: boolean) => {
+        calls.push(`bypass:${v}`);
+      },
+      createCDPSession: async () => ({
+        on: (ev: string, h: (e: { url: string }) => void) => {
+          handlers[ev] = h;
+        },
+        send: async (m: string) => {
+          calls.push(m);
+        },
+      }),
+    };
+    const ws = await preparePage(page);
+    expect(calls).toEqual(['bypass:true', 'Network.enable']);
+    handlers['Network.webSocketCreated']({ url: 'wss://ws-out.test/w?x=example.com' });
+    handlers['Network.webSocketCreated']({ url: 'nie adres' });
+    expect(ws).toEqual(['wss://ws-out.test/w', 'zły adres']);
   });
 });
