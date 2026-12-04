@@ -225,6 +225,8 @@ describe('MIX-2793 stan „liczę” po wysyłce', () => {
       expect(status).not.toBeNull();
       expect(status.getAttribute('aria-live')).toBe('polite');
       expect(status.className).toContain('absolute');
+      // Reguła 75: tekst nakładki pełną bielą na granacie (A, C) albo granatem na bieli (B).
+      expect(status.className.split(/\s+/)).toContain(v === 'b' ? 'text-[#213261]' : 'text-white');
       expect(screen.getByLabelText('Twój e-mail')).toBeInTheDocument();
     },
   );
