@@ -317,6 +317,18 @@ async function main() {
     fails: [],
   };
   const nav = { waitUntil: 'networkidle2', timeout: 45000 };
+  // Produkcja jest prerenderowana: klik/Enter przed hydratacją Reacta idzie do HTML (baner nic nie zapisuje,
+  // formularz zwiastuna robi pełne przeładowanie). Czekamy, aż element ma podpięte propsy Reacta.
+  const hydrated = (page, xp) =>
+    page.waitForFunction(
+      (x) => {
+        const el = document.evaluate(x, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null)
+          .singleNodeValue;
+        return !!el && Object.keys(el).some((k) => k.startsWith('__react'));
+      },
+      { timeout: 30000 },
+      xp,
+    );
   const scenarios = [
     {
       name: 'male-litery',
@@ -330,9 +342,9 @@ async function main() {
       name: 'zwiastun',
       run: async (page) => {
         await page.goto(`${base.origin}/marketing/seo/`, nav);
-        const input = await page.waitForSelector('input[placeholder^="Adres Twojej strony"]', {
-          timeout: 15000,
-        });
+        const xp = '//input[starts-with(@placeholder, "Adres Twojej strony")]';
+        await hydrated(page, xp);
+        const input = await page.waitForSelector(`xpath/${xp}`, { timeout: 15000 });
         await input.click();
         await input.type(GUEST);
         await page.keyboard.press('Enter');
@@ -422,12 +434,18 @@ async function main() {
     const r = {};
     try {
       await page.goto(`${base.origin}/`, nav);
-      const btn = await page.waitForSelector(
-        'xpath/.//button[contains(., "Akceptuję wszystkie")]',
-        { visible: true, timeout: 20000 },
-      );
+      const consentXp = '//button[contains(., "Akceptuję wszystkie")]';
+      const btn = await page.waitForSelector(`xpath/${consentXp}`, {
+        visible: true,
+        timeout: 20000,
+      });
+      await hydrated(page, consentXp);
       await btn.click();
-      await new Promise((ok) => setTimeout(ok, 4000));
+      // zgoda musi być zapisana, inaczej pomiar nie spełnia warunku karty
+      await page.waitForFunction(() => localStorage.getItem('cookie-consent-v2') !== null, {
+        timeout: 10000,
+      });
+      await new Promise((ok) => setTimeout(ok, 3000));
       r.consent = await page.evaluate(() => localStorage.getItem('cookie-consent-v2'));
       phase = 'scenariusz';
       await sc.run(page);
