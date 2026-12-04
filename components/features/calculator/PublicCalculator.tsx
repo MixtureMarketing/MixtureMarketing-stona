@@ -115,8 +115,9 @@ const PublicCalculator: React.FC = () => {
       leadConfig={isLeadConfigEnabled()}
       phone={c.phone}
       setPhone={c.setPhone}
+      // Wariant B nie renderuje paska (cena w nagłówku karty, VariantFormLayout); bez osobnego warunku tutaj.
       liveBar={
-        liveEnabled && variant !== 'b' ? (
+        liveEnabled ? (
           <LivePriceBar
             state={live}
             layout={variant === 'a' ? 'mobile' : variant === 'c' ? 'inline' : 'default'}
