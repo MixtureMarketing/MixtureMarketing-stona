@@ -305,6 +305,41 @@ describe('preview-smoke: gotowość Pages Functions (MIX-2822)', () => {
     expect(r.ok).toBe(false);
     expect(czerwone(r)[0]).toContain('nieoczekiwana treść');
   });
+  // MIX-2827 (uwaga 1 z MIX-2822): ponowione zapytanie, które wisi, ma limit = reszta okna, nie pełne `zostalo`.
+  it('404, potem wiszący fetch: ponowienie przerwane w granicy pozostałego okna (200 ms), nie po 10 s', async () => {
+    const z = zegar();
+    const limity: string[] = [];
+    let i = 0;
+    const fetchImpl = (url: string, init: RequestInit) => {
+      const p = new URL(url).pathname;
+      if (p !== API.sciezka) return Promise.resolve(new Response(strona(p), { status: 200 }));
+      if (i++ === 0) return Promise.resolve(new Response(nie404.body, { status: 404 }));
+      return new Promise<Response>((_res, rej) =>
+        init.signal?.addEventListener('abort', () => {
+          const powod = init.signal?.reason as Error;
+          limity.push(String(powod?.message ?? powod));
+          rej(powod);
+        }),
+      );
+    };
+    const t = Date.now();
+    // Limit całości 10 s; przerwa 9,8 s (sztuczny zegar) zostawia 200 ms okna na ponowienie.
+    const r = await testDymny({
+      url: URL_DEV,
+      env: ENV,
+      fetchImpl,
+      limitS: 10,
+      przerwaApiMs: 9800,
+      ...z,
+    });
+    const el = Date.now() - t;
+    expect(r.ok).toBe(false);
+    expect(i).toBe(2);
+    expect(z.przerwy).toEqual([9800]);
+    expect(limity).toEqual(['limit czasu 200 ms']);
+    expect(czerwone(r)).toEqual([`${API.sciezka}: błąd zapytania: limit czasu 200 ms`]);
+    expect(el).toBeLessThan(3000);
+  }, 6000);
   it('zielona ścieżka bez 404: jedna próba API, zero czekania', async () => {
     const z = zegar();
     const a = sekwencja([gotowe]);
