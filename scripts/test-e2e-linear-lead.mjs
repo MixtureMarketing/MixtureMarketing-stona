@@ -985,6 +985,8 @@ export function zbudujKontekst({ env = {}, argv = {}, deps = {} }) {
     adres: (litera, domena) => adresE2E(start, litera, domena),
     wynikAudytu: 73,
     utworzone: new Set(),
+    // MIX-2795: ustawiane przez sciezkaTestowa po znaczniku X-MM-Turnstile-Test: 1.
+    trybTestowy: false,
     timeoutPrzypadkuMs: deps.timeoutPrzypadkuMs ?? TIMEOUT_PRZYPADKU_MS,
     krokMs: deps.krokMs ?? KROK_ODPYTYWANIA_MS,
     timeoutZapytaniaMs: deps.timeoutZapytaniaMs,

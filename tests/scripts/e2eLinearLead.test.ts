@@ -3609,7 +3609,7 @@ describe('przebieg: tryb testowy Turnstile na Preview (MIX-2795)', () => {
     const w = await biegnij(ctx);
     expect(w.kod).toBe(0);
     expect(w.wyniki.c.status).toBe('pass');
-    expect(ctx.trybTestowy).toBeUndefined();
+    expect(ctx.trybTestowy).toBe(false);
     expect(a.posty[0]).toBe('/api/estimation/public-quote');
     expect(a.posty).toHaveLength(6);
   });
