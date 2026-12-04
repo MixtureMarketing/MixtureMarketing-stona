@@ -778,7 +778,8 @@ describe('MIX-2831 (R1/R2): proxy wyjścia z listą hostów, flagi i profil Chro
   });
   it('MIX-2834 (U5): CHROME_PREFS zamrożone w głąb, zmiana zagnieżdżonego pola rzuca błąd', () => {
     const p = CHROME_PREFS as unknown as Record<string, Record<string, unknown>>;
-    for (const k of ['webrtc', 'net', 'dns_prefetching']) expect(Object.isFrozen(p[k]), k).toBe(true);
+    for (const k of ['webrtc', 'net', 'dns_prefetching'])
+      expect(Object.isFrozen(p[k]), k).toBe(true);
     expect(() => {
       p.webrtc.ip_handling_policy = 'default';
     }).toThrow(TypeError);
@@ -1011,7 +1012,11 @@ const WS_BASE = 'https://mixture.example';
 describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa = błąd (fails, rc 1)', () => {
   // A10 z werdyktu MIX-2831: ws do originu / hosta z listy na ścieżce spoza listy, adres gościa w zapytaniu.
   it.each([
-    ['A10 bramka na originie z adresem gościa', 'wss://mixture.example/g/collect?a10=example.com', true],
+    [
+      'A10 bramka na originie z adresem gościa',
+      'wss://mixture.example/g/collect?a10=example.com',
+      true,
+    ],
     ['bramka na originie bez gościa', 'wss://mixture.example/g/collect', false],
     ['ścieżka spoza listy', 'wss://mixture.example/ws', false],
     ['prefiks bez pliku', 'wss://mixture.example/assets/', false],
@@ -1036,7 +1041,10 @@ describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa 
   it.each([
     ['zapytanie surowe', 'wss://mixture.example/assets/ws?u=https://example.com'],
     ['zapytanie zakodowane', 'wss://mixture.example/assets/ws?u=https%3A%2F%2Fexample.com'],
-    ['zapytanie zakodowane 2x', 'wss://mixture.example/assets/ws?u=https%253A%252F%252Fexample.com'],
+    [
+      'zapytanie zakodowane 2x',
+      'wss://mixture.example/assets/ws?u=https%253A%252F%252Fexample.com',
+    ],
     ['base64 w zapytaniu', `wss://mixture.example/assets/ws?z=${b64('https://example.com/')}`],
     ['base64url w ścieżce', `wss://mixture.example/assets/${b64url('https://example.com/x')}`],
     ['wielkie litery', 'wss://mixture.example/assets/ws?u=EXAMPLE.COM'],

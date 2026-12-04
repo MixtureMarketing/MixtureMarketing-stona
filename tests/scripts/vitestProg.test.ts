@@ -177,8 +177,8 @@ describe('MIX-2445: wymagane pliki testow strazy', () => {
     );
     const t = ocen(r).linie.join('\n');
     expect(ocen(r).ok).toBe(false);
-    expect(t).toContain(`WYMAGANY PLIK: ${E2E_PROBE_FILE} ma 0 zaliczonych testow (z 1)`);
-    expect(t).toContain(`MINIMUM TESTOW: ${E2E_PROBE_FILE} ma 0 zaliczonych testow < minimum 1`);
+    expect(t).toContain(`WYMAGANY PLIK: ${E2E_PROBE_FILE} ma 0 zaliczonych testow (z 2)`);
+    expect(t).toContain(`MINIMUM TESTOW: ${E2E_PROBE_FILE} ma 0 zaliczonych testow < minimum 2`);
   });
   it('noga ujemna: wszystkie cztery uruchomione i zaliczone (Chrome brak, jego test skipped) = zielono', () => {
     const w = ocen(raport(10, 'skipped', 1));
@@ -367,7 +367,7 @@ describe('MIX-2453: minimalna liczba testow w kazdym pliku strazy', () => {
       [PLIK_LISTY]: 33,
       [PLIK_PROGU]: 51,
       [CHROME_TEST_FILE]: 87,
-      [E2E_PROBE_FILE]: 1,
+      [E2E_PROBE_FILE]: 2,
     });
     expect(Object.isFrozen(MIN_TESTOW)).toBe(true);
   });
@@ -461,7 +461,11 @@ describe('MIX-2453: minimalna liczba testow w kazdym pliku strazy', () => {
   });
   it('fail-closed: plik z allowlisty bez minimum albo z minimum 0 / ulamkiem / tekstem = czerwono', () => {
     // MIX-2727: pozostale pliki z prawdziwym minimum (minimum 1 dawaloby teraz blad "podnies minimum").
-    const bez = { [PLIK_LISTY]: minPliku(PLIK_LISTY), [PLIK_PROGU]: minPliku(PLIK_PROGU) };
+    const bez = {
+      [PLIK_LISTY]: minPliku(PLIK_LISTY),
+      [PLIK_PROGU]: minPliku(PLIK_PROGU),
+      [E2E_PROBE_FILE]: minPliku(E2E_PROBE_FILE),
+    };
     expect(bledyWymaganychPlikow(raport(10, 'skipped', 1), ROOT, bez)).toEqual([
       `WYMAGANY PLIK: ${CHROME_TEST_FILE} nie ma minimum testow w MIN_TESTOW (fail-closed)`,
     ]);
@@ -476,7 +480,11 @@ describe('MIX-2453: minimalna liczba testow w kazdym pliku strazy', () => {
   });
   it('minimum z prototypu obiektu sie nie liczy (tylko wlasne klucze tabeli)', () => {
     const m = Object.create({ [CHROME_TEST_FILE]: 1 });
-    Object.assign(m, { [PLIK_LISTY]: minPliku(PLIK_LISTY), [PLIK_PROGU]: minPliku(PLIK_PROGU) });
+    Object.assign(m, {
+      [PLIK_LISTY]: minPliku(PLIK_LISTY),
+      [PLIK_PROGU]: minPliku(PLIK_PROGU),
+      [E2E_PROBE_FILE]: minPliku(E2E_PROBE_FILE),
+    });
     expect(bledyWymaganychPlikow(raport(10, 'skipped', 1), ROOT, m)).toEqual([
       `WYMAGANY PLIK: ${CHROME_TEST_FILE} nie ma minimum testow w MIN_TESTOW (fail-closed)`,
     ]);

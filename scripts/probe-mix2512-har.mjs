@@ -417,7 +417,9 @@ export function webSocketEntry(url, baseOrigin) {
 export function webSocketProblems(webSockets) {
   return webSockets
     .filter((w) => !w.allowed || w.guestHit)
-    .map((w) => `${w.path}${w.allowed ? '' : ' (poza listą)'}${w.guestHit ? ' (adres gościa)' : ''}`);
+    .map(
+      (w) => `${w.path}${w.allowed ? '' : ' (poza listą)'}${w.guestHit ? ' (adres gościa)' : ''}`,
+    );
 }
 
 /**
@@ -833,7 +835,9 @@ async function main() {
     await ctx.close();
     const badWs = webSocketProblems(webSockets);
     if (badWs.length)
-      summary.fails.push(`${sc.name}: WebSocket poza listą albo z adresem gościa: ${badWs.join(', ')}`);
+      summary.fails.push(
+        `${sc.name}: WebSocket poza listą albo z adresem gościa: ${badWs.join(', ')}`,
+      );
   }
   await browser.close();
   await proxy.close();

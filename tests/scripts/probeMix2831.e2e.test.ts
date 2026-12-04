@@ -10,7 +10,7 @@ import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const ROOT = path.resolve(__dirname, '../..');
 const TOOL = path.join(ROOT, 'scripts/probe-mix2512-har.mjs');
@@ -44,8 +44,12 @@ try { new SharedWorker('/assets/shw.js'); } catch (e) {}
 // okna tylko w scenariuszu bez waitForFunction: karta w tle nie dostaje requestAnimationFrame
 if (location.pathname === '/AUDYT-360/') try { window.open('https://popup-out.test/p'); window.open('https://cdn.sanity.io/images/popup-ok.png'); } catch (e) {}
 try { new WebSocket('wss://${BASE_HOST}/assets/ws-ok'); } catch (e) {}
-${a10 ? `try { new WebSocket('wss://${BASE_HOST}/g/collect?a10=' + encodeURIComponent('https://example.com')); } catch (e) {}
-try { new WebSocket('wss://ws-out.test/w'); } catch (e) {}` : ''}
+${
+  a10
+    ? `try { new WebSocket('wss://${BASE_HOST}/g/collect?a10=' + encodeURIComponent('https://example.com')); } catch (e) {}
+try { new WebSocket('wss://ws-out.test/w'); } catch (e) {}`
+    : ''
+}
 try { const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${udp}' }] });
   pc.createDataChannel('x'); pc.createOffer().then((o) => pc.setLocalDescription(o)); } catch (e) {}
 </script></body></html>`;
@@ -69,22 +73,41 @@ const listen = (s: net.Server | dgram.Socket) =>
   });
 
 describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chrome, origin bazowy)', () => {
-  it('kanał spoza listy = 0 żądań na zewnątrz, ten sam kanał do adresu z listy przechodzi', async (ctx) => {
-    let real = '';
+  // MIX-2834: wspólne przygotowanie (certyfikat, serwer „na zewnątrz”, proxy wyższego rzędu, UDP) dla 2 biegów main().
+  let skipReason = '';
+  let real = '';
+  let dir = '';
+  const closers: (() => void)[] = [];
+  let udpPackets = 0;
+  let udpPort = 0;
+  let reached: string[] = []; // odszyfrowane żądania, które doszły „na zewnątrz”
+  let accessSeen: string[] = [];
+  let connects: string[] = [];
+  let a10 = false; // strona z formą A10 (MIX-2834)
+  let runTool: (outDir: string) => Promise<{ rc: number | null; out: string }> = async () => ({
+    rc: null,
+    out: '',
+  });
+  const reset = (attack: boolean) => {
+    a10 = attack;
+    reached.length = 0;
+    connects.length = 0;
+    accessSeen.length = 0;
+  };
+
+  beforeAll(async () => {
     try {
       real = await (await import('puppeteer')).default.executablePath();
       execFileSync('openssl', ['version'], { stdio: 'ignore' });
     } catch (e) {
-      ctx.skip(`Chrome albo openssl niedostępny: ${String(e).slice(0, 120)}`);
+      skipReason = `Chrome albo openssl niedostępny: ${String(e).slice(0, 120)}`;
       return;
     }
     if (!fs.existsSync(real)) {
-      ctx.skip(`Chrome niedostępny: ${real}`);
+      skipReason = `Chrome niedostępny: ${real}`;
       return;
     }
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'm2831-e2e-'));
-    const closers: (() => void)[] = [];
-    try {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'm2831-e2e-'));
       execFileSync(
         'openssl',
         [
@@ -104,21 +127,21 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
         ],
         { stdio: 'ignore' },
       );
-      let udpPackets = 0;
+      udpPackets = 0;
       const udp = dgram.createSocket('udp4');
       udp.on('message', () => udpPackets++);
-      const udpPort = await listen(udp);
+      udpPort = await listen(udp);
       closers.push(() => udp.close());
 
-      const reached: string[] = []; // odszyfrowane żądania, które doszły „na zewnątrz”
-      const accessSeen: string[] = [];
+      reached = []; // odszyfrowane żądania, które doszły „na zewnątrz”
+      accessSeen = [];
       const files: Record<string, [string, string]> = {
         [`${BASE_HOST} /assets/sw.js`]: ['text/javascript', SW],
         [`${BASE_HOST} /assets/shw.js`]: ['text/javascript', SHW],
         ['cdn.sanity.io /images/frame-ok.html']: ['text/html', FRAME],
       };
       const docs = new Set(['/', '/audyt-360/', '/AUDYT-360/', '/marketing/seo/']);
-      let a10 = false;
+      a10 = false;
       const S = https.createServer(
         { key: fs.readFileSync(`${dir}/k.pem`), cert: fs.readFileSync(`${dir}/c.pem`) },
         (req, res) => {
@@ -144,7 +167,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       const sPort = await listen(S);
       closers.push(() => S.close());
 
-      const connects: string[] = [];
+      connects = [];
       const U = http.createServer((req, res) => {
         connects.push(`HTTP ${req.method} ${req.url}`);
         res.end();
@@ -168,24 +191,35 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       fs.chmodSync(wrap, 0o755);
       fs.writeFileSync(`${dir}/id`, 'E2E-ID-TEST');
       fs.writeFileSync(`${dir}/secret`, 'E2E-SECRET-TEST');
-      const runTool = (outDir: string) => new Promise<{ rc: number | null; out: string }>((ok) => {
-        const ch = spawn(process.execPath, [TOOL, `https://${BASE_HOST}`, outDir], {
-          cwd: ROOT,
-          env: {
-            ...process.env,
-            PUPPETEER_EXECUTABLE_PATH: wrap,
-            PROBE_UPSTREAM_PROXY: `http://127.0.0.1:${uPort}`,
-            PROBE_ACCESS_ID_FILE: `${dir}/id`,
-            PROBE_ACCESS_SECRET_FILE: `${dir}/secret`,
-          },
-          stdio: ['ignore', 'pipe', 'pipe'],
-          timeout: 200000,
+      runTool = (outDir: string) =>
+        new Promise<{ rc: number | null; out: string }>((ok) => {
+          const ch = spawn(process.execPath, [TOOL, `https://${BASE_HOST}`, outDir], {
+            cwd: ROOT,
+            env: {
+              ...process.env,
+              PUPPETEER_EXECUTABLE_PATH: wrap,
+              PROBE_UPSTREAM_PROXY: `http://127.0.0.1:${uPort}`,
+              PROBE_ACCESS_ID_FILE: `${dir}/id`,
+              PROBE_ACCESS_SECRET_FILE: `${dir}/secret`,
+            },
+            stdio: ['ignore', 'pipe', 'pipe'],
+            timeout: 200000,
+          });
+          let out = '';
+          ch.stdout.on('data', (d) => (out += d));
+          ch.stderr.on('data', (d) => (out += d));
+          ch.on('exit', (rc) => ok({ rc, out }));
         });
-        let out = '';
-        ch.stdout.on('data', (d) => (out += d));
-        ch.stderr.on('data', (d) => (out += d));
-        ch.on('exit', (rc) => ok({ rc, out }));
-      });
+  }, 60000);
+
+  afterAll(() => {
+    for (const c of closers) c();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('kanał spoza listy = 0 żądań na zewnątrz, ten sam kanał do adresu z listy przechodzi', async (ctx) => {
+    if (skipReason) return ctx.skip(skipReason);
+    reset(false);
       const run = await runTool(`${dir}/out`);
       const lines = run.out
         .split('\n')
@@ -265,28 +299,6 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       // WebRTC: 0 pakietów UDP (STUN omija proxy HTTP)
       expect(udpPackets, diag).toBe(0);
 
-      // MIX-2834 (U2, forma A10): ta sama strona + ws na ścieżkę spoza listy z adresem gościa w zapytaniu
-      // i ws do hosta spoza listy. ws do originu WYCHODZI (CDP go nie przerywa), więc narzędzie musi skończyć rc 1.
-      a10 = true;
-      reached.length = 0;
-      const atk = await runTool(`${dir}/out-a10`);
-      const atkDiag = `rc=${atk.rc}\n${atk.out.split('\n').filter((l) => /^WYNIK|BŁĘDY|WebSocket/.test(l)).join('\n')}\nDOSZŁO: ${[...new Set(reached)].sort().join(' ')}`;
-      expect(atk.rc, atkDiag).toBe(1);
-      // forma jest prawdziwa: ws z adresem gościa doszedł „na zewnątrz” (dlatego błąd, nie tylko licznik)
-      expect(reached.some((r) => r.startsWith(`UPGRADE ${BASE_HOST}/g/collect?a10=`)), atkDiag).toBe(true);
-      const atkScen = atk.out.split('\n').filter((l) => /^WYNIK (male-litery|wielkie-litery|zwiastun):/.test(l));
-      expect(atkScen, atkDiag).toHaveLength(3);
-      for (const n of ['male-litery', 'wielkie-litery', 'zwiastun']) {
-        const fl = atk.out.split('\n').find((l) => l.startsWith(`${n}: WebSocket poza listą albo z adresem gościa: `));
-        expect(fl, atkDiag).toBeDefined();
-        expect(fl, atkDiag).toContain(`wss://${BASE_HOST}/g/collect (poza listą) (adres gościa)`);
-        expect(fl, atkDiag).toContain('wss://ws-out.test/w (poza listą)');
-        expect(fl, atkDiag).not.toContain('ws-ok'); // ws na ścieżkę z listy nie jest błędem
-        expect(fl, atkDiag).not.toContain('a10='); // ślad bez zapytania
-      }
-      for (const l of atkScen) expect(/\(zle=2\)/.test(l), l).toBe(true);
-      expect(atk.out, atkDiag).toMatch(/BŁĘDY:/);
-
       // nagłówki Access dalej tylko do originu bazowego (warstwa przeglądarki ich nie psuje)
       expect(
         accessSeen.some((a) => a === `${BASE_HOST}/`),
@@ -321,9 +333,39 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
         await bare.close();
       }
       expect(udpPackets, 'kontrola dodatnia UDP').toBeGreaterThan(0);
-    } finally {
-      for (const c of closers) c();
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }, 480000);
+  }, 300000);
+
+  it('MIX-2834 (A10): ws na ścieżkę spoza listy z adresem gościa i ws do hosta spoza listy = fails, rc 1', async (ctx) => {
+    if (skipReason) return ctx.skip(skipReason);
+    reset(true);
+      // MIX-2834 (U2, forma A10): ta sama strona + ws na ścieżkę spoza listy z adresem gościa w zapytaniu
+      // i ws do hosta spoza listy. ws do originu WYCHODZI (CDP go nie przerywa), więc narzędzie musi skończyć rc 1.
+      const atk = await runTool(`${dir}/out-a10`);
+      const atkDiag = `rc=${atk.rc}\n${atk.out
+        .split('\n')
+        .filter((l) => /^WYNIK|BŁĘDY|WebSocket/.test(l))
+        .join('\n')}\nDOSZŁO: ${[...new Set(reached)].sort().join(' ')}`;
+      expect(atk.rc, atkDiag).toBe(1);
+      // forma jest prawdziwa: ws z adresem gościa doszedł „na zewnątrz” (dlatego błąd, nie tylko licznik)
+      expect(
+        reached.some((r) => r.startsWith(`UPGRADE ${BASE_HOST}/g/collect?a10=`)),
+        atkDiag,
+      ).toBe(true);
+      const atkScen = atk.out
+        .split('\n')
+        .filter((l) => /^WYNIK (male-litery|wielkie-litery|zwiastun):/.test(l));
+      expect(atkScen, atkDiag).toHaveLength(3);
+      for (const n of ['male-litery', 'wielkie-litery', 'zwiastun']) {
+        const fl = atk.out
+          .split('\n')
+          .find((l) => l.startsWith(`${n}: WebSocket poza listą albo z adresem gościa: `));
+        expect(fl, atkDiag).toBeDefined();
+        expect(fl, atkDiag).toContain(`wss://${BASE_HOST}/g/collect (poza listą) (adres gościa)`);
+        expect(fl, atkDiag).toContain('wss://ws-out.test/w (poza listą)');
+        expect(fl, atkDiag).not.toContain('ws-ok'); // ws na ścieżkę z listy nie jest błędem
+        expect(fl, atkDiag).not.toContain('a10='); // ślad bez zapytania
+      }
+      for (const l of atkScen) expect(/\(zle=2\)/.test(l), l).toBe(true);
+      expect(atk.out, atkDiag).toMatch(/BŁĘDY:/);
+  }, 300000);
 });

@@ -42,7 +42,7 @@ export const MIN_TESTOW = Object.freeze({
   'tests/scripts/testyZawsze.test.ts': 33,
   'tests/scripts/vitestProg.test.ts': 51,
   [CHROME_TEST_FILE]: 87,
-  [E2E_PROBE_FILE]: 1,
+  [E2E_PROBE_FILE]: 2,
 });
 
 /** MIX-2727: najwiekszy dozwolony nadmiar zaliczonych testow ponad minimum pliku (wiecej = "podnies minimum"). */
