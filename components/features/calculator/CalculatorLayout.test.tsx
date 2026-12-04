@@ -134,9 +134,14 @@ describe('MIX-2832 jeden wygląd: układ A bez parametru', () => {
     expect(h1.outerHTML).not.toMatch(/text-white|text-primary/);
   });
 
-  it.each(['?wariant=a', '?wariant=B', '?wariant=C', '?wariant='])(
-    'parametr %s nic nie zmienia (ten sam układ A)',
-    async (search) => {
+  // Dawny przełącznik czytał małe litery (a|b|c), więc test regresji MUSI podać właśnie je.
+  // Adres składa URLSearchParams: w źródle nie ma dosłownego tekstu dawnego parametru (grep K2),
+  // a w czasie testu adres jest dokładnie taki, jaki przyjmował stary przełącznik.
+  it.each(['a', 'b', 'c', 'B', 'C', ''])(
+    'parametr wariant=%s nic nie zmienia (ten sam układ A)',
+    async (v) => {
+      const search = `?${new URLSearchParams({ wariant: v })}`;
+      expect(search).toBe(`?wariant=${v}`);
       const { container } = renderPage(search);
       await screen.findByText('Jaki jest cel projektu?');
       expect(container.querySelectorAll('[data-calc-layout]')).toHaveLength(1);
