@@ -8,7 +8,8 @@
 //    funkcje zwracają tę samą odpowiedź co zwykle, z nagłówkiem `X-MM-Turnstile-Test: 1`.
 //
 // Fail-closed: sekret wyglądający na testowy (1x/2x/3x + zera, dowolna wielkość liter, spacje)
-// działa tylko na hoście aliasu Preview gałęzi dev (`dev.mixturemarketing-stona.pages.dev`). Na
+// działa tylko na hostach aliasów Preview gałęzi dev i integracja (`dev.` i `integracja.`
+// `mixturemarketing-stona.pages.dev`, MIX-2783; lista TURNSTILE_TEST_HOSTS). Na
 // produkcji (mixturemarketing.pl, www, główny i hashowe adresy *.pages.dev, bo wdrożenie Production
 // też ma adres <hash>.mixturemarketing-stona.pages.dev) i na każdym innym hoście = odmowa
 // 503 z linią powodu, zanim cokolwiek zostanie zapisane. Sekret prawdziwy = dotychczasowa ścieżka.
@@ -21,8 +22,20 @@ export const TURNSTILE_TEST_HOSTNAME = 'example.com';
 /** Nagłówek odpowiedzi w trybie testowym (dla automatu pomiarów). */
 export const TURNSTILE_TEST_HEADER = 'X-MM-Turnstile-Test';
 
-/** Jedyny host trybu testowego: alias Preview gałęzi dev (dokładne porównanie). */
+/** Główny host trybu testowego: alias Preview gałęzi dev (dokładne porównanie). */
 export const TURNSTILE_TEST_HOST = 'dev.mixturemarketing-stona.pages.dev';
+
+/**
+ * MIX-2783: alias Preview gałęzi integracja (tam ręczne przejścia ludzi, za Cloudflare Access).
+ * Bez niego sekret testowy dawał tam 503 na podglądzie ceny i wysyłce (pomiar 4.12).
+ */
+export const TURNSTILE_TEST_HOST_INTEGRACJA = 'integracja.mixturemarketing-stona.pages.dev';
+
+/** Lista dozwolona hostów trybu testowego: tylko aliasy gałęzi Preview, dokładne porównanie. */
+export const TURNSTILE_TEST_HOSTS: readonly string[] = Object.freeze([
+  TURNSTILE_TEST_HOST,
+  TURNSTILE_TEST_HOST_INTEGRACJA,
+]);
 
 /** Każdy sekret przypominający testowy Cloudflare (także z białymi znakami i innymi literami). */
 const TEST_LIKE_RE = /^\s*[0-9]x0{10,}/i;
@@ -48,7 +61,7 @@ export function turnstileMode(secret: unknown, requestUrl: string): TurnstileMod
   } catch {
     return { kind: 'refuse', reason: TEST_SECRET_REFUSAL.host };
   }
-  if (host !== TURNSTILE_TEST_HOST) return { kind: 'refuse', reason: TEST_SECRET_REFUSAL.host };
+  if (!TURNSTILE_TEST_HOSTS.includes(host)) return { kind: 'refuse', reason: TEST_SECRET_REFUSAL.host };
   if (secret !== TURNSTILE_TEST_SECRET)
     return { kind: 'refuse', reason: TEST_SECRET_REFUSAL.unknown };
   return { kind: 'test' };
