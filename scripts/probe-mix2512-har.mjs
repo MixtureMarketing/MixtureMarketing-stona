@@ -411,7 +411,12 @@ export function webSocketEntry(url, baseOrigin) {
   const guestHit = has(url);
   if (!x) return { path: 'zły adres', allowed: false, guestHit, query: false };
   const allowed = x.protocol === 'wss:' && isAllowed(`https:${x.href.slice(4)}`, baseOrigin);
-  return { path: `${x.protocol}//${x.host}${x.pathname}`, allowed, guestHit, query: x.search !== '' };
+  return {
+    path: `${x.protocol}//${x.host}${x.pathname}`,
+    allowed,
+    guestHit,
+    query: x.search !== '',
+  };
 }
 
 /** Opisy złych WebSocketów (poza listą, z adresem gościa albo z zapytaniem); pusta lista = dobrze. */
@@ -427,7 +432,9 @@ export function webSocketProblems(webSockets) {
 /** Linia do fails dla złych ws (null = brak złych). */
 export function webSocketFailLine(label, webSockets) {
   const bad = webSocketProblems(webSockets);
-  return bad.length ? `${label}: WebSocket poza listą albo z adresem gościa: ${bad.join(', ')}` : null;
+  return bad.length
+    ? `${label}: WebSocket poza listą albo z adresem gościa: ${bad.join(', ')}`
+    : null;
 }
 
 // Błąd podpięcia, który znaczy tylko, że cel już zniknął (nie luka w liczniku).
@@ -445,32 +452,32 @@ export async function watchWebSockets(browser, baseOrigin) {
   const root = await browser.target().createCDPSession();
   const conn = root.connection();
   const opts = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
-  const watch = async (s, type) => {
+  // Polecenia idą bez czekania po kolei: CDP wykonuje je w kolejności (Network.enable przed wznowieniem), a wstrzymany
+  // cel (np. service worker przed pobraniem skryptu) nie odpowiada na enable, dopóki nie ruszy.
+  const watch = (s, type) => {
     ws.targets++;
-    try {
-      s.on('Network.webSocketCreated', (e) =>
-        ws.list.push({ type, ...webSocketEntry(e.url, baseOrigin) }),
-      );
-      s.on('Target.attachedToTarget', (e) =>
-        watch(conn.session(e.sessionId), e.targetInfo.type),
-      );
-      await s.send('Network.enable');
-      await s.send('Target.setAutoAttach', opts);
-    } catch (err) {
-      const m = String(err?.message ?? err);
-      if (!GONE.test(m)) ws.unattached.push(`${type}: ${m.slice(0, 80)}`);
-    } finally {
-      await s.send('Runtime.runIfWaitingForDebugger').catch(() => {});
-    }
+    s.on('Network.webSocketCreated', (e) =>
+      ws.list.push({ type, ...webSocketEntry(e.url, baseOrigin) }),
+    );
+    s.on('Target.attachedToTarget', attach);
+    const setup = [s.send('Network.enable'), s.send('Target.setAutoAttach', opts)];
+    s.send('Runtime.runIfWaitingForDebugger').catch(() => {});
+    return Promise.allSettled(setup).then((rs) => {
+      for (const r of rs) {
+        const m = r.status === 'rejected' ? String(r.reason?.message ?? r.reason) : '';
+        if (m && !GONE.test(m)) ws.unattached.push(`${type}: ${m.slice(0, 80)}`);
+      }
+    });
   };
-  root.on('Target.attachedToTarget', (e) => {
+  function attach(e) {
     const s = conn.session(e.sessionId);
     if (!s) {
       ws.unattached.push(`${e.targetInfo.type}: brak sesji`);
       return;
     }
     watch(s, e.targetInfo.type);
-  });
+  }
+  root.on('Target.attachedToTarget', attach);
   await root.send('Target.setAutoAttach', {
     ...opts,
     filter: [{ type: 'browser', exclude: true }, { type: 'tab', exclude: true }, {}],

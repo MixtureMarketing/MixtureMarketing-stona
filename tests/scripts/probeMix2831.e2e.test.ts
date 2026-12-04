@@ -69,7 +69,9 @@ self.addEventListener('activate', (e) => { try { ${wsJs(a10, BASE_HOST, '/assets
   e.waitUntil(self.clients.claim()); });
 // SW przejmuje żądania strony: bez setBypassServiceWorker strażnik strony by ich nie widział
 self.addEventListener('fetch', (e) => e.respondWith(fetch(e.request)));`;
-const SHW = (a10: boolean) => `fetch('https://shw-out.test/s').catch(() => {}); fetch('https://cdn.sanity.io/images/shw-ok.png').catch(() => {});
+const SHW = (
+  a10: boolean,
+) => `fetch('https://shw-out.test/s').catch(() => {}); fetch('https://cdn.sanity.io/images/shw-ok.png').catch(() => {});
 fetch('/g/collect?shw=1').catch(() => {});
 try { ${wsJs(a10, BASE_HOST, '/assets/shw-ws', '/g/shw')} ${a10 ? "new WebSocket('wss://shwws-out.test/w');" : ''} } catch (e) {}`;
 // r2 (f9): ws z ramki OOPIF hosta z listy
@@ -280,7 +282,10 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     for (const l of scen) expect(/websockety=[1-9]\d* \(zle=0\)/.test(l), l).toBe(true);
     expect(run.out, diag).not.toMatch(/WebSocket poza listą|cel bez licznika/);
     // r2: licznik ws we wszystkich celach przeglądarki: każdy kanał podpięty, 0 złych, 0 celów bez licznika
-    const bw = /WYNIK websockety_przegladarka: wszystkie=(\d+) zle=(\d+) cele_podpiete=(\d+) cele_bez_licznika=(\d+) typy=(\S*)/.exec(run.out);
+    const bw =
+      /WYNIK websockety_przegladarka: wszystkie=(\d+) zle=(\d+) cele_podpiete=(\d+) cele_bez_licznika=(\d+) typy=(\S*)/.exec(
+        run.out,
+      );
     expect(bw, diag).not.toBeNull();
     expect([Number(bw?.[2]), Number(bw?.[4])], diag).toEqual([0, 0]);
     expect(Number(bw?.[1]), diag).toBeGreaterThanOrEqual(5);
@@ -412,8 +417,15 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     expect(bl, atkDiag).not.toContain('u=');
     expect(atk.out, atkDiag).not.toMatch(/cel bez licznika/);
     // kanały są prawdziwe: ws z gościem z workera, okna i ramki doszły „na zewnątrz”
-    for (const r of [`UPGRADE ${BASE_HOST}/g/f7?u=`, `UPGRADE ${BASE_HOST}/g/f10?u=`, 'UPGRADE cdn.sanity.io/images/f9?u='])
-      expect(reached.some((x) => x.startsWith(r)), `${r}\n${atkDiag}`).toBe(true);
+    for (const r of [
+      `UPGRADE ${BASE_HOST}/g/f7?u=`,
+      `UPGRADE ${BASE_HOST}/g/f10?u=`,
+      'UPGRADE cdn.sanity.io/images/f9?u=',
+    ])
+      expect(
+        reached.some((x) => x.startsWith(r)),
+        `${r}\n${atkDiag}`,
+      ).toBe(true);
     // proxy narzędzia odmówiło ws do hosta spoza listy (shared worker)
     expect(/hosty_odmowy=.*shwws-out\.test:443/.test(atk.out), atkDiag).toBe(true);
   }, 300000);

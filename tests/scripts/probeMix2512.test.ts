@@ -1090,8 +1090,14 @@ describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa 
   // r2 (werdykt MIX-2834 f5: gość zakodowany ×3 nie jest znany has()): każde zapytanie w ws = błąd
   it.each([
     ['zapytanie bez gościa', 'wss://mixture.example/portfolio/live?t=1'],
-    ['gość zakodowany ×3', 'wss://mixture.example/assets/ws?u=https%25253A%25252F%25252Fexample%25252Ecom'],
-    ['gość w hex w zapytaniu', 'wss://mixture.example/assets/ws?h=68747470733a2f2f6578616d706c652e636f6d'],
+    [
+      'gość zakodowany ×3',
+      'wss://mixture.example/assets/ws?u=https%25253A%25252F%25252Fexample%25252Ecom',
+    ],
+    [
+      'gość w hex w zapytaniu',
+      'wss://mixture.example/assets/ws?h=68747470733a2f2f6578616d706c652e636f6d',
+    ],
     ['sam znak zapytania z treścią', 'wss://cdn.sanity.io/images/live?x'],
   ])('r2: ścieżka z listy, ale zapytanie (%s) = błąd', (_, url) => {
     const e = webSocketEntry(url, WS_BASE);
@@ -1152,18 +1158,40 @@ describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
     expect(root.sent).toEqual(['Target.setAutoAttach']);
     root.h['Target.attachedToTarget']({ sessionId: 'p', targetInfo: { type: 'page' } });
     await tick();
-    expect(page.sent).toEqual(['Network.enable', 'Target.setAutoAttach', 'Runtime.runIfWaitingForDebugger']);
+    expect(page.sent).toEqual([
+      'Network.enable',
+      'Target.setAutoAttach',
+      'Runtime.runIfWaitingForDebugger',
+    ]);
     // cel potomny (worker z karty) przychodzi przez sesję karty
     page.h['Target.attachedToTarget']({ sessionId: 'w', targetInfo: { type: 'worker' } });
     await tick();
-    expect(worker.sent).toEqual(['Network.enable', 'Target.setAutoAttach', 'Runtime.runIfWaitingForDebugger']);
-    worker.h['Network.webSocketCreated']({ url: 'wss://mixture.example/g/f7?u=https://example.com' });
+    expect(worker.sent).toEqual([
+      'Network.enable',
+      'Target.setAutoAttach',
+      'Runtime.runIfWaitingForDebugger',
+    ]);
+    worker.h['Network.webSocketCreated']({
+      url: 'wss://mixture.example/g/f7?u=https://example.com',
+    });
     page.h['Network.webSocketCreated']({ url: 'wss://mixture.example/assets/ok' });
     expect(ws.targets).toBe(2);
     expect(ws.unattached).toEqual([]);
     expect(ws.list).toEqual([
-      { type: 'worker', path: 'wss://mixture.example/g/f7', allowed: false, guestHit: true, query: true },
-      { type: 'page', path: 'wss://mixture.example/assets/ok', allowed: true, guestHit: false, query: false },
+      {
+        type: 'worker',
+        path: 'wss://mixture.example/g/f7',
+        allowed: false,
+        guestHit: true,
+        query: true,
+      },
+      {
+        type: 'page',
+        path: 'wss://mixture.example/assets/ok',
+        allowed: true,
+        guestHit: false,
+        query: false,
+      },
     ]);
     expect(webSocketFailLine('cele przeglądarki', ws.list)).toBe(
       'cele przeglądarki: WebSocket poza listą albo z adresem gościa: wss://mixture.example/g/f7 (poza listą) (adres gościa) (zapytanie)',
@@ -1178,7 +1206,7 @@ describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
     root.h['Target.attachedToTarget']({ sessionId: 'g', targetInfo: { type: 'worker' } });
     root.h['Target.attachedToTarget']({ sessionId: 'brak', targetInfo: { type: 'page' } });
     await tick();
-    expect(ws.unattached).toEqual(["iframe: 'Network.enable' wasn't found", 'page: brak sesji']);
+    expect([...ws.unattached].sort()).toEqual(["iframe: 'Network.enable' wasn't found", 'page: brak sesji']);
     // cel i tak jest wznawiany (pomiar nie wisi)
     expect(bad.sent).toContain('Runtime.runIfWaitingForDebugger');
     expect(gone.sent).toContain('Runtime.runIfWaitingForDebugger');
