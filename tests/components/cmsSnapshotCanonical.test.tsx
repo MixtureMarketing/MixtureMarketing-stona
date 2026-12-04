@@ -1,4 +1,4 @@
-import { render, screen, waitFor, cleanup } from '@testing-library/react';
+import { act, render, screen, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -41,6 +41,15 @@ const putSnapshot = (data: Record<string, unknown>) => {
 
 const canonical = () =>
   document.head.querySelector('link[rel="canonical"]')?.getAttribute('href') ?? null;
+
+// MIX-2733 (uwaga 2 weryfikatora MIX-2585): react-helmet-async zapisuje <head> w
+// requestAnimationFrame (także usunięcie tagów po odmontowaniu). Sprawdzenie <head> zaraz po
+// pojawieniu się stanu błędu ścigało się z tą klatką: wynik zależał od obciążenia maszyny.
+// Dwie klatki: Helmet prosi o swoją przy commicie, nasza prośba idzie po niej.
+const poKlatkachHelmeta = () =>
+  act(async () => {
+    for (let i = 0; i < 2; i++) await new Promise<void>((r) => requestAnimationFrame(() => r()));
+  });
 
 const renderAt = (url: string) =>
   render(
@@ -96,6 +105,10 @@ const CASES = [
     url: '/branza/',
     snap: { 'industryList|list': [{ _id: 'i', name: 'E-commerce', slug: 'e-commerce' }] },
     text: /E-commerce/,
+    // MIX-2733: hub w stanie błędu CELOWO renderuje <Seo canonical="/branza/"> — prerender czeka
+    // na title + canonical (prerender.js), a bramką jest data-cms-error. Stary test „brak
+    // canonical” przechodził tylko, gdy wyprzedził klatkę Helmeta (stąd niestabilność).
+    canonicalWBledzie: true,
   },
 ];
 
@@ -107,10 +120,14 @@ describe('MIX-922: strona CMS po JS przy niedostępnym Sanity', () => {
       vi.mocked(fn as () => Promise<unknown>).mockRejectedValue(new Error('Sanity 503'));
     }
   });
-  afterEach(() => {
+  afterEach(async () => {
     cleanup();
     document.getElementById(CMS_SNAPSHOT_ID)?.remove();
     vi.restoreAllMocks();
+    // MIX-2733: canonical odmontowanej strony znika dopiero w klatce Helmeta — następny test
+    // startuje z czystym <head> (izolacja, nie poprawka wyniku).
+    await poKlatkachHelmeta();
+    expect(canonical()).toBeNull();
   });
 
   for (const c of CASES) {
@@ -123,10 +140,14 @@ describe('MIX-922: strona CMS po JS przy niedostępnym Sanity', () => {
       for (const fn of Object.values(cmsService)) expect(fn).not.toHaveBeenCalled();
     });
 
-    it(`${c.url}: ujemne — bez zrzutu Sanity 503 daje stan błędu i brak canonical`, async () => {
+    const wBledzie = 'canonicalWBledzie' in c && c.canonicalWBledzie;
+    it(`${c.url}: ujemne — bez zrzutu Sanity 503 daje stan błędu i ${wBledzie ? 'canonical huba (bramka = data-cms-error)' : 'brak canonical'}`, async () => {
+      expect(canonical()).toBeNull();
       renderAt(c.url);
       await waitFor(() => expect(document.querySelector('[data-cms-error]')).not.toBeNull());
-      expect(canonical()).toBeNull();
+      await poKlatkachHelmeta();
+      expect(document.querySelector('[data-cms-error]')).not.toBeNull();
+      expect(canonical()).toBe(wBledzie ? `${BASE}${c.url}` : null);
     });
   }
 });

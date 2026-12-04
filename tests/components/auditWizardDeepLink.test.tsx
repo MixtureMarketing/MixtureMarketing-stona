@@ -128,6 +128,15 @@ async function renderWizard(strict = true) {
 const leaks = (text: string) =>
   [HOST, encodeURIComponent(SITE), 'url='].filter((s) => text.includes(s));
 
+// MIX-2733 (uwaga 2 weryfikatora MIX-2585): `wynik-ogolny` jest w DOM po commicie Reacta, a
+// audit_result wysyła useEffect (efekt pasywny) chwilę później. findByTestId rozstrzyga się na
+// samej zmianie DOM, więc pod obciążeniem test widział tylko audit_start (hits.length 1).
+// Czekamy na zdarzenie, które sprawdzamy; asercje (≥ 2 zdarzenia, zero adresu) bez zmian.
+async function wynikIZdarzenie() {
+  await screen.findByTestId('wynik-ogolny');
+  await waitFor(() => expect(named('audit_result')).toHaveLength(1));
+}
+
 describe('K1: skrypt w <head> czyści pasek przed analityką', () => {
   it('jest pierwszym skryptem dokumentu (przed Consent Mode i Zaraz)', () => {
     expect(scripts[0]?.[1]).toBe(headScript);
@@ -360,7 +369,7 @@ describe('MIX-2507 K2 (U3): ścieżka bez względu na wielkość liter', () => {
     runHeadScript();
     expect(leaks(window.location.href)).toEqual([]);
     await renderWizard();
-    await screen.findByTestId('wynik-ogolny');
+    await wynikIZdarzenie();
     expect(runAudit.mock.calls.every((c) => c[0] === SITE)).toBe(true);
     for (const h of hits) expect(leaks(JSON.stringify(h) + h.href), h.event).toEqual([]);
   });
@@ -554,7 +563,7 @@ describe('MIX-2507 r2: ścieżka z kodowaniem procentowym (router dekoduje i ren
       window.history.pushState({}, '', `${p}?url=${encodeURIComponent(SITE)}`);
       runHeadScript();
       await renderWizard();
-      await screen.findByTestId('wynik-ogolny');
+      await wynikIZdarzenie();
       expect(runAudit.mock.calls.every((c) => c[0] === SITE)).toBe(true);
       expect(leaks(window.location.href)).toEqual([]);
       expect(hits.length).toBeGreaterThanOrEqual(2);
@@ -565,7 +574,7 @@ describe('MIX-2507 r2: ścieżka z kodowaniem procentowym (router dekoduje i ren
       window.history.pushState({}, '', `${p}?url=${encodeURIComponent(SITE)}`);
       await renderWizard();
       expect(leaks(window.location.href)).toEqual([]);
-      await screen.findByTestId('wynik-ogolny');
+      await wynikIZdarzenie();
       for (const h of hits) expect(leaks(JSON.stringify(h) + h.href), h.event).toEqual([]);
     });
   }

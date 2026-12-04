@@ -88,42 +88,203 @@ function atrybut(n: ts.Node): ts.JsxAttribute | null {
   return null;
 }
 
+/** Metody, które zamieniają odbiorcę na napis bez zmiany cyfr (`(60).toFixed(0)` = "60"). */
+const METODY_NA_NAPIS = new Set([
+  'toString',
+  'toFixed',
+  'toLocaleString',
+  'toPrecision',
+  'padStart',
+  'padEnd',
+  'concat',
+  'trim',
+]);
+/** Metody tablicy, których wynik (elementy) trafia do JSX (`{[30, 60].map(...)}`). */
+const METODY_TABLICY = new Set(['map', 'flatMap', 'join', 'concat', 'slice', 'filter', 'reverse']);
+/** Zdejmuje nawiasy, `as`, `satisfies`, `<T>x` i `!` (publiczne API TS nie ma skipOuterExpressions). */
+function zdejmij(e: ts.Expression): ts.Expression {
+  let x = e;
+  while (
+    ts.isParenthesizedExpression(x) ||
+    ts.isAsExpression(x) ||
+    ts.isSatisfiesExpression(x) ||
+    ts.isTypeAssertionExpression(x) ||
+    ts.isNonNullExpression(x)
+  )
+    x = x.expression;
+  return x;
+}
+const napisowy = (e: ts.Expression): boolean => {
+  const x = zdejmij(e);
+  return (
+    ts.isStringLiteral(x) || ts.isNoSubstitutionTemplateLiteral(x) || ts.isTemplateExpression(x)
+  );
+};
+const wywolanieMetody = (p: ts.Node, nazwy: Set<string>, odbiorca: ts.Node) =>
+  ts.isPropertyAccessExpression(p) &&
+  p.expression === odbiorca &&
+  nazwy.has(p.name.text) &&
+  ts.isCallExpression(p.parent) &&
+  p.parent.expression === p;
+
+type Cel = { gdzie: 'dziecko' } | { gdzie: 'atrybut'; nazwa: string };
+
 /**
  * MIX-2585 r2 (K4, mutanty D5/D7 weryfikatora): literał wstawiony wprost jako dziecko JSX
  * (`{360}`, `{'Audyt'}`, także w `( )`, gałęzi `? :` i prawej stronie `&& || ??`) jest treścią
  * widoczną dla użytkownika, nawet bez litery i diakrytyku.
+ * MIX-2733 (A1–A6 weryfikatora MIX-2585): także pod `-`/`+` jednoargumentowym, `as`,
+ * `satisfies`, `!`, w `${}` szablonu, w konkatenacji z napisem, w `String()`/`Number()`,
+ * jako odbiorca `.toString()`/`.toFixed()`… i jako element tablicy pod `.map()`/`.join()`.
+ * Zwraca miejsce, do którego trafia wartość: dziecko JSX, atrybut (nazwa) albo nic.
  */
-function dzieckoJsx(n: ts.Node): boolean {
+function celLiteralu(n: ts.Node): Cel | null {
   let c: ts.Node = n;
-  for (let p = n.parent; p; c = p, p = p.parent) {
-    if (ts.isParenthesizedExpression(p)) continue;
-    if (ts.isConditionalExpression(p) && p.condition !== c) continue;
-    if (
+  let p: ts.Node | undefined = n.parent;
+  const wyzej = (nowe: ts.Node) => {
+    c = nowe;
+    p = nowe.parent;
+  };
+  while (p) {
+    const operatorPrawy =
       ts.isBinaryExpression(p) &&
       p.right === c &&
       [
         ts.SyntaxKind.AmpersandAmpersandToken,
         ts.SyntaxKind.BarBarToken,
         ts.SyntaxKind.QuestionQuestionToken,
-      ].includes(p.operatorToken.kind)
-    )
+      ].includes(p.operatorToken.kind);
+    // A5: {60 + ''}, {'' + 60}, {60 + ' s'} — konkatenacja z napisem (nie arytmetyka n + 1).
+    const konkatenacja =
+      ts.isBinaryExpression(p) &&
+      p.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+      (napisowy(p.left) || napisowy(p.right));
+    if (
+      ts.isParenthesizedExpression(p) ||
+      (ts.isConditionalExpression(p) && p.condition !== c) ||
+      operatorPrawy ||
+      konkatenacja ||
+      // A1: {-60}, {+60}
+      (ts.isPrefixUnaryExpression(p) &&
+        [ts.SyntaxKind.MinusToken, ts.SyntaxKind.PlusToken].includes(p.operator)) ||
+      // A6: {60 as number}, {60 satisfies number}, {<number>60}, {x!}
+      ts.isAsExpression(p) ||
+      ts.isSatisfiesExpression(p) ||
+      ts.isTypeAssertionExpression(p) ||
+      ts.isNonNullExpression(p) ||
+      // A2: {String(60)}, {Number('60')}
+      (ts.isCallExpression(p) &&
+        p.arguments.some((a) => a === c) &&
+        ts.isIdentifier(p.expression) &&
+        ['String', 'Number'].includes(p.expression.text))
+    ) {
+      wyzej(p);
       continue;
-    return ts.isJsxExpression(p) && (ts.isJsxElement(p.parent) || ts.isJsxFragment(p.parent));
+    }
+    // A4: {`${60} s`}
+    if (ts.isTemplateSpan(p) && p.expression === c) {
+      wyzej(p.parent);
+      continue;
+    }
+    // (60).toFixed(0), '60'.padStart(3)
+    if (wywolanieMetody(p, METODY_NA_NAPIS, c)) {
+      wyzej(p.parent);
+      continue;
+    }
+    // A3: {[30, 60].map((n) => <span key={n}>{n}</span>)}, {[30, 60].join(' / ')}, {[30, 60]}
+    if (ts.isArrayLiteralExpression(p)) {
+      if (wywolanieMetody(p.parent, METODY_TABLICY, p)) wyzej(p.parent.parent);
+      else wyzej(p);
+      continue;
+    }
+    if (ts.isJsxExpression(p)) {
+      if (ts.isJsxElement(p.parent) || ts.isJsxFragment(p.parent)) return { gdzie: 'dziecko' };
+      if (ts.isJsxAttribute(p.parent)) return { gdzie: 'atrybut', nazwa: p.parent.name.getText() };
+    }
+    return null;
   }
-  return false;
+  return null;
+}
+const dzieckoJsx = (n: ts.Node) => celLiteralu(n)?.gdzie === 'dziecko';
+/** A7/A8 i `title={60}`: wartość trafia do atrybutu czytanego przez człowieka. */
+const wAtrybucieTresci = (n: ts.Node) => {
+  const cel = celLiteralu(n);
+  return cel?.gdzie === 'atrybut' && ATRYBUTY_TRESCI.has(cel.nazwa);
+};
+
+/** Literał z treścią (cyfra albo litera), także po zdjęciu `-`, `as`, nawiasów i w tablicy. */
+function literalTresci(e: ts.Expression | undefined): string | null {
+  if (!e) return null;
+  const x = zdejmij(e);
+  if (ts.isNumericLiteral(x) || ts.isBigIntLiteral(x)) return x.text;
+  if (ts.isPrefixUnaryExpression(x) && ts.isNumericLiteral(zdejmij(x.operand))) return x.getText();
+  if (
+    (ts.isStringLiteral(x) || ts.isNoSubstitutionTemplateLiteral(x)) &&
+    /[\p{L}\p{N}]/u.test(x.text)
+  )
+    return x.text;
+  if (ts.isTemplateExpression(x)) return x.getText();
+  if (ts.isArrayLiteralExpression(x)) {
+    const el = x.elements.map((y) => literalTresci(y)).filter((y): y is string => y !== null);
+    return el.length ? el.join(', ') : null;
+  }
+  return null;
+}
+
+/**
+ * MIX-2733 (A9: `const SEK = 60` + `{SEK}`): stała z literałem w TYM SAMYM pliku, użyta jako
+ * dziecko JSX albo w atrybucie treści. Zasięg: najbliższa deklaracja nazwy (parametr funkcji
+ * przesłania stałą). Stałe importowane (np. z audytTeksty.ts) nie są tu rozwiązywane: plik
+ * treści jest dozwolonym źródłem, a audytNaZywo.ts sam jest skanowany (patrz raport MIX-2733).
+ */
+function stalaZLiteralem(id: ts.Identifier): ts.VariableDeclaration | null {
+  const nazwa = id.text;
+  const wiaze = (b: ts.BindingName): boolean =>
+    ts.isIdentifier(b)
+      ? b.text === nazwa
+      : b.elements.some((e) => !ts.isOmittedExpression(e) && wiaze(e.name));
+  for (let p: ts.Node | undefined = id.parent; p; p = p.parent) {
+    if (ts.isFunctionLike(p) && p.parameters.some((q) => wiaze(q.name))) return null;
+    if (ts.isBlock(p) || ts.isSourceFile(p) || ts.isModuleBlock(p)) {
+      for (const s of p.statements) {
+        if (!ts.isVariableStatement(s)) continue;
+        for (const d of s.declarationList.declarations) {
+          if (!wiaze(d.name)) continue;
+          const stala = (s.declarationList.flags & ts.NodeFlags.Const) !== 0;
+          return stala && ts.isIdentifier(d.name) && literalTresci(d.initializer) !== null
+            ? d
+            : null;
+        }
+      }
+    }
+  }
+  return null;
 }
 
 /**
  * Wyjątki: liczby i znaki w JSX, które nie są treścią dla użytkownika (plik + tekst + powód).
  * MIX-2585 r2: pusta — w plikach ekranów nie ma takich miejsc; każdy nowy wpis wymaga powodu.
+ * MIX-2733: wpis z pustym (albo z samych spacji) `powod` niczego nie zwalnia i czerwieni test listy.
  */
-const DOZWOLONE_ZNAKI_JSX: readonly { plik: string; tekst: string; powod: string }[] = [];
-const dozwolonyZnak = (plik: string, tekst: string) =>
-  DOZWOLONE_ZNAKI_JSX.some((w) => w.plik === plik && w.tekst === tekst);
+type WyjatekZnaku = { plik: string; tekst: string; powod: string };
+const DOZWOLONE_ZNAKI_JSX: readonly WyjatekZnaku[] = [];
+const wyjatekWazny = (w: WyjatekZnaku) => w.powod.trim().length > 0;
+const dozwolonyZnak = (
+  plik: string,
+  tekst: string,
+  lista: readonly WyjatekZnaku[] = DOZWOLONE_ZNAKI_JSX,
+) => lista.some((w) => wyjatekWazny(w) && w.plik === plik && w.tekst === tekst);
 
-function literalyTresci(plik: string, kod: string): string[] {
+function literalyTresci(
+  plik: string,
+  kod: string,
+  wyjatki: readonly WyjatekZnaku[] = DOZWOLONE_ZNAKI_JSX,
+): string[] {
   const sf = ts.createSourceFile(plik, kod, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const out: string[] = [];
+  const dodaj = (t: string) => {
+    if (!dozwolonyZnak(plik, t, wyjatki)) out.push(t);
+  };
   const sprawdz = (n: ts.Node, tekst: string) => {
     if (ts.isImportDeclaration(n.parent) || ts.isExportDeclaration(n.parent)) return;
     if (ts.isExternalModuleReference(n.parent)) return;
@@ -133,26 +294,38 @@ function literalyTresci(plik: string, kod: string): string[] {
     const nazwa = a ? a.name.getText(sf) : '';
     if (a && (ATRYBUTY_TECHNICZNE.has(nazwa) || nazwa.startsWith('data-'))) return;
     if (DOZWOLONE_ARIA.includes(tekst)) return;
-    if (a && ATRYBUTY_TRESCI.has(nazwa) && /\p{L}/u.test(tekst)) out.push(tekst);
+    // MIX-2733 (A7/A8): w atrybucie treści także same cyfry (`title="60"`, `aria-label="60"`).
+    if (a && ATRYBUTY_TRESCI.has(nazwa) && /[\p{L}\p{N}]/u.test(tekst)) out.push(tekst);
     else if (DIAKRYTYKI.test(tekst) || ZDANIE.test(tekst)) out.push(tekst);
   };
   const idz = (n: ts.Node) => {
     if (ts.isJsxText(n)) {
       // MIX-2585 r2: także cyfry (`<span>60</span>`), nie tylko litery.
       const t = n.text.trim();
-      if (/[\p{L}\p{N}]/u.test(t) && !dozwolonyZnak(plik, t)) out.push(t);
+      if (/[\p{L}\p{N}]/u.test(t)) dodaj(t);
     } else if (ts.isNumericLiteral(n) || ts.isBigIntLiteral(n)) {
-      if (dzieckoJsx(n) && !dozwolonyZnak(plik, n.text)) out.push(n.text);
+      if (dzieckoJsx(n) || wAtrybucieTresci(n)) dodaj(n.text);
     } else if (
       (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) &&
       dzieckoJsx(n) &&
       /[\p{L}\p{N}]/u.test(n.text)
     ) {
-      if (!dozwolonyZnak(plik, n.text)) out.push(n.text);
+      dodaj(n.text);
     } else if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) {
       sprawdz(n, n.text);
     } else if (ts.isTemplateExpression(n)) {
-      sprawdz(n, [n.head.text, ...n.templateSpans.map((s) => s.literal.text)].join(' '));
+      const tekst = [n.head.text, ...n.templateSpans.map((s) => s.literal.text)].join(' ');
+      // MIX-2733 (A4): szablon jako dziecko JSX z cyfrą albo literą w części stałej (`${x} s`).
+      if (dzieckoJsx(n) && /[\p{L}\p{N}]/u.test(tekst)) dodaj(tekst.trim());
+      else sprawdz(n, tekst);
+    } else if (
+      ts.isIdentifier(n) &&
+      !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) &&
+      (dzieckoJsx(n) || wAtrybucieTresci(n))
+    ) {
+      // MIX-2733 (A9): stała z literałem z tego pliku wstawiona do JSX.
+      const d = stalaZLiteralem(n);
+      if (d) dodaj(`${n.text}=${literalTresci(d.initializer)}`);
     }
     ts.forEachChild(n, idz);
   };
@@ -178,6 +351,72 @@ describe('K2: widoczne treści tylko z audytTeksty.ts', () => {
   it('MIX-2585 r2: liczby i napisy techniczne (atrybuty, warunki, wywołania) nie są treścią', () => {
     const kod = `const A = () => (<div tabIndex={-1} className="py-8 md:py-10" style={{ zIndex: 20 }} data-x="1">{n > 3 ? <b>{x}</b> : null}{f(2)}{arr[0]}{' '}</div>);`;
     expect(literalyTresci('x.tsx', kod)).toEqual([]);
+  });
+
+  // MIX-2733 (uwaga 1 weryfikatora MIX-2585): formy A1–A9, które przechodziły skaner.
+  const ekran = (jsx: string, przed = '') => `${przed}\nconst A = () => (<p>${jsx}</p>);`;
+  it.each([
+    ['A1 liczba pod minusem', ekran('{-60}'), ['60']],
+    ['A1 liczba pod plusem', ekran('{+60}'), ['60']],
+    ['A2 String()', ekran('{String(60)}'), ['60']],
+    ['A2 Number()', ekran(`{Number('60')}`), ['60']],
+    ['A2 .toFixed() na literale', ekran('{(60).toFixed(0)}'), ['60']],
+    [
+      'A3 .map po tablicy liczb',
+      ekran('{[30, 60].map((n) => <span key={n}>{n}</span>)}'),
+      ['30', '60'],
+    ],
+    ['A3 .join po tablicy liczb', ekran(`{[30, 60].join(' / ')}`), ['30', '60']],
+    ['A3 tablica wprost', ekran('{[30, 60]}'), ['30', '60']],
+    ['A4 szablon z ${}', ekran('{`${60} s`}'), ['s', '60']],
+    ['A4 szablon z samą liczbą w ${}', ekran('{`${60}`}'), ['60']],
+    ['A5 konkatenacja z pustym napisem', ekran(`{60 + ''}`), ['60']],
+    ['A5 napis + liczba', ekran(`{'' + 60}`), ['60']],
+    ['A6 as', ekran('{60 as number}'), ['60']],
+    ['A6 satisfies', ekran('{60 satisfies number}'), ['60']],
+    ['A7 title', ekran('<i title="60" />'), ['60']],
+    ['A7 title w klamrach', ekran('<i title={60} />'), ['60']],
+    ['A8 aria-label', ekran('<i aria-label="60" />'), ['60']],
+    ['A8 aria-label z szablonu', ekran('<i aria-label={`${60}`} />'), ['60']],
+    ['A9 stała liczbowa poza JSX', ekran('{SEK}', 'const SEK = 60;'), ['SEK=60']],
+    ['A9 stała napisowa poza JSX', ekran('{SEK}', `const SEK = '60 s';`), ['SEK=60 s']],
+    ['A9 stała w szablonie', ekran('{`${SEK}`}', 'const SEK = 60;'), ['SEK=60']],
+    ['A9 stała w aria-label', ekran('<i aria-label={SEK} />', 'const SEK = 60;'), ['SEK=60']],
+    [
+      'A9 stała w ciele komponentu',
+      'const A = () => { const SEK = -60; return <p>{SEK}</p>; };',
+      ['SEK=-60'],
+    ],
+  ] as const)('MIX-2733: skaner łapie %s', (_n, kod, oczekiwane) => {
+    expect(literalyTresci('x.tsx', kod)).toEqual(oczekiwane);
+  });
+
+  it.each([
+    ['arytmetyka (wartość liczona, nie literał)', ekran('{i + 1}{n - 1}{n * 2}')],
+    ['dowolna funkcja (nie zamiana na napis)', ekran('{f(2)}{x.toFixed(1)}{fmt(60)}')],
+    [
+      'stała techniczna w className i style',
+      ekran('<i className={K} style={{ width: S }} />', `const K = 'text-sm'; const S = 60;`),
+    ],
+    ['parametr przesłania stałą', ekran('{[a, b].map((n) => <b key={n}>{n}</b>)}', 'const n = 5;')],
+    ['stała bez literału i let', ekran('{T}{L}', 'const T = E1.naglowek; let L = 60;')],
+    [
+      'tablica pod .join w atrybucie technicznym',
+      ekran('<i data-x={[1, 2].join()} key={[3].join()} />'),
+    ],
+    ['liczba w indeksie, warunku i props', ekran('{arr[0]}{n > 3 ? null : null}<K numer={2} />')],
+  ])('MIX-2733: bez fałszywego alarmu: %s', (_n, kod) => {
+    expect(literalyTresci('x.tsx', kod)).toEqual([]);
+  });
+
+  it('MIX-2733: DOZWOLONE_ZNAKI_JSX — niepusty powód w każdym wpisie; pusty niczego nie zwalnia', () => {
+    for (const w of DOZWOLONE_ZNAKI_JSX) expect(wyjatekWazny(w), `${w.plik} ${w.tekst}`).toBe(true);
+    const kod = ekran('<span>60</span>');
+    const z = (powod: string) => [{ plik: 'x.tsx', tekst: '60', powod }];
+    expect(literalyTresci('x.tsx', kod, z('jednostka techniczna, nie treść'))).toEqual([]);
+    expect(literalyTresci('x.tsx', kod, z(''))).toEqual(['60']);
+    expect(literalyTresci('x.tsx', kod, z('   '))).toEqual(['60']);
+    expect(wyjatekWazny({ plik: 'x.tsx', tekst: '60', powod: '' })).toBe(false);
   });
 
   it('T1–T6, T9–T16 są w pliku treści (T7, T8 usunięte, P6 = C)', () => {
