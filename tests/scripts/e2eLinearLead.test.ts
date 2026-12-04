@@ -21,6 +21,8 @@ import {
   podsumuj,
   POWOD_POMINIECIA_C,
   decyzjaPominieciaC,
+  decyzjaTrybuTestowego,
+  POWOD_TRYBU_TESTOWEGO,
   powodOdrzuceniaIdStanuF,
   przebieg,
   sprawdzAdresPreview,
@@ -956,10 +958,11 @@ describe('przebieg: kolejność i kod wyjścia', () => {
     expect(raporty).toHaveLength(1);
     expect(raporty[0]).toContain('SHA wdrożenia: abc1234');
     expect(raporty[0]).not.toMatch(/@|e2e\+/);
+    // MIX-2795: (c) pierwsze (sonda trybu testowego Turnstile), potem a, b, d, e.
     expect(a.posty).toEqual([
-      '/api/contact-submit',
-      '/api/contact-submit',
       '/api/estimation/public-quote',
+      '/api/contact-submit',
+      '/api/contact-submit',
       '/api/audit/capture-lead',
       '/api/contact-submit',
       '/api/contact-submit',
@@ -3513,5 +3516,149 @@ describe('przebieg: (c) przy ścisłym Turnstile (MIX-1556)', () => {
     expect(w.wyniki.a).toEqual({ status: 'fail', powod: 'POST: HTTP 403' });
     expect(w.wyniki.c.status).toBe('pass');
     expect(w.kod).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// MIX-2795: tryb testowy Turnstile na Preview (X-MM-Turnstile-Test: 1) = ścieżka bez LEA, kod 2
+// ---------------------------------------------------------------------------------------------
+
+describe('decyzjaTrybuTestowego (allowlista, fail-closed)', () => {
+  it('200 z nagłówkiem dokładnie "1" = test', () => {
+    expect(decyzjaTrybuTestowego({ status: 200, trybTestowy: '1' })).toEqual({ test: true });
+  });
+  it.each([
+    ['brak nagłówka', { status: 200, trybTestowy: null }],
+    ['nagłówek "0"', { status: 200, trybTestowy: '0' }],
+    ['nagłówek "1 " (spacja)', { status: 200, trybTestowy: '1 ' }],
+    ['nagłówek "true"', { status: 200, trybTestowy: 'true' }],
+    ['nagłówek liczbą 1', { status: 200, trybTestowy: 1 }],
+    ['503 z nagłówkiem', { status: 503, trybTestowy: '1' }],
+    ['błąd sieci z nagłówkiem', { blad: 'timeout', status: 200, trybTestowy: '1' }],
+    ['null', null],
+    ['nie-obiekt', 'x'],
+  ])('%s = nie test', (_n, o) => {
+    expect(decyzjaTrybuTestowego(o as never)).toEqual({ test: false });
+  });
+});
+
+describe('przebieg: tryb testowy Turnstile na Preview (MIX-2795)', () => {
+  const ENV = { E2E_BEZ_RESEND: '1' };
+  // Serwer w trybie testowym: odpowiedź jak zwykle + nagłówek, ZERO zadań w LEA (MIX-1934).
+  const testowa = (obj: unknown) =>
+    new Response(JSON.stringify(obj), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'X-MM-Turnstile-Test': '1' },
+    });
+  const QUOTE_TEST = {
+    '/api/estimation/public-quote': () =>
+      testowa({ priceRange: { min: 5000, max: 9000 }, currency: 'PLN', status: 'ok' }),
+  };
+
+  it('gałąź testowa: (c) z nagłówkiem i bez zadania → kod 2, linia powodu, 1 POST, 0 zadań, reszta skip z powodem', async () => {
+    const { ctx, a, logi, raporty } = kontekst({ nadpiszPost: QUOTE_TEST }, ENV, STAN_F_OK);
+    const przed = a.zadania.length;
+    const w = await biegnij(ctx);
+    expect(w.kod).toBe(2);
+    expect(w.wyniki.c.status).toBe('test');
+    expect(w.wyniki.c.powod).toBe(`${POWOD_TRYBU_TESTOWEGO}; 0 nowych zadań w LEA po 60 s`);
+    for (const p of ['a', 'b', 'd', 'e', 'f'])
+      expect(w.wyniki[p]).toEqual({
+        status: 'skip',
+        powod: `nie uruchomiony: ${POWOD_TRYBU_TESTOWEGO}`,
+      });
+    expect(w.wyniki.g.status).toBe('pass');
+    expect(w.linia).toBe(
+      `1/7, ODMOWA: ${POWOD_TRYBU_TESTOWEGO}; wykryto w: c (a=skip b=skip c=test d=skip e=skip f=skip g=pass)`,
+    );
+    expect(a.posty).toEqual(['/api/estimation/public-quote']);
+    expect(a.zadania).toHaveLength(przed);
+    expect(logi.join('\n')).toContain(`(c) test ${POWOD_TRYBU_TESTOWEGO}`);
+    expect(raporty).toHaveLength(1);
+    expect(raporty[0]).toContain('ODMOWA: Preview w trybie testowym Turnstile');
+    expect(raporty[0]).toContain('(kod 2)');
+  });
+
+  it('gałąź testowa łamana przez serwer: nagłówek, a zadanie w LEA powstało → (c) fail, kod 1, zadanie sprzątnięte', async () => {
+    const { ctx, a } = kontekst(
+      {
+        nadpiszPost: {
+          '/api/estimation/public-quote': (dodaj) => {
+            dodaj('example.com', 'kalkulator: 5 000–9 000 zł', ['kalkulator', 'test']);
+            return testowa({ status: 'ok' });
+          },
+        },
+      },
+      ENV,
+      STAN_F_OK,
+    );
+    const w = await biegnij(ctx);
+    expect(w.kod).toBe(1);
+    expect(w.wyniki.c.status).toBe('fail');
+    expect(w.wyniki.c.powod).toBe(
+      'tryb testowy Turnstile (X-MM-Turnstile-Test: 1), a w LEA powstało zadań: 1',
+    );
+    expect(a.posty).toEqual(['/api/estimation/public-quote']);
+    const kalk = a.zadania.find((z) => z.tytul.includes('kalkulator'))!;
+    expect(kalk.stan).toBe('Canceled');
+  });
+
+  it('gałąź zwykła (bliźniak): ta sama odpowiedź BEZ nagłówka → (c) szuka zadania jak dotąd, 7/7, kod 0', async () => {
+    const { ctx, a } = kontekst({}, ENV, STAN_F_OK);
+    const w = await biegnij(ctx);
+    expect(w.kod).toBe(0);
+    expect(w.wyniki.c.status).toBe('pass');
+    expect(ctx.trybTestowy).toBeUndefined();
+    expect(a.posty[0]).toBe('/api/estimation/public-quote');
+    expect(a.posty).toHaveLength(6);
+  });
+
+  it('nagłówek z wartością inną niż "1" → zwykła ścieżka: brak zadania = (c) fail, nie kod 2', async () => {
+    const { ctx } = kontekst(
+      {
+        nadpiszPost: {
+          '/api/estimation/public-quote': () =>
+            new Response(JSON.stringify({ status: 'ok' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json', 'X-MM-Turnstile-Test': '0' },
+            }),
+        },
+      },
+      ENV,
+      STAN_F_OK,
+    );
+    const w = await biegnij(ctx);
+    expect(w.wyniki.c).toMatchObject({ status: 'fail', powod: 'brak zadania w limicie czasu' });
+    expect(w.kod).toBe(1);
+  });
+
+  it('nagłówek dopiero na (d) (c bez nagłówka) → (d) test, (e) i (f) skip, kod 2', async () => {
+    const { ctx, a } = kontekst(
+      { nadpiszPost: { '/api/audit/capture-lead': () => testowa({ status: 'success', id: 'x' }) } },
+      ENV,
+      STAN_F_OK,
+    );
+    const w = await biegnij(ctx);
+    expect(w.wyniki.c.status).toBe('pass');
+    expect(w.wyniki.d.status).toBe('test');
+    expect(w.wyniki.e.status).toBe('skip');
+    expect(w.wyniki.f.status).toBe('skip');
+    expect(w.kod).toBe(2);
+    expect(a.posty.filter((p) => p === '/api/audit/capture-lead')).toHaveLength(1);
+  });
+
+  it('podsumuj: porażka ma pierwszeństwo przed trybem testowym (kod 1), sam test = kod 2', () => {
+    const baza = {
+      a: { status: 'skip', powod: 'x' },
+      b: { status: 'skip', powod: 'x' },
+      c: { status: 'test', powod: 'p' },
+      d: { status: 'skip', powod: 'x' },
+      e: { status: 'skip', powod: 'x' },
+      f: { status: 'skip', powod: 'x' },
+      g: { status: 'pass' },
+    };
+    expect(podsumuj(baza).kod).toBe(2);
+    expect(podsumuj({ ...baza, g: { status: 'fail', powod: 'y' } }).kod).toBe(1);
+    expect(podsumuj({ ...baza, a: { status: 'brak' } }).kod).toBe(2);
   });
 });
