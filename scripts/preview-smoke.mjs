@@ -73,7 +73,7 @@ export function sprawdzAdres(url) {
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Znacznik strony: <link rel="canonical" href="https://mixturemarketing.pl<trasa>"> i <title> ze znacznikiem trasy. */
-export function sprawdzZnacznik(html, trasa) {
+export function sprawdzZnacznik(html, trasa, mapa = ZNACZNIKI_TYTULU) {
   const kanon = `${KANON}${trasa}`;
   const linki = String(html).match(/<link\b[^>]*>/gi) ?? [];
   const maKanon = linki.some(
@@ -82,7 +82,8 @@ export function sprawdzZnacznik(html, trasa) {
       new RegExp(`\\bhref\\s*=\\s*["']${escRe(kanon)}["']`).test(l),
   );
   if (!maKanon) return { ok: false, powod: `brak znacznika: canonical ${kanon}` };
-  const znaczniki = Object.hasOwn(ZNACZNIKI_TYTULU, trasa) ? ZNACZNIKI_TYTULU[trasa] : [];
+  // Tylko własne klucze mapy (klucz z prototypu = brak znacznika); `mapa` wstrzykiwana w testach.
+  const znaczniki = mapa && Object.hasOwn(mapa, trasa) ? mapa[trasa] : [];
   if (
     !Array.isArray(znaczniki) ||
     znaczniki.length === 0 ||

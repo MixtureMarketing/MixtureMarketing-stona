@@ -288,6 +288,34 @@ describe('preview-smoke: znacznik', () => {
     const proto = `<title>x</title><link rel="canonical" href="https://mixturemarketing.pl/toString">`;
     expect(sprawdzZnacznik(proto, '/toString').ok).toBe(false);
   });
+  it('MIX-2784: pusty, krótki albo nie-tekstowy znacznik w mapie = CZERWONY', () => {
+    const html = `<title>Polityka Prywatności</title><link rel="canonical" href="https://mixturemarketing.pl/x/">`;
+    const spr = sprawdzZnacznik as unknown as (
+      h: string,
+      t: string,
+      m: unknown,
+    ) => { ok: boolean; powod?: string };
+    const powod = 'brak znacznika tytułu dla trasy /x/';
+    expect(spr(html, '/x/', { '/x/': [''] })).toEqual({ ok: false, powod });
+    expect(spr(html, '/x/', { '/x/': ['Poli'] })).toEqual({ ok: false, powod });
+    expect(spr(html, '/x/', { '/x/': ['Polityka Prywatności', ''] })).toEqual({ ok: false, powod });
+    expect(spr(html, '/x/', { '/x/': 'Polityka Prywatności' })).toEqual({ ok: false, powod });
+    expect(spr(html, '/x/', { '/x/': [] })).toEqual({ ok: false, powod });
+    expect(spr(html, '/x/', { '/x/': ['Polityka Prywatności'] })).toEqual({ ok: true });
+  });
+  it('MIX-2784: klucz z prototypu mapy nie jest znacznikiem', () => {
+    const html = `<title>Polityka Prywatności</title><link rel="canonical" href="https://mixturemarketing.pl/x/">`;
+    const spr = sprawdzZnacznik as unknown as (
+      h: string,
+      t: string,
+      m: unknown,
+    ) => { ok: boolean; powod?: string };
+    const mapa = Object.create({ '/x/': ['Polityka Prywatności'] });
+    expect(spr(html, '/x/', mapa)).toEqual({
+      ok: false,
+      powod: 'brak znacznika tytułu dla trasy /x/',
+    });
+  });
   it('kolejność atrybutów i apostrofy bez znaczenia', () => {
     const html = `<title>Kalkulator wyceny | Mixture Marketing</title><link href='https://mixturemarketing.pl/wycena/' rel='canonical'>`;
     expect(sprawdzZnacznik(html, '/wycena/').ok).toBe(true);
