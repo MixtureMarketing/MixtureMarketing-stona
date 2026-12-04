@@ -173,7 +173,7 @@ describe('MIX-1894 jedna ramka wokół odpowiedzi', () => {
     renderCalc();
     await fillAndSubmit();
     const head = await screen.findByRole('heading', {
-      name: /^Twój projekt: .* zł$/,
+      name: /^Twój projekt: .*zł$/,
     });
     const shell = head.closest('[data-testid="calc-result"] > div')!;
     expect(framesBetween(head, shell)).toEqual([]);

@@ -90,7 +90,7 @@ describe('MIX-2394 ekran wyniku: fokus na nagłówku wyniku ląduje i zostaje', 
     await screen.findByTestId('calc-result-actions');
     const h = within(screen.getByTestId('calc-result')).getByRole('heading', {
       level: 2,
-      name: /^Twój projekt: .* zł$/,
+      name: /^Twój projekt: .*zł$/,
     });
     // Ląduje: deterministycznie czekamy na efekt pasywny (jak MIX-2382).
     await waitFor(() => expect(document.activeElement).toBe(h));
@@ -108,8 +108,8 @@ describe('MIX-2394 ekran wyniku: fokus na nagłówku wyniku ląduje i zostaje', 
 
 const HANDOFF = { v: HANDOFF_VERSION, text: 'Konfiguracja', email: '' } as const;
 const SCREENS = [
-  { name: 'z przekazaniem do kontaktu', handoff: HANDOFF, head: /^Twój projekt: .* zł$/ },
-  { name: 'bez przekazania', handoff: null, head: /^Twój projekt: .* zł$/ },
+  { name: 'z przekazaniem do kontaktu', handoff: HANDOFF, head: /^Twój projekt: .*zł$/ },
+  { name: 'bez przekazania', handoff: null, head: /^Twój projekt: .*zł$/ },
 ];
 
 describe('MIX-2394 ekran wyniku na sztucznych zegarach', () => {

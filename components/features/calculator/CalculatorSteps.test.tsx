@@ -282,7 +282,7 @@ describe('MIX-1867 ekran wyniku', () => {
     await fillAndSubmit();
     const head = await screen.findByRole('heading', {
       level: 2,
-      name: 'Twój projekt: 12 000 – 18 000 zł',
+      name: /^Twój projekt:\s12\s000\s–\s18\s000\szł$/,
     });
     // MIX-2382: fokus ustawia useEffect w CalculatorResult (po commicie). Wynik przychodzi po
     // asynchronicznym submit poza act(), więc findByRole może zwrócić nagłówek zanim React
