@@ -36,6 +36,10 @@ const BLOCKED_HOSTS = [
 // Dopasowanie po normalizacji (małe litery, zdekodowane %, zwinięte //).
 const BLOCKED_PATHS = [/^\/cdn-cgi\/zaraz(\/|$)/, /^\/cdn-cgi\/rum(\/|$)/, /\/rifd\//];
 
+// Google Ads / remarketing GA4 na domenach krajowych google.<tld> (google.pl, google.co.uk) — MIX-2512.
+const GOOGLE_HOST = /(^|\.)google\.[a-z]{2,3}(\.[a-z]{2})?$/;
+const GOOGLE_PATHS = /^\/(ads\/ga-audiences|pagead\/|ccm\/|g\/collect)/;
+
 function normalizePath(pathname) {
   let p = pathname;
   for (let i = 0; i < 3; i++) {
@@ -63,6 +67,7 @@ export function isAnalyticsUrl(rawUrl) {
   }
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
   if (BLOCKED_HOSTS.some((r) => r.test(host))) return true;
+  if (GOOGLE_HOST.test(host) && GOOGLE_PATHS.test(normalizePath(url.pathname))) return true;
   return BLOCKED_PATHS.some((r) => r.test(normalizePath(url.pathname)));
 }
 
