@@ -26,12 +26,15 @@ const SEKRET = 'sekret-testowy-abcdef';
 const ENV = { CF_ACCESS_CLIENT_ID: ID, CF_ACCESS_CLIENT_SECRET: SEKRET };
 
 // MIX-2784: prawdziwe <title> z produkcji i dist (4.12.2026); `/` i `/audyt-360/` bez marki w tytule.
+// `/` na Preview (VITE_MM_HOME_SEO=1 w ci.yml) ma inny tytuł: TYTUL_HOME_PREVIEW (dist wt-integracja).
 const TYTULY: Record<string, string> = {
   '/': 'Agencja Marketingowa Rzeszów — Web, SEO, Ads',
   '/wycena/': 'Kalkulator wyceny strony i aplikacji — Mixture Marketing',
   '/audyt-360/': 'Darmowy audyt SEO + UX strony — Mixture Audit 360™',
   '/privacy-policy/': 'Polityka Prywatności | Mixture Marketing',
 };
+const TYTUL_HOME_PREVIEW = 'Systemy dedykowane i AI | Agencja interaktywna Rzeszów';
+const ZNACZNIK_HOME = '„Agencja Marketingowa Rzeszów” albo „Agencja interaktywna Rzeszów”';
 const strona = (trasa: string, tytul = TYTULY[trasa] ?? 'Strona') =>
   `<!doctype html><html><head><title data-rh="true">${tytul}</title>` +
   `<link data-rh="true" rel="canonical" href="https://mixturemarketing.pl${trasa}"/></head>` +
@@ -111,7 +114,11 @@ describe('preview-smoke: czerwone (nigdy zielony na błędzie)', () => {
     const body = strona('/', 'Inna strona');
     const r = await bieg({ '/': { status: 200, body } });
     expect(r.ok).toBe(false);
-    expect(czerwone(r)).toEqual(['/: brak znacznika: „Agencja Marketingowa Rzeszów” w <title>']);
+    expect(czerwone(r)).toEqual([`/: brak znacznika: ${ZNACZNIK_HOME} w <title>`]);
+  });
+  it('MIX-2784: tytuł `/` z Preview (VITE_MM_HOME_SEO=1) = ZIELONY', async () => {
+    const r = await bieg({ '/': { status: 200, body: strona('/', TYTUL_HOME_PREVIEW) } });
+    expect(r.ok).toBe(true);
   });
   it('MIX-2784: prawdziwe tytuły `/` i `/audyt-360/` (bez marki) = ZIELONY', async () => {
     const r = await bieg();
@@ -125,7 +132,7 @@ describe('preview-smoke: czerwone (nigdy zielony na błędzie)', () => {
     });
     expect(r.ok).toBe(false);
     expect(czerwone(r)).toEqual([
-      '/: brak znacznika: „Agencja Marketingowa Rzeszów” w <title>',
+      `/: brak znacznika: ${ZNACZNIK_HOME} w <title>`,
       '/audyt-360/: brak znacznika: „Audit 360” w <title>',
     ]);
   });
@@ -256,11 +263,20 @@ describe('preview-smoke: adres (dane Access tylko do domeny projektu Pages)', ()
 describe('preview-smoke: znacznik', () => {
   it('MIX-2784: każda trasa ma niepusty, niegeneryczny znacznik tylko w swoim tytule', () => {
     expect(Object.keys(ZNACZNIKI_TYTULU).sort()).toEqual([...TRASY].sort());
+    const wszystkie = { ...TYTULY, '/#preview': TYTUL_HOME_PREVIEW };
+    const trasaTytulu = (k: string) => k.replace('#preview', '');
     for (const t of TRASY) {
-      const z = (ZNACZNIKI_TYTULU as Record<string, string>)[t];
-      expect(z.trim().length).toBeGreaterThanOrEqual(5);
-      expect(z).not.toBe('Mixture Marketing');
-      for (const u of TRASY) expect(TYTULY[u].includes(z)).toBe(u === t);
+      const lista = (ZNACZNIKI_TYTULU as Record<string, readonly string[]>)[t];
+      expect(lista.length).toBeGreaterThan(0);
+      for (const z of lista) {
+        expect(z.trim().length).toBeGreaterThanOrEqual(5);
+        expect(z).not.toBe('Mixture Marketing');
+        for (const [k, tytul] of Object.entries(wszystkie))
+          if (trasaTytulu(k) !== t) expect(tytul.includes(z)).toBe(false);
+      }
+      // każdy prawdziwy tytuł trasy (produkcja, a dla `/` także Preview) ma co najmniej jeden znacznik
+      for (const [k, tytul] of Object.entries(wszystkie))
+        if (trasaTytulu(k) === t) expect(lista.some((z) => tytul.includes(z))).toBe(true);
     }
   });
   it('MIX-2784: trasa spoza mapy znaczników = CZERWONY (fail-closed)', () => {

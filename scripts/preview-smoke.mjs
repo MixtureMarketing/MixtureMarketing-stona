@@ -28,15 +28,16 @@ export const LIMIT_ZAPYTANIA_MS = 20000;
 /** Trasy z routes.js; znacznik strony = canonical tej trasy + znacznik tytułu tej trasy w <title>. */
 export const TRASY = ['/', '/wycena/', '/audyt-360/', '/privacy-policy/'];
 /**
- * MIX-2784: znacznik tytułu per trasa, z prawdziwych <title> w dist i na produkcji (marka nie jest
+ * MIX-2784: znaczniki tytułu per trasa, z prawdziwych <title> w dist i na produkcji (marka nie jest
  * w każdym tytule: fitTitle w Seo.tsx pomija sufiks „| Mixture Marketing” przy długich tytułach).
- * Każdy znacznik występuje tylko w tytule swojej trasy; trasa bez znacznika = CZERWONY.
+ * `/` ma dwa warianty: produkcja (HOME_SEO_BASE) i Preview z VITE_MM_HOME_SEO=1 (HOME_SEO, ci.yml).
+ * Wystarczy jeden znacznik z listy; każdy występuje tylko w tytule swojej trasy; trasa bez listy = CZERWONY.
  */
 export const ZNACZNIKI_TYTULU = Object.freeze({
-  '/': 'Agencja Marketingowa Rzeszów',
-  '/wycena/': 'Kalkulator wyceny',
-  '/audyt-360/': 'Audit 360',
-  '/privacy-policy/': 'Polityka Prywatności',
+  '/': Object.freeze(['Agencja Marketingowa Rzeszów', 'Agencja interaktywna Rzeszów']),
+  '/wycena/': Object.freeze(['Kalkulator wyceny']),
+  '/audyt-360/': Object.freeze(['Audit 360']),
+  '/privacy-policy/': Object.freeze(['Polityka Prywatności']),
 });
 export const API = {
   sciezka: '/api/contact-submit',
@@ -81,12 +82,16 @@ export function sprawdzZnacznik(html, trasa) {
       new RegExp(`\\bhref\\s*=\\s*["']${escRe(kanon)}["']`).test(l),
   );
   if (!maKanon) return { ok: false, powod: `brak znacznika: canonical ${kanon}` };
-  const znacznik = Object.hasOwn(ZNACZNIKI_TYTULU, trasa) ? ZNACZNIKI_TYTULU[trasa] : '';
-  if (typeof znacznik !== 'string' || znacznik.trim().length < 5)
+  const znaczniki = Object.hasOwn(ZNACZNIKI_TYTULU, trasa) ? ZNACZNIKI_TYTULU[trasa] : [];
+  if (
+    !Array.isArray(znaczniki) ||
+    znaczniki.length === 0 ||
+    !znaczniki.every((z) => typeof z === 'string' && z.trim().length >= 5)
+  )
     return { ok: false, powod: `brak znacznika tytułu dla trasy ${trasa}` };
   const t = String(html).match(/<title\b[^>]*>([^<]*)<\/title>/i);
-  if (!t || !t[1].includes(znacznik))
-    return { ok: false, powod: `brak znacznika: „${znacznik}” w <title>` };
+  if (!t || !znaczniki.some((z) => t[1].includes(z)))
+    return { ok: false, powod: `brak znacznika: „${znaczniki.join('” albo „')}” w <title>` };
   return { ok: true };
 }
 
