@@ -18,7 +18,21 @@ const pln = (n: number) => new Intl.NumberFormat('pl-PL').format(Math.round(n));
 export const COOKIE_BAND_PX = 72;
 const DESKTOP_MQ = '(min-width: 1024px)';
 
-const LivePriceBar: React.FC<{ state: LivePriceState }> = ({ state }) => {
+/** Klasy paska bez wariantu (MIX-1412/MIX-1937): bez zmian. */
+const BAR_DEFAULT =
+  'sticky bottom-0 z-40 -mx-6 md:-mx-10 border-t border-white/15 bg-deep-dark/95 px-4 pt-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] text-white shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.5)] backdrop-blur-md lg:fixed lg:mx-0 lg:bottom-auto lg:right-6 lg:top-28 lg:w-64 lg:rounded-2xl lg:border lg:p-5';
+
+/**
+ * MIX-2793: położenie paska w wariantach wyglądu (`?wariant=`). `default` = dzisiejsze klasy;
+ * `mobile` (wariant A) = ten sam pasek, ukryty od lg (cenę pokazuje prawa kolumna); `inline`
+ * (wariant C) = jedna linia sticky u dołu karty na każdej szerokości, bez `lg:fixed`.
+ */
+export type LivePriceBarLayout = 'default' | 'mobile' | 'inline';
+
+const LivePriceBar: React.FC<{ state: LivePriceState; layout?: LivePriceBarLayout }> = ({
+  state,
+  layout = 'default',
+}) => {
   const { status, priceRange } = state;
   const visible = status !== 'idle';
   const barRef = useRef<HTMLDivElement>(null);
@@ -67,6 +81,45 @@ const LivePriceBar: React.FC<{ state: LivePriceState }> = ({ state }) => {
   if (!visible) return null;
 
   const problem = status === 'rateLimited' || status === 'error' || status === 'captcha';
+  const problemText =
+    status === 'captcha'
+      ? CAPTCHA_START_ERROR
+      : previewMessage(status === 'rateLimited' ? 429 : 500);
+
+  if (layout === 'inline') {
+    return (
+      <div
+        ref={barRef}
+        data-testid="live-price-bar"
+        data-layout="inline"
+        role="status"
+        aria-live="polite"
+        aria-busy={status === 'loading'}
+        className="sticky bottom-0 z-40 -mx-6 md:-mx-10 border-t border-white/15 bg-[#0d1529] px-4 pt-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] text-white shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.5)] sm:px-6 md:px-10"
+      >
+        <p className="flex flex-wrap items-baseline gap-x-2 text-base">
+          <span className="text-xs font-extrabold uppercase tracking-wider text-primary">
+            Twój projekt
+          </span>
+          <span aria-hidden="true" className="text-white/75">
+            ·
+          </span>
+          {priceRange ? (
+            <span
+              className={`font-extrabold transition-opacity ${
+                status === 'loading' || problem ? 'opacity-75' : ''
+              }`}
+            >
+              {pln(priceRange.min)}&nbsp;–&nbsp;{pln(priceRange.max)}&nbsp;zł
+            </span>
+          ) : (
+            status === 'loading' && <span className="text-white/90">Liczę…</span>
+          )}
+        </p>
+        {problem && <p className="mt-1 text-sm text-white/90">{problemText}</p>}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -75,7 +128,7 @@ const LivePriceBar: React.FC<{ state: LivePriceState }> = ({ state }) => {
       role="status"
       aria-live="polite"
       aria-busy={status === 'loading'}
-      className="sticky bottom-0 z-40 -mx-6 md:-mx-10 border-t border-white/15 bg-deep-dark/95 px-4 pt-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] text-white shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.5)] backdrop-blur-md lg:fixed lg:mx-0 lg:bottom-auto lg:right-6 lg:top-28 lg:w-64 lg:rounded-2xl lg:border lg:p-5"
+      className={layout === 'mobile' ? `${BAR_DEFAULT} lg:hidden` : BAR_DEFAULT}
     >
       <p className="text-xs uppercase tracking-wider text-primary/80">Twój projekt</p>
       {priceRange && (
@@ -88,13 +141,7 @@ const LivePriceBar: React.FC<{ state: LivePriceState }> = ({ state }) => {
         </p>
       )}
       {!priceRange && status === 'loading' && <p className="text-base text-gray-300">Liczę…</p>}
-      {problem && (
-        <p className="mt-1 text-sm text-gray-300">
-          {status === 'captcha'
-            ? CAPTCHA_START_ERROR
-            : previewMessage(status === 'rateLimited' ? 429 : 500)}
-        </p>
-      )}
+      {problem && <p className="mt-1 text-sm text-gray-300">{problemText}</p>}
       {!problem && priceRange && (
         <p className="mt-1 text-xs text-gray-400">
           Orientacyjne widełki, zmieniają się z Twoimi odpowiedziami.
