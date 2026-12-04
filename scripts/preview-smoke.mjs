@@ -6,7 +6,7 @@
 //     node scripts/preview-smoke.mjs --url https://dev.mixturemarketing-stona.pages.dev [--limit-s 100] [--raport plik.json]
 //
 // Sprawdza każdą trasę z TRASY: HTTP 200 (bez podążania za przekierowaniem), znacznik strony
-// (canonical tej trasy i „Mixture Marketing” w <title>), oraz żywe Pages Functions
+// (canonical tej trasy i znacznik tytułu tej trasy z ZNACZNIKI_TYTULU w <title>), oraz żywe Pages Functions
 // (GET /api/contact-submit bez akcji = 400 JSON „Nieobsługiwana akcja”; osobnego /api/health nie ma).
 // Fail-closed: każdy błąd (sieć, limit czasu, 403/302 Access, 5xx, brak znacznika, zły adres,
 // brak danych Access) = rc 1 i linie `smoke: CZERWONY …`. rc 0 wyłącznie, gdy WSZYSTKIE kontrole są OK.
@@ -25,8 +25,19 @@ export const LIMIT_S_DOMYSLNY = 100;
 export const LIMIT_S_MAX = 115; // całość < 2 min (K2)
 export const LIMIT_ZAPYTANIA_MS = 20000;
 
-/** Trasy z routes.js; znacznik strony = canonical tej trasy + marka w <title>. */
+/** Trasy z routes.js; znacznik strony = canonical tej trasy + znacznik tytułu tej trasy w <title>. */
 export const TRASY = ['/', '/wycena/', '/audyt-360/', '/privacy-policy/'];
+/**
+ * MIX-2784: znacznik tytułu per trasa, z prawdziwych <title> w dist i na produkcji (marka nie jest
+ * w każdym tytule: fitTitle w Seo.tsx pomija sufiks „| Mixture Marketing” przy długich tytułach).
+ * Każdy znacznik występuje tylko w tytule swojej trasy; trasa bez znacznika = CZERWONY.
+ */
+export const ZNACZNIKI_TYTULU = Object.freeze({
+  '/': 'Agencja Marketingowa Rzeszów',
+  '/wycena/': 'Kalkulator wyceny',
+  '/audyt-360/': 'Audit 360',
+  '/privacy-policy/': 'Polityka Prywatności',
+});
 export const API = {
   sciezka: '/api/contact-submit',
   status: 400,
@@ -60,7 +71,7 @@ export function sprawdzAdres(url) {
 
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Znacznik strony: <link rel="canonical" href="https://mixturemarketing.pl<trasa>"> i <title> z marką. */
+/** Znacznik strony: <link rel="canonical" href="https://mixturemarketing.pl<trasa>"> i <title> ze znacznikiem trasy. */
 export function sprawdzZnacznik(html, trasa) {
   const kanon = `${KANON}${trasa}`;
   const linki = String(html).match(/<link\b[^>]*>/gi) ?? [];
@@ -70,9 +81,12 @@ export function sprawdzZnacznik(html, trasa) {
       new RegExp(`\\bhref\\s*=\\s*["']${escRe(kanon)}["']`).test(l),
   );
   if (!maKanon) return { ok: false, powod: `brak znacznika: canonical ${kanon}` };
+  const znacznik = Object.hasOwn(ZNACZNIKI_TYTULU, trasa) ? ZNACZNIKI_TYTULU[trasa] : '';
+  if (typeof znacznik !== 'string' || znacznik.trim().length < 5)
+    return { ok: false, powod: `brak znacznika tytułu dla trasy ${trasa}` };
   const t = String(html).match(/<title\b[^>]*>([^<]*)<\/title>/i);
-  if (!t || !t[1].includes('Mixture Marketing'))
-    return { ok: false, powod: 'brak znacznika: „Mixture Marketing” w <title>' };
+  if (!t || !t[1].includes(znacznik))
+    return { ok: false, powod: `brak znacznika: „${znacznik}” w <title>` };
   return { ok: true };
 }
 

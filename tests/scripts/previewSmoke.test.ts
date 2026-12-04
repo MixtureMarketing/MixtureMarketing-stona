@@ -11,7 +11,7 @@ type Wynik = {
   ms: number;
   wyniki: { nazwa: string; ok: boolean; powod?: string; ms: number }[];
 };
-const { API, TRASY, sprawdzAdres, sprawdzZnacznik } = smokeMod;
+const { API, TRASY, ZNACZNIKI_TYTULU, sprawdzAdres, sprawdzZnacznik } = smokeMod;
 const testDymny = smokeMod.testDymny as unknown as (o: Record<string, unknown>) => Promise<Wynik>;
 const parsujArgi = smokeMod.parsujArgi as unknown as (a: string[]) => {
   blad?: string;
@@ -25,8 +25,15 @@ const ID = 'id-testowe-1234.access';
 const SEKRET = 'sekret-testowy-abcdef';
 const ENV = { CF_ACCESS_CLIENT_ID: ID, CF_ACCESS_CLIENT_SECRET: SEKRET };
 
-const strona = (trasa: string) =>
-  `<!doctype html><html><head><title data-rh="true">Strona — Mixture Marketing</title>` +
+// MIX-2784: prawdziwe <title> z produkcji i dist (4.12.2026); `/` i `/audyt-360/` bez marki w tytule.
+const TYTULY: Record<string, string> = {
+  '/': 'Agencja Marketingowa Rzeszów — Web, SEO, Ads',
+  '/wycena/': 'Kalkulator wyceny strony i aplikacji — Mixture Marketing',
+  '/audyt-360/': 'Darmowy audyt SEO + UX strony — Mixture Audit 360™',
+  '/privacy-policy/': 'Polityka Prywatności | Mixture Marketing',
+};
+const strona = (trasa: string, tytul = TYTULY[trasa] ?? 'Strona') =>
+  `<!doctype html><html><head><title data-rh="true">${tytul}</title>` +
   `<link data-rh="true" rel="canonical" href="https://mixturemarketing.pl${trasa}"/></head>` +
   `<body><div id="root">treść</div></body></html>`;
 const apiOk = () => JSON.stringify({ message: API.komunikat });
@@ -100,11 +107,34 @@ describe('preview-smoke: czerwone (nigdy zielony na błędzie)', () => {
       '/audyt-360/: brak znacznika: canonical https://mixturemarketing.pl/audyt-360/',
     ]);
   });
-  it('brak marki w <title> = CZERWONY', async () => {
-    const body = strona('/').replace('Mixture Marketing', 'Inna');
+  it('brak znacznika tytułu trasy w <title> = CZERWONY', async () => {
+    const body = strona('/', 'Inna strona');
     const r = await bieg({ '/': { status: 200, body } });
     expect(r.ok).toBe(false);
-    expect(czerwone(r)[0]).toContain('w <title>');
+    expect(czerwone(r)).toEqual(['/: brak znacznika: „Agencja Marketingowa Rzeszów” w <title>']);
+  });
+  it('MIX-2784: prawdziwe tytuły `/` i `/audyt-360/` (bez marki) = ZIELONY', async () => {
+    const r = await bieg();
+    expect(r.ok).toBe(true);
+    expect(r.wyniki.map((w) => w.nazwa)).toEqual([...TRASY, API.sciezka]);
+  });
+  it('MIX-2784: sama marka „Mixture Marketing” w <title> nie wystarcza', async () => {
+    const r = await bieg({
+      '/': { status: 200, body: strona('/', 'Strona — Mixture Marketing') },
+      '/audyt-360/': { status: 200, body: strona('/audyt-360/', 'Strona — Mixture Marketing') },
+    });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r)).toEqual([
+      '/: brak znacznika: „Agencja Marketingowa Rzeszów” w <title>',
+      '/audyt-360/: brak znacznika: „Audit 360” w <title>',
+    ]);
+  });
+  it('MIX-2784: tytuł innej trasy przy dobrym canonical = CZERWONY', async () => {
+    const r = await bieg({
+      '/audyt-360/': { status: 200, body: strona('/audyt-360/', TYTULY['/']) },
+    });
+    expect(r.ok).toBe(false);
+    expect(czerwone(r)).toEqual(['/audyt-360/: brak znacznika: „Audit 360” w <title>']);
   });
   it('Access 403 = CZERWONY', async () => {
     const r = await bieg({ '/': { status: 403, body: 'Forbidden' } });
@@ -224,8 +254,26 @@ describe('preview-smoke: adres (dane Access tylko do domeny projektu Pages)', ()
 });
 
 describe('preview-smoke: znacznik', () => {
+  it('MIX-2784: każda trasa ma niepusty, niegeneryczny znacznik tylko w swoim tytule', () => {
+    expect(Object.keys(ZNACZNIKI_TYTULU).sort()).toEqual([...TRASY].sort());
+    for (const t of TRASY) {
+      const z = (ZNACZNIKI_TYTULU as Record<string, string>)[t];
+      expect(z.trim().length).toBeGreaterThanOrEqual(5);
+      expect(z).not.toBe('Mixture Marketing');
+      for (const u of TRASY) expect(TYTULY[u].includes(z)).toBe(u === t);
+    }
+  });
+  it('MIX-2784: trasa spoza mapy znaczników = CZERWONY (fail-closed)', () => {
+    const html = `<title>Mixture Marketing</title><link rel="canonical" href="https://mixturemarketing.pl/inna/">`;
+    expect(sprawdzZnacznik(html, '/inna/')).toEqual({
+      ok: false,
+      powod: 'brak znacznika tytułu dla trasy /inna/',
+    });
+    const proto = `<title>x</title><link rel="canonical" href="https://mixturemarketing.pl/toString">`;
+    expect(sprawdzZnacznik(proto, '/toString').ok).toBe(false);
+  });
   it('kolejność atrybutów i apostrofy bez znaczenia', () => {
-    const html = `<title>X | Mixture Marketing</title><link href='https://mixturemarketing.pl/wycena/' rel='canonical'>`;
+    const html = `<title>Kalkulator wyceny | Mixture Marketing</title><link href='https://mixturemarketing.pl/wycena/' rel='canonical'>`;
     expect(sprawdzZnacznik(html, '/wycena/').ok).toBe(true);
   });
   it('canonical z prefiksem innej trasy nie wystarcza', () => {
