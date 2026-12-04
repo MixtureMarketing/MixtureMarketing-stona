@@ -6,6 +6,7 @@ import React from 'react';
 import type { PublicQuestion } from '../../../services/calculatorService';
 import { questionFieldId } from './formLogic';
 import { calcUi } from './calcUi';
+import { useCalcVariant, variantUi } from './calcVariant';
 
 interface QuestionFieldProps {
   question: PublicQuestion;
@@ -16,17 +17,34 @@ interface QuestionFieldProps {
   newUi?: boolean;
 }
 
-/** Znacznik wyboru w opcji (nowy wygląd): kółko dla jednej odpowiedzi, kwadrat dla wielu. */
-const Mark: React.FC<{ on: boolean; multi: boolean }> = ({ on, multi }) => (
+/** Znacznik wyboru w opcji (nowy wygląd): kółko dla jednej odpowiedzi, kwadrat dla wielu.
+ *  MIX-2793 `light` (wariant B, biała karta): znacznik w secondary z białym ptaszkiem. */
+const Mark: React.FC<{ on: boolean; multi: boolean; light?: boolean }> = ({
+  on,
+  multi,
+  light = false,
+}) => (
   <span
     aria-hidden="true"
     data-mark={on ? 'on' : 'off'}
     className={`flex h-5 w-5 shrink-0 items-center justify-center border-2 transition-colors ${
       multi ? 'rounded-md' : 'rounded-full'
-    } ${on ? 'border-primary bg-primary' : 'border-white/40 group-hover:border-white/70'}`}
+    } ${
+      light
+        ? on
+          ? 'border-secondary bg-secondary'
+          : 'border-gray-400 group-hover:border-secondary'
+        : on
+          ? 'border-primary bg-primary'
+          : 'border-white/40 group-hover:border-white/70'
+    }`}
   >
     {on && (
-      <svg viewBox="0 0 12 12" className="h-3 w-3 text-deep-dark" fill="none">
+      <svg
+        viewBox="0 0 12 12"
+        className={`h-3 w-3 ${light ? 'text-white' : 'text-deep-dark'}`}
+        fill="none"
+      >
         <path
           d="M2.5 6.2 5 8.5l4.5-5"
           stroke="currentColor"
@@ -47,7 +65,11 @@ const QuestionField: React.FC<QuestionFieldProps> = ({
   newUi = false,
 }) => {
   const { code, text, help_text, answer_type, options } = question;
-  const ui = calcUi(newUi);
+  // MIX-2793: wariant wyglądu (`?wariant=`); null = klasy jak dotąd.
+  const v = useCalcVariant();
+  const ui = v ? variantUi(v) : calcUi(newUi);
+  // Wariant C: opcje jako pełne wiersze w jednej kolumnie.
+  const optGrid = v === 'c' ? 'grid gap-3' : null;
   const fieldId = questionFieldId(code);
   const errId = `${fieldId}-err`;
   const helpId = `${fieldId}-help`;
@@ -60,10 +82,26 @@ const QuestionField: React.FC<QuestionFieldProps> = ({
   const invalid = error ? true : undefined;
 
   /** Treść opcji: w nowym wyglądzie znacznik wyboru + etykieta, w starym sama etykieta. */
-  const optionBody = (on: boolean, label: string, multi: boolean) =>
-    newUi ? (
+  // MIX-2793 wariant C: litera A/B/C… po lewej (tylko wizualnie, aria-hidden) zamiast znacznika.
+  const optionBody = (on: boolean, label: string, multi: boolean, i: number) =>
+    v === 'c' ? (
       <>
-        <Mark on={on} multi={multi} />
+        <span
+          aria-hidden="true"
+          data-letter=""
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-sm font-extrabold transition-colors ${
+            on
+              ? 'border-primary bg-primary text-deep-dark'
+              : 'border-white/30 text-white/90 group-hover:border-white/60'
+          }`}
+        >
+          {i < 26 ? String.fromCharCode(65 + i) : String(i + 1)}
+        </span>
+        <span className="min-w-0 flex-1">{label}</span>
+      </>
+    ) : newUi ? (
+      <>
+        <Mark on={on} multi={multi} light={v === 'b'} />
         <span className="min-w-0 flex-1">{label}</span>
       </>
     ) : (
@@ -76,7 +114,7 @@ const QuestionField: React.FC<QuestionFieldProps> = ({
         return (
           <div
             id={fieldId}
-            className={newUi ? 'grid gap-3 sm:max-w-sm sm:grid-cols-2' : 'flex gap-3'}
+            className={optGrid ?? (newUi ? 'grid gap-3 sm:max-w-sm sm:grid-cols-2' : 'flex gap-3')}
             role="group"
             aria-label={text}
             aria-describedby={describedBy}
@@ -84,7 +122,7 @@ const QuestionField: React.FC<QuestionFieldProps> = ({
             {[
               { v: true, l: 'Tak' },
               { v: false, l: 'Nie' },
-            ].map((o) => (
+            ].map((o, i) => (
               <button
                 key={o.l}
                 type="button"
@@ -92,7 +130,7 @@ const QuestionField: React.FC<QuestionFieldProps> = ({
                 onClick={() => onChange(code, o.v)}
                 className={`${ui.optionBtn} ${value === o.v ? ui.optionOn : ui.optionOff}`}
               >
-                {optionBody(value === o.v, o.l, false)}
+                {optionBody(value === o.v, o.l, false, i)}
               </button>
             ))}
           </div>
@@ -102,13 +140,13 @@ const QuestionField: React.FC<QuestionFieldProps> = ({
         return (
           <div
             id={fieldId}
-            className={newUi ? 'grid gap-3 sm:grid-cols-2' : 'grid gap-2 sm:grid-cols-2'}
+            className={optGrid ?? (newUi ? 'grid gap-3 sm:grid-cols-2' : 'grid gap-2 sm:grid-cols-2')}
             role="radiogroup"
             aria-label={text}
             aria-invalid={invalid}
             aria-describedby={describedBy}
           >
-            {(options ?? []).map((o) => (
+            {(options ?? []).map((o, i) => (
               <button
                 key={o.value}
                 type="button"
@@ -117,7 +155,7 @@ const QuestionField: React.FC<QuestionFieldProps> = ({
                 onClick={() => onChange(code, o.value)}
                 className={`${ui.optionBtn} ${value === o.value ? ui.optionOn : ui.optionOff}`}
               >
-                {optionBody(value === o.value, o.label, false)}
+                {optionBody(value === o.value, o.label, false, i)}
               </button>
             ))}
           </div>
@@ -130,12 +168,12 @@ const QuestionField: React.FC<QuestionFieldProps> = ({
         return (
           <div
             id={fieldId}
-            className={newUi ? 'grid gap-3 sm:grid-cols-2' : 'grid gap-2 sm:grid-cols-2'}
+            className={optGrid ?? (newUi ? 'grid gap-3 sm:grid-cols-2' : 'grid gap-2 sm:grid-cols-2')}
             role="group"
             aria-label={text}
             aria-describedby={describedBy}
           >
-            {(options ?? []).map((o) => (
+            {(options ?? []).map((o, i) => (
               <button
                 key={o.value}
                 type="button"
@@ -143,7 +181,7 @@ const QuestionField: React.FC<QuestionFieldProps> = ({
                 onClick={() => toggle(o.value)}
                 className={`${ui.optionBtn} ${arr.includes(o.value) ? ui.optionOn : ui.optionOff}`}
               >
-                {optionBody(arr.includes(o.value), o.label, true)}
+                {optionBody(arr.includes(o.value), o.label, true, i)}
               </button>
             ))}
           </div>

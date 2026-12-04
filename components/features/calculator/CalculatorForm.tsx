@@ -9,6 +9,8 @@ import QuestionField from './QuestionField';
 import RodoKlauzulaKrotka from '../../common/RodoKlauzulaKrotka';
 import { CONTACT_STEP, firstErrorTarget } from './formLogic';
 import { CAPTCHA_START_ERROR, calcUi } from './calcUi';
+import { useCalcVariant, variantUi } from './calcVariant';
+import VariantFormLayout from './VariantFormLayout';
 import CalculatorProgress from './CalculatorProgress';
 import type { PublicQuestion } from '../../../services/calculatorService';
 import type { Answers } from '../../../lib/estimation/types';
@@ -59,6 +61,10 @@ interface CalculatorFormProps {
   newUi?: boolean;
   /** MIX-1867: odświeżenie strony po błędzie zabezpieczenia (w testach atrapa). */
   onReload?: () => void;
+  /** MIX-2793 wariant A: prawa kolumna „Twój projekt” (od lg); bez wariantu nieużywane. */
+  aside?: React.ReactNode;
+  /** MIX-2793 wariant B: cena w pasku nagłówka białej karty; bez wariantu nieużywane. */
+  headerPrice?: React.ReactNode;
 }
 
 const CalculatorForm: React.FC<CalculatorFormProps> = ({
@@ -82,8 +88,12 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
   setPhone,
   newUi = false,
   onReload = () => window.location.reload(),
+  aside,
+  headerPrice,
 }) => {
-  const ui = calcUi(newUi);
+  // MIX-2793: wariant wyglądu (`?wariant=`); null = dzisiejsza ścieżka bez zmian.
+  const v = useCalcVariant();
+  const ui = v ? variantUi(v) : calcUi(newUi);
   // Uporządkowane, unikalne grupy widocznych pytań + krok kontaktowy na końcu.
   const groups = useMemo(() => {
     const seen: string[] = [];
@@ -164,216 +174,261 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
   if (errors.email) errorLabels.push('adres e-mail');
 
   const captchaFailed = newUi && submitError !== null && submitErrorKind === 'captcha';
-  const headingCls = newUi
-    ? 'text-2xl md:text-[1.75rem] font-extrabold tracking-tight text-white focus:outline-none'
-    : 'text-xl font-bold text-white';
+  const headingCls =
+    v === 'b'
+      ? 'text-2xl md:text-[1.75rem] font-extrabold tracking-tight text-[#213261] focus:outline-none'
+      : v === 'c'
+        ? 'text-3xl font-extrabold tracking-tight text-white focus:outline-none'
+        : newUi
+          ? 'text-2xl md:text-[1.75rem] font-extrabold tracking-tight text-white focus:outline-none'
+          : 'text-xl font-bold text-white';
+
+  // MIX-2793: części kroku jako stałe, żeby warianty układały te same węzły inaczej; bez wariantu
+  // kolejność i klasy dokładnie jak przed zmianą.
+  const progressEl = newUi ? (
+    <CalculatorProgress current={idx} labels={steps.map(stepLabel)} />
+  ) : (
+    <div className="flex items-center justify-between text-xs text-gray-400">
+      <span>
+        Krok {idx + 1} z {steps.length}
+      </span>
+      <div className="flex gap-1.5">
+        {steps.map((s, i) => (
+          <span
+            key={s}
+            className={`h-1.5 w-6 rounded-full ${i <= idx ? 'bg-primary' : 'bg-white/15'}`}
+          />
+        ))}
+      </div>
+    </div>
+  );
+
+  const questionsEl = !isContact && (
+    <div className={newUi ? 'space-y-8' : 'space-y-6'}>
+      <h2 ref={headingRef} tabIndex={newUi ? -1 : undefined} className={headingCls}>
+        {stepLabel(step)}
+      </h2>
+      {stepQuestions.map((q) => (
+        <QuestionField
+          key={q.code}
+          question={q}
+          value={answers[q.code]}
+          onChange={setAnswer}
+          error={errors[q.code]}
+          newUi={newUi}
+        />
+      ))}
+    </div>
+  );
+
+  const contactEl = isContact && (
+    <div className={newUi ? 'space-y-4' : 'space-y-5'}>
+      <h2 ref={headingRef} tabIndex={newUi ? -1 : undefined} className={headingCls}>
+        {CONTACT_LABEL}
+      </h2>
+      <div className={newUi ? 'space-y-3' : 'space-y-2'}>
+        <label htmlFor="calc-email" className={ui.label}>
+          Twój e-mail
+        </label>
+        <input
+          id="calc-email"
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          aria-invalid={errors.email ? true : undefined}
+          aria-describedby={
+            newUi
+              ? errors.email
+                ? 'calc-email-err calc-email-help'
+                : 'calc-email-help'
+              : errors.email
+                ? 'calc-email-err'
+                : undefined
+          }
+          placeholder="np. jan@firma.pl"
+          className={
+            newUi
+              ? ui.input
+              : 'w-full rounded-xl border border-white/15 bg-white/[0.03] px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/60'
+          }
+        />
+        {errors.email && (
+          <p id="calc-email-err" className={ui.error}>
+            {errors.email}
+          </p>
+        )}
+        <p
+          id={newUi ? 'calc-email-help' : undefined}
+          className={newUi ? ui.help : 'text-xs text-gray-500'}
+        >
+          Użyjemy go tylko do kontaktu w sprawie tej wyceny.
+        </p>
+      </div>
+
+      {leadConfig && setPhone && (
+        <div className="space-y-2">
+          <label
+            htmlFor="calc-phone"
+            className={newUi ? ui.label : 'block text-base font-semibold text-white'}
+          >
+            Telefon (opcjonalnie)
+          </label>
+          <input
+            id="calc-phone"
+            type="tel"
+            autoComplete="tel"
+            inputMode="tel"
+            maxLength={32}
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder="np. +48 600 700 800"
+            className={
+              newUi
+                ? ui.input
+                : 'w-full rounded-xl border border-white/15 bg-white/[0.03] px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/60'
+            }
+          />
+        </div>
+      )}
+
+      {/* Honeypot — ukryte pole; wypełnia je tylko bot. */}
+      <input
+        type="text"
+        name="website_verify"
+        tabIndex={-1}
+        autoComplete="off"
+        aria-hidden="true"
+        value={websiteVerify}
+        onChange={(e) => setWebsiteVerify(e.target.value)}
+        className="absolute left-[-9999px] h-0 w-0 opacity-0"
+      />
+
+      {submitError && !captchaFailed && (
+        <p role={newUi ? 'alert' : undefined} className={ui.alert}>
+          {submitError}
+        </p>
+      )}
+      {captchaFailed && (
+        <div
+          role="alert"
+          data-testid="calc-captcha-error"
+          className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between ${ui.alert}`}
+        >
+          <span>{CAPTCHA_START_ERROR}</span>
+          <button
+            type="button"
+            onClick={onReload}
+            className={
+              v === 'b'
+                ? 'inline-flex min-h-12 shrink-0 items-center justify-center rounded-full border border-red-700/40 px-5 font-extrabold text-red-800 hover:border-red-800'
+                : 'inline-flex min-h-11 shrink-0 items-center justify-center rounded-full border border-red-200/40 px-5 font-extrabold text-white hover:border-white'
+            }
+          >
+            Odśwież stronę
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  const errorsEl = errorLabels.length > 0 && (
+    <div role="alert" className={ui.alert}>
+      Uzupełnij, żeby poznać widełki: {errorLabels.join('; ')}
+    </div>
+  );
+
+  const buttonsEl = (
+    <div
+      className={
+        v === 'b'
+          ? 'flex items-center justify-between gap-3 border-t border-gray-200 pt-6'
+          : newUi
+            ? 'flex items-center justify-between gap-3 border-t border-white/10 pt-6'
+            : 'flex items-center justify-between pt-2'
+      }
+    >
+      <button
+        type="button"
+        onClick={prev}
+        disabled={idx === 0 || submitting}
+        className={ui.btnBack}
+      >
+        {newUi && <ArrowLeft size={18} aria-hidden="true" />}
+        Wstecz
+      </button>
+
+      {!isContact ? (
+        <button
+          type="button"
+          onClick={next}
+          className={
+            newUi
+              ? ui.btnPrimary
+              : 'px-6 py-2.5 rounded-xl bg-primary text-dark font-semibold hover:brightness-110 transition'
+          }
+        >
+          Dalej
+          {newUi && <ArrowRight size={18} aria-hidden="true" />}
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={handleSubmit}
+          disabled={submitting}
+          aria-busy={newUi && submitting ? true : undefined}
+          className={ui.btnPrimary}
+        >
+          {newUi && submitting && (
+            <span
+              aria-hidden="true"
+              className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"
+            />
+          )}
+          {submitting ? 'Liczę…' : leadConfig ? 'Wyślij i umów rozmowę' : 'Poznaj widełki'}
+        </button>
+      )}
+    </div>
+  );
+
+  const rodoEl = isContact && (
+    <RodoKlauzulaKrotka variant="calculator" tone={v === 'b' ? 'light' : newUi ? 'navy' : 'dark'} />
+  );
+
+  // MIX-2793: wariant układa te same węzły po swojemu (VariantFormLayout).
+  if (v)
+    return (
+      <VariantFormLayout
+        variant={v}
+        submitting={submitting}
+        progress={progressEl}
+        body={
+          <>
+            {questionsEl}
+            {contactEl}
+            {errorsEl}
+          </>
+        }
+        liveBar={liveBar}
+        buttons={buttonsEl}
+        configLink={configLink}
+        rodo={rodoEl}
+        configPreview={configPreview}
+        aside={aside}
+        headerPrice={headerPrice}
+      />
+    );
 
   return (
     <div className={newUi ? 'space-y-6 md:space-y-8' : 'space-y-8'}>
-      {newUi ? (
-        <CalculatorProgress current={idx} labels={steps.map(stepLabel)} />
-      ) : (
-        <div className="flex items-center justify-between text-xs text-gray-400">
-          <span>
-            Krok {idx + 1} z {steps.length}
-          </span>
-          <div className="flex gap-1.5">
-            {steps.map((s, i) => (
-              <span
-                key={s}
-                className={`h-1.5 w-6 rounded-full ${i <= idx ? 'bg-primary' : 'bg-white/15'}`}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {!isContact && (
-        <div className={newUi ? 'space-y-8' : 'space-y-6'}>
-          <h2 ref={headingRef} tabIndex={newUi ? -1 : undefined} className={headingCls}>
-            {stepLabel(step)}
-          </h2>
-          {stepQuestions.map((q) => (
-            <QuestionField
-              key={q.code}
-              question={q}
-              value={answers[q.code]}
-              onChange={setAnswer}
-              error={errors[q.code]}
-              newUi={newUi}
-            />
-          ))}
-        </div>
-      )}
-
-      {isContact && (
-        <div className={newUi ? 'space-y-4' : 'space-y-5'}>
-          <h2 ref={headingRef} tabIndex={newUi ? -1 : undefined} className={headingCls}>
-            {CONTACT_LABEL}
-          </h2>
-          <div className={newUi ? 'space-y-3' : 'space-y-2'}>
-            <label htmlFor="calc-email" className={ui.label}>
-              Twój e-mail
-            </label>
-            <input
-              id="calc-email"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              aria-invalid={errors.email ? true : undefined}
-              aria-describedby={
-                newUi
-                  ? errors.email
-                    ? 'calc-email-err calc-email-help'
-                    : 'calc-email-help'
-                  : errors.email
-                    ? 'calc-email-err'
-                    : undefined
-              }
-              placeholder="np. jan@firma.pl"
-              className={
-                newUi
-                  ? ui.input
-                  : 'w-full rounded-xl border border-white/15 bg-white/[0.03] px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/60'
-              }
-            />
-            {errors.email && (
-              <p id="calc-email-err" className={ui.error}>
-                {errors.email}
-              </p>
-            )}
-            <p
-              id={newUi ? 'calc-email-help' : undefined}
-              className={newUi ? ui.help : 'text-xs text-gray-500'}
-            >
-              Użyjemy go tylko do kontaktu w sprawie tej wyceny.
-            </p>
-          </div>
-
-          {leadConfig && setPhone && (
-            <div className="space-y-2">
-              <label
-                htmlFor="calc-phone"
-                className={newUi ? ui.label : 'block text-base font-semibold text-white'}
-              >
-                Telefon (opcjonalnie)
-              </label>
-              <input
-                id="calc-phone"
-                type="tel"
-                autoComplete="tel"
-                inputMode="tel"
-                maxLength={32}
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="np. +48 600 700 800"
-                className={
-                  newUi
-                    ? ui.input
-                    : 'w-full rounded-xl border border-white/15 bg-white/[0.03] px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/60'
-                }
-              />
-            </div>
-          )}
-
-          {/* Honeypot — ukryte pole; wypełnia je tylko bot. */}
-          <input
-            type="text"
-            name="website_verify"
-            tabIndex={-1}
-            autoComplete="off"
-            aria-hidden="true"
-            value={websiteVerify}
-            onChange={(e) => setWebsiteVerify(e.target.value)}
-            className="absolute left-[-9999px] h-0 w-0 opacity-0"
-          />
-
-          {submitError && !captchaFailed && (
-            <p role={newUi ? 'alert' : undefined} className={ui.alert}>
-              {submitError}
-            </p>
-          )}
-          {captchaFailed && (
-            <div
-              role="alert"
-              data-testid="calc-captcha-error"
-              className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between ${ui.alert}`}
-            >
-              <span>{CAPTCHA_START_ERROR}</span>
-              <button
-                type="button"
-                onClick={onReload}
-                className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full border border-red-200/40 px-5 font-extrabold text-white hover:border-white"
-              >
-                Odśwież stronę
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {errorLabels.length > 0 && (
-        <div role="alert" className={ui.alert}>
-          Uzupełnij, żeby poznać widełki: {errorLabels.join('; ')}
-        </div>
-      )}
-
+      {progressEl}
+      {questionsEl}
+      {contactEl}
+      {errorsEl}
       {liveBar}
-
-      <div
-        className={
-          newUi
-            ? 'flex items-center justify-between gap-3 border-t border-white/10 pt-6'
-            : 'flex items-center justify-between pt-2'
-        }
-      >
-        <button
-          type="button"
-          onClick={prev}
-          disabled={idx === 0 || submitting}
-          className={ui.btnBack}
-        >
-          {newUi && <ArrowLeft size={18} aria-hidden="true" />}
-          Wstecz
-        </button>
-
-        {!isContact ? (
-          <button
-            type="button"
-            onClick={next}
-            className={
-              newUi
-                ? ui.btnPrimary
-                : 'px-6 py-2.5 rounded-xl bg-primary text-dark font-semibold hover:brightness-110 transition'
-            }
-          >
-            Dalej
-            {newUi && <ArrowRight size={18} aria-hidden="true" />}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={submitting}
-            aria-busy={newUi && submitting ? true : undefined}
-            className={ui.btnPrimary}
-          >
-            {newUi && submitting && (
-              <span
-                aria-hidden="true"
-                className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"
-              />
-            )}
-            {submitting ? 'Liczę…' : leadConfig ? 'Wyślij i umów rozmowę' : 'Poznaj widełki'}
-          </button>
-        )}
-      </div>
-
+      {buttonsEl}
       {configLink}
-
-      {isContact && <RodoKlauzulaKrotka variant="calculator" tone={newUi ? 'navy' : 'dark'} />}
-
+      {rodoEl}
       {configPreview}
     </div>
   );

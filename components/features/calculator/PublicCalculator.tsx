@@ -30,6 +30,8 @@ import CalculatorResult from './CalculatorResult';
 import BookingEmbed from './BookingEmbed';
 import { CalculatorLoading, CalculatorLoadError } from './CalculatorStates';
 import { NEW_UI_CONTRAST, NEW_UI_SHELL, isCalcNewUiEnabled } from './calcUi';
+import { useCalcVariant } from './calcVariant';
+import { HeaderPrice, ProjectAside } from './VariantParts';
 
 const PublicCalculator: React.FC = () => {
   const turnstileRef = useRef<TurnstileWidgetHandle>(null);
@@ -38,7 +40,16 @@ const PublicCalculator: React.FC = () => {
   // wejściu na stronę; submit i tak poczeka na skrypt (getToken w trybie defer).
   const prepareCaptcha = () => turnstileRef.current?.prepare?.();
   // MIX-1867: nowy wygląd za przełącznikiem VITE_MM_CALC_NEW_UI (wyłączony = stary wygląd).
-  const newUi = isCalcNewUiEnabled();
+  // MIX-2793: wariant wyglądu (`?wariant=a|b|c`, kontekst ze strony /wycena/) stoi na nowym
+  // wyglądzie; null = dzisiejsza ścieżka bez zmian.
+  const variant = useCalcVariant();
+  const newUi = isCalcNewUiEnabled() || variant !== null;
+  // Wariant B: biała karta, więc kontener bez podbijania szarych tekstów (granatowe części mają
+  // NEW_UI_CONTRAST na własnych otoczkach); A i C: kontener z NEW_UI_CONTRAST, karty niżej.
+  const variantRoot = variant === 'b' ? undefined : NEW_UI_CONTRAST;
+  // Warianty: stany ładowania i błędu w granatowej karcie (karta kroku jest w CalculatorForm).
+  const card = (node: React.ReactNode) =>
+    variant ? <div className={`${NEW_UI_SHELL} ${NEW_UI_CONTRAST}`}>{node}</div> : node;
 
   // Pasek widełek na żywo (MIX-1385): za przełącznikiem, domyślnie wyłączony; tylko w trakcie
   // wypełniania (na ekranie wyniku widełki pokazuje CalculatorResult).
@@ -104,7 +115,16 @@ const PublicCalculator: React.FC = () => {
       leadConfig={isLeadConfigEnabled()}
       phone={c.phone}
       setPhone={c.setPhone}
-      liveBar={liveEnabled ? <LivePriceBar state={live} /> : null}
+      liveBar={
+        liveEnabled && variant !== 'b' ? (
+          <LivePriceBar
+            state={live}
+            layout={variant === 'a' ? 'mobile' : variant === 'c' ? 'inline' : 'default'}
+          />
+        ) : null
+      }
+      aside={variant === 'a' ? <ProjectAside state={live} /> : null}
+      headerPrice={variant === 'b' && liveEnabled ? <HeaderPrice state={live} /> : null}
       configPreview={
         configEnabled ? <ConfigPreview goal={c.answers.project_goal} scope={live.scope} /> : null
       }
@@ -117,11 +137,14 @@ const PublicCalculator: React.FC = () => {
   return (
     <div
       className={
-        newUi
-          ? `${NEW_UI_SHELL} ${NEW_UI_CONTRAST}`
-          : 'rounded-3xl border border-white/10 bg-white/[0.02] p-6 md:p-10 shadow-xl'
+        variant
+          ? variantRoot
+          : newUi
+            ? `${NEW_UI_SHELL} ${NEW_UI_CONTRAST}`
+            : 'rounded-3xl border border-white/10 bg-white/[0.02] p-6 md:p-10 shadow-xl'
       }
       data-calc-ui={newUi ? 'new' : undefined}
+      data-calc-variant={variant ?? undefined}
       onFocusCapture={prepareCaptcha}
       onPointerDownCapture={prepareCaptcha}
     >
@@ -132,11 +155,10 @@ const PublicCalculator: React.FC = () => {
         defer
       />
 
-      {c.phase === 'loading' && <CalculatorLoading newUi={newUi} />}
+      {c.phase === 'loading' && card(<CalculatorLoading newUi={newUi} />)}
 
-      {c.phase === 'loadError' && (
-        <CalculatorLoadError newUi={newUi} onRetry={() => window.location.reload()} />
-      )}
+      {c.phase === 'loadError' &&
+        card(<CalculatorLoadError newUi={newUi} onRetry={() => window.location.reload()} />)}
 
       {c.phase === 'done' && c.result && (
         <CalculatorResult

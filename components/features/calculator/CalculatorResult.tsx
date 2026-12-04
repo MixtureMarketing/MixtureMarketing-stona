@@ -10,6 +10,8 @@ import type { PriceRange } from '../../../services/calculatorService';
 import { calcUi } from './calcUi';
 import { handoffState, type CalculatorHandoff } from './calculatorHandoff';
 import { useHideCookieOver } from './useHideCookieOver';
+import { useCalcVariant } from './calcVariant';
+import VariantResult from './VariantResult';
 
 const pln = (n: number) => new Intl.NumberFormat('pl-PL').format(Math.round(n));
 
@@ -155,6 +157,19 @@ const CalculatorResult: React.FC<CalculatorResultProps> = ({
   booking,
   handoff,
 }) => {
+  // MIX-2793: wariant wyglądu (`?wariant=`) ma własny układ wyniku; null = ekrany jak dotąd.
+  const v = useCalcVariant();
+  if (v)
+    return (
+      <VariantResult
+        variant={v}
+        priceRange={priceRange}
+        onReset={onReset}
+        timeline={timeline}
+        booking={booking}
+        handoff={handoff}
+      />
+    );
   if (handoff)
     return (
       <ResultWithContact

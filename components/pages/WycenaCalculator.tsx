@@ -4,13 +4,18 @@
 // MIX-1867: przy VITE_MM_CALC_NEW_UI tekst intro na granacie ≥ text-white/75 (gray-400/500 są w
 // index.css przyciemnione pod jasne tło i na granacie nie trzymają AA), a zamiast prerenderowanego
 // napisu stoi szkielet w kształcie kalkulatora (ta sama wysokość, mniej przesunięć układu).
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import Seo from '../common/Seo';
 import Container from '../common/Container';
 import PublicCalculator from '../features/calculator/PublicCalculator';
 import { CalculatorLoading } from '../features/calculator/CalculatorStates';
 import { NEW_UI_SHELL, isCalcNewUiEnabled } from '../features/calculator/calcUi';
+import {
+  CalcVariantContext,
+  readCalcVariant,
+  type CalcVariant,
+} from '../features/calculator/calcVariant';
 import { getPathBreadcrumbs } from '@/config/breadcrumbs';
 
 const isPrerendering =
@@ -23,8 +28,18 @@ const TRUST = [
   'Kilka pytań, kilka minut.',
 ];
 
+/**
+ * MIX-2793: wariant wyglądu z `?wariant=a|b|c` (tylko przy VITE_MM_CALC_VARIANTS=1), czytany w
+ * przeglądarce; w prerenderze zawsze null (statyczny HTML jak dotąd).
+ */
+const initialVariant = (): CalcVariant | null =>
+  isPrerendering || typeof window === 'undefined' ? null : readCalcVariant(window.location.search);
+
 const WycenaCalculator: React.FC = () => {
-  const newUi = isCalcNewUiEnabled();
+  // MIX-2793: wariant czytany raz (przy montowaniu) i stoi na nowym wyglądzie. Bez wariantu strona
+  // dokładnie jak przed zmianą.
+  const [variant] = useState(initialVariant);
+  const newUi = isCalcNewUiEnabled() || variant !== null;
   return (
     <div className="bg-deep-dark text-white pt-20 min-h-screen font-sans">
       <Seo
@@ -39,7 +54,15 @@ const WycenaCalculator: React.FC = () => {
       <section className="relative py-16 md:py-24 overflow-clip">
         <div className="absolute inset-0 bg-tech-grid opacity-10 pointer-events-none" />
         <Container className="relative z-10">
-          <div className={newUi ? 'max-w-3xl mb-8 md:mb-10' : 'max-w-3xl mb-10'}>
+          <div
+            className={
+              variant === 'c'
+                ? 'mx-auto mb-8 max-w-3xl text-center md:mb-10 [&_p]:mx-auto [&_ul]:justify-center'
+                : newUi
+                  ? 'max-w-3xl mb-8 md:mb-10'
+                  : 'max-w-3xl mb-10'
+            }
+          >
             <p className="text-sm uppercase tracking-wider text-primary/80 mb-3">
               Kalkulator wyceny
             </p>
@@ -80,7 +103,11 @@ const WycenaCalculator: React.FC = () => {
             </ul>
           </div>
 
-          <div className="max-w-2xl">
+          <div
+            className={
+              variant === 'a' ? 'max-w-6xl' : variant === 'c' ? 'mx-auto max-w-xl' : 'max-w-2xl'
+            }
+          >
             {isPrerendering ? (
               newUi ? (
                 <div className={NEW_UI_SHELL}>
@@ -92,7 +119,9 @@ const WycenaCalculator: React.FC = () => {
                 </div>
               )
             ) : (
-              <PublicCalculator />
+              <CalcVariantContext.Provider value={variant}>
+                <PublicCalculator />
+              </CalcVariantContext.Provider>
             )}
           </div>
         </Container>
