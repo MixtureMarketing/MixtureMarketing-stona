@@ -88,7 +88,10 @@ describe('turnstileMode: sekret testowy tylko na aliasie Preview dev', () => {
     }
   });
   it('MIX-2783: alias integracja = test; A: hosty podobne do aliasów = odmowa', () => {
-    expect(TURNSTILE_TEST_HOSTS).toEqual([TURNSTILE_TEST_HOST, TURNSTILE_TEST_HOST_INTEGRACJA]);
+    expect(TURNSTILE_TEST_HOSTS).toEqual([
+      'dev.mixturemarketing-stona.pages.dev',
+      'integracja.mixturemarketing-stona.pages.dev',
+    ]);
     expect(Object.isFrozen(TURNSTILE_TEST_HOSTS)).toBe(true);
     expect(turnstileMode(TURNSTILE_TEST_SECRET, `${PREVIEW_INT}/api/x`)).toEqual({ kind: 'test' });
     for (const h of [
