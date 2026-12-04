@@ -484,87 +484,164 @@ exports[`MIX-847, flaga wyłączona: formularz jak przed zmianą > ContactStep1:
 
 exports[`MIX-847, flaga wyłączona: formularz jak przed zmianą > kalkulator (krok kontaktowy): migawka DOM i brak pustego elementu po klauzuli 1`] = `
 <div
-  class="rounded-3xl border border-white/10 bg-white/[0.02] p-6 md:p-10 shadow-xl"
+  data-calc-ui="light"
 >
   <div
-    class="space-y-8"
+    class="max-w-3xl"
+    data-calc-layout="a"
   >
     <div
-      class="flex items-center justify-between text-xs text-gray-400"
+      class="relative -mx-4 bg-white p-4 sm:mx-0 sm:rounded-3xl sm:border sm:border-gray-100 sm:p-6 sm:shadow-sm md:p-10 max-sm:[&_[data-testid=live-price-bar]]:-mx-4"
     >
-      <span>
-        Krok 
-        2
-         z 
-        2
-      </span>
       <div
-        class="flex gap-1.5"
+        class="space-y-6 md:space-y-8"
       >
-        <span
-          class="h-1.5 w-6 rounded-full bg-primary"
-        />
-        <span
-          class="h-1.5 w-6 rounded-full bg-primary"
-        />
+        <div
+          class="space-y-3"
+          data-testid="calc-progress"
+        >
+          <p
+            class="text-sm text-gray-700"
+          >
+            <span
+              class="font-extrabold text-dark"
+            >
+              Krok 
+              2
+               z 
+              2
+            </span>
+            <span
+              aria-hidden="true"
+            >
+               · 
+            </span>
+            <span
+              class="sr-only"
+            >
+              : 
+            </span>
+            Gdzie wysłać widełki
+          </p>
+          <div
+            aria-label="Postęp wyceny"
+            aria-valuemax="2"
+            aria-valuemin="1"
+            aria-valuenow="2"
+            aria-valuetext="Krok 2 z 2: Gdzie wysłać widełki"
+            class="h-2 overflow-hidden rounded-full bg-gray-200"
+            role="progressbar"
+          >
+            <div
+              class="h-full rounded-full bg-secondary motion-safe:transition-[width] motion-safe:duration-500"
+              data-testid="calc-progress-fill"
+              style="width: 100%;"
+            />
+          </div>
+          <ol
+            class="hidden gap-2 sm:grid"
+            style="grid-template-columns: repeat(2, 1fr);"
+          >
+            <li
+              class="truncate text-xs text-gray-700"
+            >
+              Twój projekt
+            </li>
+            <li
+              aria-current="step"
+              class="truncate text-xs font-extrabold text-dark"
+            >
+              Gdzie wysłać widełki
+            </li>
+          </ol>
+        </div>
+        <div
+          class="space-y-4"
+        >
+          <h2
+            class="text-2xl md:text-[1.75rem] font-extrabold tracking-tight text-dark focus:outline-none"
+            tabindex="-1"
+          >
+            Gdzie wysłać widełki
+          </h2>
+          <div
+            class="space-y-3"
+          >
+            <label
+              class="block text-lg font-extrabold leading-snug text-dark"
+              for="calc-email"
+            >
+              Twój e-mail
+            </label>
+            <input
+              aria-describedby="calc-email-help"
+              autocomplete="email"
+              class="min-h-12 w-full rounded-2xl border border-gray-300 bg-white px-4 py-3 text-base text-dark placeholder:text-[#6b7280] transition-colors hover:border-secondary/60 focus:border-secondary focus:ring-2 focus:ring-secondary/40 aria-[invalid=true]:border-red-600"
+              id="calc-email"
+              placeholder="np. jan@firma.pl"
+              type="email"
+              value=""
+            />
+            <p
+              class="text-sm leading-relaxed text-gray-700"
+              id="calc-email-help"
+            >
+              Użyjemy go tylko do kontaktu w sprawie tej wyceny.
+            </p>
+          </div>
+          <input
+            aria-hidden="true"
+            autocomplete="off"
+            class="absolute left-[-9999px] h-0 w-0 opacity-0"
+            name="website_verify"
+            tabindex="-1"
+            type="text"
+            value=""
+          />
+        </div>
+        <div
+          class="flex items-center justify-between gap-3 border-t border-gray-100 pt-6"
+        >
+          <button
+            class="inline-flex min-h-12 items-center gap-1 rounded-full px-3 text-base text-gray-700 transition-colors hover:text-dark hover:underline disabled:invisible"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              class="lucide lucide-arrow-left"
+              fill="none"
+              height="18"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+              width="18"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="m12 19-7-7 7-7"
+              />
+              <path
+                d="M19 12H5"
+              />
+            </svg>
+            Wstecz
+          </button>
+          <button
+            class="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-[#4D4B9F] px-8 py-3 text-base font-extrabold text-white shadow-lg transition-all duration-300 motion-safe:hover:-translate-y-0.5 hover:shadow-[0_8px_25px_-5px_rgba(97,182,222,0.6)] disabled:cursor-wait disabled:opacity-60 disabled:hover:translate-y-0"
+            type="button"
+          >
+            Poznaj widełki
+          </button>
+        </div>
       </div>
-    </div>
-    <div
-      class="space-y-5"
-    >
-      <h2
-        class="text-xl font-bold text-white"
-      >
-        Gdzie wysłać widełki
-      </h2>
       <div
-        class="space-y-2"
-      >
-        <label
-          class="block text-base font-semibold text-white"
-          for="calc-email"
-        >
-          Twój e-mail
-        </label>
-        <input
-          autocomplete="email"
-          class="w-full rounded-xl border border-white/15 bg-white/[0.03] px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/60"
-          id="calc-email"
-          placeholder="np. jan@firma.pl"
-          type="email"
-          value=""
-        />
-        <p
-          class="text-xs text-gray-500"
-        >
-          Użyjemy go tylko do kontaktu w sprawie tej wyceny.
-        </p>
-      </div>
-      <input
-        aria-hidden="true"
-        autocomplete="off"
-        class="absolute left-[-9999px] h-0 w-0 opacity-0"
-        name="website_verify"
-        tabindex="-1"
-        type="text"
-        value=""
+        aria-live="polite"
+        class="sr-only"
+        data-testid="calc-submitting"
+        role="status"
       />
-    </div>
-    <div
-      class="flex items-center justify-between pt-2"
-    >
-      <button
-        class="px-5 py-2.5 rounded-xl border border-white/15 text-gray-300 disabled:opacity-40 hover:border-white/30 transition"
-        type="button"
-      >
-        Wstecz
-      </button>
-      <button
-        class="px-6 py-2.5 rounded-xl bg-primary text-dark font-semibold hover:brightness-110 disabled:opacity-60 transition"
-        type="button"
-      >
-        Poznaj widełki
-      </button>
     </div>
   </div>
 </div>

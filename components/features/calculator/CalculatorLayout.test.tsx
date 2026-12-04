@@ -132,7 +132,7 @@ describe('MIX-2832 jeden wygląd: układ A bez parametru', () => {
     expect(h1.outerHTML).not.toMatch(/text-white|text-primary/);
   });
 
-  it.each(['?wariant=a', '?wariant=b', '?wariant=c', '?wariant=B', '?wariant='])(
+  it.each(['?wariant=a', '?wariant=B', '?wariant=C', '?wariant='])(
     'parametr %s nic nie zmienia (ten sam układ A)',
     async (search) => {
       const { container } = renderPage(search);

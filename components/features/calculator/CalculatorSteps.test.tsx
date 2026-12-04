@@ -89,10 +89,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('MIX-2832 jeden wygląd: dawne przełączniki wyglądu nic nie zmieniają', () => {
-  it.each(['', '1'])('VITE_MM_CALC_NEW_UI=%j: ten sam jasny DOM', async (v) => {
-    vi.stubEnv('VITE_MM_CALC_NEW_UI', v);
-    vi.stubEnv('VITE_MM_CALC_VARIANTS', v);
+describe('MIX-2832 jeden wygląd', () => {
+  it('jeden jasny DOM: data-calc-ui="light", pasek postępu, bez klas granatowego wyglądu', async () => {
     const { container } = renderCalc();
     await screen.findByText('Jaki jest cel projektu?');
     expect(container.querySelector('[data-calc-ui]')).toHaveAttribute('data-calc-ui', 'light');

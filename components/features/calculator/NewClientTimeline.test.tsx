@@ -241,6 +241,7 @@ describe('MIX-1885 / MIX-2832 kontrast podtytułu na białej karcie wyniku', () 
       expect([...el.classList]).toContain('text-gray-700');
       expect([...el.classList].filter((c) => /^text-(white|gray-[1-5]00)/.test(c))).toEqual([]);
     }
-    for (const bg of ['#ffffff', '#f9fafb']) expect(ratio(GRAY_700, bg)).toBeGreaterThanOrEqual(4.5);
+    for (const bg of ['#ffffff', '#f9fafb'])
+      expect(ratio(GRAY_700, bg)).toBeGreaterThanOrEqual(4.5);
   });
 });
