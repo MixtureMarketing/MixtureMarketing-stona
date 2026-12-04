@@ -257,7 +257,7 @@ describe('probe-mix2512: decideRequest (tylko odczyt + analityka przerwana)', ()
       headers: { accept: '*/*', ...access },
     });
     const foreign = decideRequest(
-      'https://cdn.sanity.io/a.png',
+      'https://cdn.sanity.io/images/a.png', // MIX-2826: ścieżka z listy dozwolonych
       'HEAD',
       { accept: '*/*', 'cf-access-client-id': 'ID-TEST' },
       base,
