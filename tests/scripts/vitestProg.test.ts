@@ -1,10 +1,15 @@
 // MIX-2404: regula linii vitest pelnej kontroli (prog liczby testow, widoczny skip testu Chrome).
-import { describe, it, expect } from 'vitest';
+import { afterAll, beforeAll, describe, it, expect } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import {
   CHROME_TEST_FILE,
   CHROME_TEST_TITLE,
   MIN_TESTOW,
   WYMAGANE_PLIKI,
+  ZAPAS_MINIMUM,
   bledyWymaganychPlikow,
   chromeTestStatus,
   ocenRaport,
@@ -340,7 +345,7 @@ describe('MIX-2453: minimalna liczba testow w kazdym pliku strazy', () => {
     expect(Object.keys(MIN_TESTOW).sort()).toEqual([...WYMAGANE_PLIKI].sort());
     expect(MIN_TESTOW).toEqual({
       [PLIK_LISTY]: 33,
-      [PLIK_PROGU]: 43,
+      [PLIK_PROGU]: 50,
       [CHROME_TEST_FILE]: 76,
     });
     expect(Object.isFrozen(MIN_TESTOW)).toBe(true);
@@ -434,7 +439,8 @@ describe('MIX-2453: minimalna liczba testow w kazdym pliku strazy', () => {
     ]);
   });
   it('fail-closed: plik z allowlisty bez minimum albo z minimum 0 / ulamkiem / tekstem = czerwono', () => {
-    const bez = { [PLIK_LISTY]: 1, [PLIK_PROGU]: 1 };
+    // MIX-2727: pozostale pliki z prawdziwym minimum (minimum 1 dawaloby teraz blad "podnies minimum").
+    const bez = { [PLIK_LISTY]: minPliku(PLIK_LISTY), [PLIK_PROGU]: minPliku(PLIK_PROGU) };
     expect(bledyWymaganychPlikow(raport(10, 'skipped', 1), ROOT, bez)).toEqual([
       `WYMAGANY PLIK: ${CHROME_TEST_FILE} nie ma minimum testow w MIN_TESTOW (fail-closed)`,
     ]);
@@ -449,9 +455,116 @@ describe('MIX-2453: minimalna liczba testow w kazdym pliku strazy', () => {
   });
   it('minimum z prototypu obiektu sie nie liczy (tylko wlasne klucze tabeli)', () => {
     const m = Object.create({ [CHROME_TEST_FILE]: 1 });
-    Object.assign(m, { [PLIK_LISTY]: 1, [PLIK_PROGU]: 1 });
+    Object.assign(m, { [PLIK_LISTY]: minPliku(PLIK_LISTY), [PLIK_PROGU]: minPliku(PLIK_PROGU) });
     expect(bledyWymaganychPlikow(raport(10, 'skipped', 1), ROOT, m)).toEqual([
       `WYMAGANY PLIK: ${CHROME_TEST_FILE} nie ma minimum testow w MIN_TESTOW (fail-closed)`,
     ]);
   });
+});
+
+// MIX-2727 (uwaga 3 werdyktu MIX-2453): bez cichego zapasu ponad minimum.
+describe('MIX-2727: wiecej niz minimum + ZAPAS_MINIMUM zaliczonych testow = czerwono "podnies minimum"', () => {
+  it('ZAPAS_MINIMUM = 5', () => {
+    expect(ZAPAS_MINIMUM).toBe(5);
+  });
+  it('granica: minimum + 5 = zielono, minimum + 6 = czerwono z linia "podnies minimum" (kazdy plik)', () => {
+    for (const rel of WYMAGANE_PLIKI) {
+      const min = minPliku(rel);
+      const dopisz = (n: number) =>
+        zmien(
+          raport(10, 'skipped', 1),
+          zmienPlik(rel, (t) => [
+            ...t,
+            ...Array.from({ length: n }, (_, i) => ({ title: `dopisany ${i}`, status: 'passed' })),
+          ]),
+        );
+      expect(bledyWymaganychPlikow(dopisz(5), ROOT), rel).toEqual([]);
+      expect(bledyWymaganychPlikow(dopisz(6), ROOT), rel).toEqual([
+        `MINIMUM TESTOW: ${rel} ma ${min + 6} zaliczonych testow > minimum ${min} + 5: podnies minimum w MIN_TESTOW do ${min + 6}`,
+      ]);
+      expect(ocen(dopisz(6)).ok, rel).toBe(false);
+    }
+  });
+  it('test Chrome nie liczy sie do zapasu pliku Chrome (minimum + 5 innych + Chrome passed = zielono)', () => {
+    const r = zmien(
+      raport(10, 'passed'),
+      zmienPlik(CHROME_TEST_FILE, (t) => [
+        ...t,
+        ...Array.from({ length: 5 }, (_, i) => ({ title: `dopisany ${i}`, status: 'passed' })),
+      ]),
+    );
+    expect(bledyWymaganychPlikow(r, ROOT)).toEqual([]);
+  });
+});
+
+// MIX-2727 (uwaga 2 werdyktu MIX-2453, regula 74): bariera CLI. Prawdziwe `node scripts/vitest-prog.mjs`
+// na raporcie z katalogu tymczasowego (root = cwd procesu): rc i linia odmowy sprawdzane razem.
+describe('MIX-2727: CLI scripts/vitest-prog.mjs (rc i linia odmowy)', () => {
+  const CLI = resolve(__dirname, '../../scripts/vitest-prog.mjs');
+  let dir = '';
+  beforeAll(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'mix2727-cli-')));
+    mkdirSync(join(dir, 'tests/scripts'), { recursive: true });
+  });
+  afterAll(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+  // Raport z plikami pod root = dir; Chrome brak (PUPPETEER_EXECUTABLE_PATH na nieistniejacy plik).
+  const raportCli = (f: (pliki: Plik[]) => Plik[] = (p) => p) => {
+    const r = zmien(raport(10, 'skipped', 1), f);
+    return {
+      ...r,
+      testResults: r.testResults.map((x) => ({ ...x, name: x.name.replace(ROOT, dir) })),
+    };
+  };
+  const uruchom = (r: unknown, prog = '10', plik = 'raport.json') => {
+    const sciezka = join(dir, plik);
+    if (r !== undefined) writeFileSync(sciezka, typeof r === 'string' ? r : JSON.stringify(r));
+    const w = spawnSync(process.execPath, [CLI, sciezka, prog], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: { ...process.env, PUPPETEER_EXECUTABLE_PATH: join(dir, 'brak-chrome') },
+      timeout: 60_000,
+    });
+    return { rc: w.status, out: String(w.stdout), err: String(w.stderr) };
+  };
+
+  it('plik straznika ponizej minimum: rc == 1 ORAZ linia odmowy MINIMUM TESTOW na stderr', () => {
+    const w = uruchom(
+      raportCli(zmienPlik(PLIK_LISTY, () => [{ title: 'trywialny', status: 'passed' }])),
+    );
+    expect(w.rc).toBe(1);
+    expect(w.err).toContain(
+      `MINIMUM TESTOW: ${PLIK_LISTY} ma 1 zaliczonych testow < minimum ${minPliku(PLIK_LISTY)}`,
+    );
+    expect(w.out).toBe('');
+  }, 60_000);
+  it('nadmiar ponad minimum + 5: rc == 1 ORAZ linia "podnies minimum"', () => {
+    const w = uruchom(
+      raportCli(
+        zmienPlik(PLIK_PROGU, (t) => [
+          ...t,
+          ...Array.from({ length: 6 }, (_, i) => ({ title: `d ${i}`, status: 'passed' })),
+        ]),
+      ),
+    );
+    expect(w.rc).toBe(1);
+    expect(w.err).toContain(`MINIMUM TESTOW: ${PLIK_PROGU} ma ${minPliku(PLIK_PROGU) + 6}`);
+    expect(w.err).toContain('podnies minimum w MIN_TESTOW');
+  }, 60_000);
+  it('noga ujemna: poprawny raport, Chrome brak, test Chrome skipped: rc == 0, linie na stdout', () => {
+    const w = uruchom(raportCli());
+    expect(w.rc).toBe(0);
+    expect(w.out).toContain('wymagane pliki testow: 3 uruchomione i zaliczone');
+    expect(w.out).toContain('chrome=brak');
+    expect(w.err).toBe('');
+  }, 60_000);
+  it('nieczytelny raport albo zly prog: rc == 1 z linia powodu', () => {
+    const zly = uruchom('{nie json', '10', 'zly.json');
+    expect(zly.rc).toBe(1);
+    expect(zly.err).toContain('vitest-prog: BLAD: nie czytam raportu');
+    const prog = uruchom(raportCli(), 'abc');
+    expect(prog.rc).toBe(1);
+    expect(prog.err).toContain('BLAD: prog NaN nie jest liczba calkowita >= 0');
+  }, 60_000);
 });

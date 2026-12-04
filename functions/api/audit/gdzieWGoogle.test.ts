@@ -19,6 +19,8 @@ import {
   walidujWejscie,
   zapiszCache,
   zarezerwujBudzet,
+  BUDZET_SQL,
+  budzetPlacesZEnv,
   zajmijSprawdzenie,
   PREFIKS_CACHE,
   type Miejsce,
@@ -461,7 +463,8 @@ describe('A15 + MIX-2586 K3: dzienny budżet Places w D1 (całość albo nic, fa
     const statusy = st.map((r) => r.status).sort();
     expect(statusy).toEqual([200, 200, 429, 429, 429, 429]);
     expect(licznik(DZIS())).toBe(6);
-    expect(fetchSpy.mock.calls.length).toBeLessThanOrEqual(6);
+    // MIX-2727 (U4 werdyktu MIX-2586): dokładnie 6 (2 audyty × 3 hasła), nie „≤ 6” (0 też by przeszło).
+    expect(fetchSpy).toHaveBeenCalledTimes(6);
   });
 
   it('endpoint: budżet na 2 zapytania, 3 hasła → 429 i 0 żądań, licznik nietknięty', async () => {
@@ -699,4 +702,101 @@ describe('MIX-2586 K4: zasady cache Places (klucz, TTL, bez danych osobowych)', 
     }
     expect(PLACES_CACHE_TTL_S).toBe(86_400);
   });
+});
+
+describe('MIX-2727 (U2 werdyktu MIX-2586): limit dziennego budżetu pilnowany w samym SQL', () => {
+  const K = 'places:budzet:test';
+  const rezerwuj = (ile: number, limit: number) =>
+    B.DB.prepare(BUDZET_SQL).bind(K, ile, 0, 9_999_999_999, limit).first<{ n: number }>();
+
+  it('atak A2: pierwsze wstawienie ile = 4 przy limicie 3 → brak wiersza (bez pomocy JS)', async () => {
+    expect(await rezerwuj(4, 3)).toBeNull();
+    expect(wierszeLicznikow()).toBe(0);
+  });
+  it('pierwsze wstawienie ile = 0 albo ujemne → brak wiersza', async () => {
+    expect(await rezerwuj(0, 3)).toBeNull();
+    expect(await rezerwuj(-2, 3)).toBeNull();
+    expect(wierszeLicznikow()).toBe(0);
+  });
+  it('noga ujemna: pierwsze wstawienie ile = limit → wiersz n = limit', async () => {
+    expect(await rezerwuj(3, 3)).toEqual({ n: 3 });
+    expect(licznik(K)).toBe(3);
+  });
+  it('istniejący wiersz: 1 + 2 ≤ 3 → 3; 2 + 4 > 3 → odmowa, licznik bez zmian', async () => {
+    ustawLicznik(K, 1);
+    expect(await rezerwuj(2, 3)).toEqual({ n: 3 });
+    ustawLicznik(K, 2);
+    expect(await rezerwuj(4, 3)).toBeNull();
+    expect(licznik(K)).toBe(2);
+  });
+});
+
+describe('MIX-2727 (U3 werdyktu MIX-2586): AUDIT_PLACES_DAILY_BUDGET „0” = 0, zła wartość = 0', () => {
+  const linieBudzetu = () =>
+    vi
+      .mocked(console.error)
+      .mock.calls.filter((c) => String(c[0]).includes('AUDIT_PLACES_DAILY_BUDGET'));
+
+  it.each([
+    [undefined, PLACES_DZIENNY_BUDZET],
+    [null, PLACES_DZIENNY_BUDZET],
+    ['', PLACES_DZIENNY_BUDZET],
+    ['0', 0],
+    ['7', 7],
+    ['300', 300],
+    [5, 5],
+    [0, 0],
+  ])('poprawna wartość %j → %i, bez logu', (v, oczek) => {
+    expect(budzetPlacesZEnv(v)).toBe(oczek);
+    expect(linieBudzetu()).toHaveLength(0);
+  });
+
+  it.each([['-5'], ['abc'], [' 300'], ['1.5'], ['1e3'], ['0x10'], [-1], [1.5], [NaN], [true]])(
+    'zła wartość %j → 0 (fail-closed) i jedna linia logu',
+    (v) => {
+      expect(budzetPlacesZEnv(v)).toBe(0);
+      expect(linieBudzetu()).toHaveLength(1);
+    },
+  );
+
+  it('endpoint: budżet „0” → 429, 0 żądań do Places, licznik nietknięty', async () => {
+    const res = await wywolaj(ENV_ON(kvZAudytem(), { AUDIT_PLACES_DAILY_BUDGET: '0' }));
+    expect(res.status).toBe(429);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(licznik(DZIS())).toBeNull();
+    expect(linieBudzetu()).toHaveLength(0);
+  });
+
+  it.each([['-5'], ['abc']])(
+    'endpoint: budżet %j → 429, 0 żądań, jedna linia logu (nie domyślne 300)',
+    async (v) => {
+      const res = await wywolaj(ENV_ON(kvZAudytem(), { AUDIT_PLACES_DAILY_BUDGET: v }));
+      expect(res.status).toBe(429);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(licznik(DZIS())).toBeNull();
+      expect(linieBudzetu()).toHaveLength(1);
+    },
+  );
+
+  it('endpoint: pusty tekst = domyślne 300 (udokumentowane) → 200, licznik 3, 3 żądania', async () => {
+    const res = await wywolaj(ENV_ON(kvZAudytem(), { AUDIT_PLACES_DAILY_BUDGET: '' }));
+    expect(res.status).toBe(200);
+    expect(licznik(DZIS())).toBe(3);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([['0'], ['-5'], ['abc']])(
+    'run_audit (ocena firmy): budżet %j → odmowa, 0 żądań Places',
+    async (v) => {
+      const env = {
+        AUDIT_PLACES: '1',
+        AUDIT_PLACES_DAILY_BUDGET: v,
+        GOOGLE_BACKEND_KEY: 'k',
+        DB: B.DB,
+      } as never;
+      await expect(reputacjaWBudzecie(env, undefined, 'Mixture')).rejects.toThrow(/budżet/);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(licznik(DZIS())).toBeNull();
+    },
+  );
 });

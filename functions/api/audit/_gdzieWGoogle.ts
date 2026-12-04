@@ -10,7 +10,7 @@
  *   czasu PLACES_TIMEOUT_MS, więc całość ≤ 8 s.
  * - K3: jedyny dozwolony adres wychodzący to PLACES_TEXT_SEARCH_URL (allowlista w `placesFetch`).
  * - A15: dzienny budżet zapytań Places (PLACES_DZIENNY_BUDZET, zmiana bez wdrożenia:
- *   `AUDIT_PLACES_DAILY_BUDGET`). MIX-2586 (K3): licznik w D1 `rate_counters` (migracja 0010),
+ *   `AUDIT_PLACES_DAILY_BUDGET`, odczyt w `budzetPlacesZEnv`: „0” = 0, zła wartość = 0). MIX-2586 (K3): licznik w D1 `rate_counters` (migracja 0010),
  *   rezerwacja JEDNĄ atomową instrukcją (BUDZET_SQL) „całość albo nic”: 299/300 + 3 hasła = odmowa
  *   i licznik bez zmian (wcześniej KV: odczyt-zapis bez atomowości, jednostka zużyta bez zapytania).
  *   Fail-closed: brak D1, błąd, timeout albo wynik spoza kształtu = brak zapytania.
@@ -37,6 +37,24 @@ export const PLACES_TEXT_SEARCH_URL = 'https://places.googleapis.com/v1/places:s
 export const PLACES_TIMEOUT_MS = 8_000;
 /** A15: domyślny dzienny budżet wszystkich zapytań Places z audytu (spec: np. 300 na dobę). */
 export const PLACES_DZIENNY_BUDZET = 300;
+
+/**
+ * MIX-2727 (uwaga U3 werdyktu MIX-2586): dzienny budżet Places z env `AUDIT_PLACES_DAILY_BUDGET`.
+ * - brak zmiennej albo pusty tekst = domyślne PLACES_DZIENNY_BUDZET (300);
+ * - „0” = 0 zapytań (Places wyłączone na dobę; trafienia w cache dalej działają);
+ * - nieujemna liczba całkowita zapisana cyframi = ta liczba;
+ * - cokolwiek innego („-5”, „abc”, „ 300”, „1.5”) = fail-closed 0 i JEDNA linia logu.
+ * Nigdy nie wraca po cichu do 300 przy złej wartości (wcześniej `envInt` dawał 300 dla „0” i „-5”).
+ */
+export function budzetPlacesZEnv(v: unknown): number {
+  if (v === undefined || v === null || v === '') return PLACES_DZIENNY_BUDZET;
+  if (typeof v === 'string' && /^[0-9]+$/.test(v) && Number.isSafeInteger(Number(v))) {
+    return Number(v);
+  }
+  if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) return v;
+  console.error('[places] AUDIT_PLACES_DAILY_BUDGET: zła wartość, budżet 0 (fail-closed)');
+  return 0;
+}
 /** Czas życia wpisu cache Places (sekundy): 24 h. */
 export const PLACES_CACHE_TTL_S = 86_400;
 /** Pola miejsca, które wolno nam zapisać w cache (i jedyne, o które pytamy Google). */
@@ -256,12 +274,15 @@ export const kluczBudzetu = (now: Date) => `${PREFIKS_BUDZETU}${now.toISOString(
  * TYLKO gdy zapisana wartość jest nieujemną liczbą całkowitą i wynik ≤ limit (WHERE przy
  * DO UPDATE; uszkodzony wiersz = odmowa, nie „0”). Brak zwróconego wiersza = odmowa, licznik bez
  * zmian. Parametry: k, ile, win, exp, limit. D1 wykonuje instrukcje po kolei, więc dwa
- * równoległe żądania nie przekroczą limitu razem.
+ * równoległe żądania nie przekroczą limitu razem. MIX-2727 (U2 werdyktu MIX-2586): także
+ * PIERWSZE wstawienie pilnuje limitu w SQL (INSERT … SELECT … WHERE 1 ≤ ile ≤ limit), więc
+ * ile = 4 przy limicie 3 nie tworzy wiersza nawet bez warunku `ile > limit` w JS.
  */
-export const BUDZET_SQL = `INSERT INTO rate_counters (k, n, win, exp) VALUES (?, ?, ?, ?)
+export const BUDZET_SQL = `INSERT INTO rate_counters (k, n, win, exp)
+SELECT ?1, ?2, ?3, ?4 WHERE ?2 >= 1 AND ?2 <= ?5
 ON CONFLICT(k) DO UPDATE SET n = rate_counters.n + excluded.n
 WHERE typeof(rate_counters.n) = 'integer' AND rate_counters.n >= 0
-  AND rate_counters.n + excluded.n <= ?
+  AND rate_counters.n + excluded.n <= ?5
 RETURNING n`;
 
 /** Pierwsze użycie audit_id wstawia wiersz i zwraca go; każde następne = brak wiersza. */
