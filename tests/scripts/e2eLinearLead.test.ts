@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import {
   idDozwolone,
   komentarzeZadania,
+  przypadekC,
   przypadekE,
   adresE2E,
   czekaj,
@@ -3645,6 +3646,24 @@ describe('przebieg: tryb testowy Turnstile na Preview (MIX-2795)', () => {
     expect(w.wyniki.f.status).toBe('skip');
     expect(w.kod).toBe(2);
     expect(a.posty.filter((p) => p === '/api/audit/capture-lead')).toHaveLength(1);
+  });
+
+  it('przypadekC wprost: zadanie mimo trybu testowego trafia do ctx.utworzone (sprzątanie bez migawki), flaga ustawiona', async () => {
+    const { ctx } = kontekst(
+      {
+        nadpiszPost: {
+          '/api/estimation/public-quote': (dodaj) => {
+            dodaj('example.com', 'kalkulator: 5 000–9 000 zł', ['kalkulator', 'test']);
+            return testowa({ status: 'ok' });
+          },
+        },
+      },
+      ENV,
+    );
+    const w = await przypadekC(ctx);
+    expect(w.status).toBe('fail');
+    expect([...ctx.utworzone]).toEqual(['LEA-11']);
+    expect(ctx.trybTestowy).toBe(true);
   });
 
   it('podsumuj: porażka ma pierwszeństwo przed trybem testowym (kod 1), sam test = kod 2', () => {
