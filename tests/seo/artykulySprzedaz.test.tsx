@@ -166,22 +166,26 @@ describe('llms.txt przy włączonym przełączniku (scripts/lib/artykulySprzedaz
   // 13,4 s (bieg-id 261204092711-mixt-17dc39) > domyślne 5 s vitest. Limit jawny ≥ 4 × pomiar.
   const SKRYPT_BUDOWY_LIMIT_MS = 60_000;
 
-  it('skrypt budowy: wyłączony nie rusza dist, włączony dopisuje linie', () => {
-    const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'mix1856-'));
-    const file = path.join(dist, 'llms.txt');
-    fs.writeFileSync(file, llms);
-    const run = (flag: string) =>
-      execFileSync(
-        process.execPath,
-        [path.join(root, 'scripts/apply-artykuly-sprzedaz-build.mjs'), `--dist=${dist}`],
-        { env: { ...process.env, [FLAG]: flag }, encoding: 'utf8' },
-      );
-    run('');
-    expect(fs.readFileSync(file, 'utf8')).toBe(llms);
-    run('1');
-    expect(fs.readFileSync(file, 'utf8')).toBe(addArtykulyToLlms(llms));
-    fs.rmSync(dist, { recursive: true, force: true });
-  }, SKRYPT_BUDOWY_LIMIT_MS);
+  it(
+    'skrypt budowy: wyłączony nie rusza dist, włączony dopisuje linie',
+    () => {
+      const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'mix1856-'));
+      const file = path.join(dist, 'llms.txt');
+      fs.writeFileSync(file, llms);
+      const run = (flag: string) =>
+        execFileSync(
+          process.execPath,
+          [path.join(root, 'scripts/apply-artykuly-sprzedaz-build.mjs'), `--dist=${dist}`],
+          { env: { ...process.env, [FLAG]: flag }, encoding: 'utf8' },
+        );
+      run('');
+      expect(fs.readFileSync(file, 'utf8')).toBe(llms);
+      run('1');
+      expect(fs.readFileSync(file, 'utf8')).toBe(addArtykulyToLlms(llms));
+      fs.rmSync(dist, { recursive: true, force: true });
+    },
+    SKRYPT_BUDOWY_LIMIT_MS,
+  );
 
   // Werdykt r1 (mutant v5): błąd kroku musi zatrzymać build (rc ≠ 0), a nie tylko wypisać komunikat.
   it.each([
