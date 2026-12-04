@@ -120,13 +120,12 @@ describe('MIX-922: strona CMS po JS przy niedostępnym Sanity', () => {
       vi.mocked(fn as () => Promise<unknown>).mockRejectedValue(new Error('Sanity 503'));
     }
   });
-  afterEach(async () => {
+  afterEach(() => {
     cleanup();
     document.getElementById(CMS_SNAPSHOT_ID)?.remove();
     vi.restoreAllMocks();
-    // MIX-2733: canonical odmontowanej strony znika dopiero w klatce Helmeta — następny test
-    // startuje z czystym <head> (izolacja, nie poprawka wyniku).
-    await poKlatkachHelmeta();
+    // MIX-2733: straż izolacji — po odmontowaniu ostatniej instancji Helmet zdejmuje tagi od razu
+    // (bez klatki; mutant M18), więc następny test startuje z czystym <head>.
     expect(canonical()).toBeNull();
   });
 
