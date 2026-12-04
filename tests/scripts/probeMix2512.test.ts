@@ -30,6 +30,8 @@ import {
   scrubSecrets,
   snippet,
   summarizeScenario,
+  webSocketEntry,
+  webSocketProblems,
 } from '../../scripts/probe-mix2512-har.mjs';
 
 const PROD = 'https://mixturemarketing.pl';
@@ -774,6 +776,23 @@ describe('MIX-2831 (R1/R2): proxy wyjścia z listą hostów, flagi i profil Chro
     expect(CHROME_PREFS.dns_prefetching.enabled).toBe(false);
     expect(Object.isFrozen(CHROME_PREFS)).toBe(true);
   });
+  it('MIX-2834 (U5): CHROME_PREFS zamrożone w głąb, zmiana zagnieżdżonego pola rzuca błąd', () => {
+    const p = CHROME_PREFS as unknown as Record<string, Record<string, unknown>>;
+    for (const k of ['webrtc', 'net', 'dns_prefetching']) expect(Object.isFrozen(p[k]), k).toBe(true);
+    expect(() => {
+      p.webrtc.ip_handling_policy = 'default';
+    }).toThrow(TypeError);
+    expect(() => {
+      p.net.network_prediction_options = 0;
+    }).toThrow(TypeError);
+    expect(() => {
+      p.dns_prefetching.enabled = true;
+    }).toThrow(TypeError);
+    expect(() => {
+      p.webrtc.nowe_pole = 1;
+    }).toThrow(TypeError);
+    expect(CHROME_PREFS.webrtc.ip_handling_policy).toBe('disable_non_proxied_udp');
+  });
 });
 
 describe('MIX-2831 (R3): obsługa żądań w main() i w warstwie przeglądarki', () => {
@@ -958,7 +977,7 @@ describe('MIX-2831: proxy wyjścia na prawdziwych gniazdach (bez Chrome, tylko 1
 });
 
 describe('MIX-2831 (R1): karta przed nawigacją', () => {
-  it('service worker omijany (setBypassServiceWorker(true)) i WebSockety liczone bez zapytania', async () => {
+  it('service worker omijany (setBypassServiceWorker(true)) i WebSockety oceniane, ślad bez zapytania', async () => {
     const calls: string[] = [];
     const handlers: Record<string, (e: { url: string }) => void> = {};
     const page = {
@@ -974,10 +993,85 @@ describe('MIX-2831 (R1): karta przed nawigacją', () => {
         },
       }),
     };
-    const ws = await preparePage(page);
+    const ws = await preparePage(page, WS_BASE);
     expect(calls).toEqual(['bypass:true', 'Network.enable']);
     handlers['Network.webSocketCreated']({ url: 'wss://ws-out.test/w?x=example.com' });
     handlers['Network.webSocketCreated']({ url: 'nie adres' });
-    expect(ws).toEqual(['wss://ws-out.test/w', 'zły adres']);
+    handlers['Network.webSocketCreated']({ url: `${WS_BASE.replace('https', 'wss')}/assets/ws` });
+    expect(ws).toEqual([
+      { path: 'wss://ws-out.test/w', allowed: false, guestHit: true },
+      { path: 'zły adres', allowed: false, guestHit: false },
+      { path: 'wss://mixture.example/assets/ws', allowed: true, guestHit: false },
+    ]);
+    expect(JSON.stringify(ws)).not.toContain('example.com');
+  });
+});
+
+const WS_BASE = 'https://mixture.example';
+describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa = błąd (fails, rc 1)', () => {
+  // A10 z werdyktu MIX-2831: ws do originu / hosta z listy na ścieżce spoza listy, adres gościa w zapytaniu.
+  it.each([
+    ['A10 bramka na originie z adresem gościa', 'wss://mixture.example/g/collect?a10=example.com', true],
+    ['bramka na originie bez gościa', 'wss://mixture.example/g/collect', false],
+    ['ścieżka spoza listy', 'wss://mixture.example/ws', false],
+    ['prefiks bez pliku', 'wss://mixture.example/assets/', false],
+    ['inna wielkość liter', 'wss://mixture.example/ASSETS/ws', false],
+    ['przejście %2e%2e', 'wss://mixture.example/assets/%2e%2e/g/collect', false],
+    ['średnik', 'wss://mixture.example/assets/x;/g', false],
+    ['podwójny ukośnik', 'wss://mixture.example/assets//ws', false],
+    ['ws bez TLS na ścieżce z listy', 'ws://mixture.example/assets/ws', false],
+    ['inny port originu', 'wss://mixture.example:8443/assets/ws', false],
+    ['dane logowania w adresie', 'wss://u:p@mixture.example/assets/ws', false],
+    ['A11 host z listy, ścieżka spoza listy', 'wss://cdn.sanity.io/a11', false],
+    ['host z listy, zakodowane przejście', 'wss://cdn.sanity.io/images/..%2f..%2fx', false],
+    ['host spoza listy', 'wss://ws-out.test/w', false],
+    ['Google', 'wss://www.google.com/g/collect', false],
+  ])('%s: %s', (_, url, guest) => {
+    const e = webSocketEntry(url, WS_BASE);
+    expect(e.allowed).toBe(false);
+    expect(e.guestHit).toBe(guest);
+    expect(webSocketProblems([e])).toHaveLength(1);
+    expect(e.path).not.toContain('?');
+  });
+  it.each([
+    ['zapytanie surowe', 'wss://mixture.example/assets/ws?u=https://example.com'],
+    ['zapytanie zakodowane', 'wss://mixture.example/assets/ws?u=https%3A%2F%2Fexample.com'],
+    ['zapytanie zakodowane 2x', 'wss://mixture.example/assets/ws?u=https%253A%252F%252Fexample.com'],
+    ['base64 w zapytaniu', `wss://mixture.example/assets/ws?z=${b64('https://example.com/')}`],
+    ['base64url w ścieżce', `wss://mixture.example/assets/${b64url('https://example.com/x')}`],
+    ['wielkie litery', 'wss://mixture.example/assets/ws?u=EXAMPLE.COM'],
+    ['host z listy', 'wss://cdn.sanity.io/images/ws?ref=example.com'],
+  ])('ścieżka z listy, ale adres gościa (%s) = błąd', (_, url) => {
+    const e = webSocketEntry(url, WS_BASE);
+    expect(e.allowed).toBe(true);
+    expect(e.guestHit).toBe(true);
+    expect(webSocketProblems([e])).toEqual([`${e.path} (adres gościa)`]);
+  });
+  it.each([
+    ['origin, prefiks z listy', 'wss://mixture.example/assets/ws-ok'],
+    ['origin, zapytanie bez gościa', 'wss://mixture.example/portfolio/live?t=1'],
+    ['origin, dokładna strona', 'wss://mixture.example/'],
+    ['origin, port 443 jawnie', 'wss://mixture.example:443/assets/ws'],
+    ['wielkie litery w schemacie i hoście', 'WSS://MIXTURE.EXAMPLE/assets/ws'],
+    ['host z listy na ścieżce z listy', 'wss://cdn.sanity.io/images/live'],
+    ['Turnstile na ścieżce z listy', 'wss://challenges.cloudflare.com/turnstile/v0/ws'],
+  ])('noga dodatnia: %s przechodzi bez błędu', (_, url) => {
+    const e = webSocketEntry(url, WS_BASE);
+    expect(e).toMatchObject({ allowed: true, guestHit: false });
+    expect(webSocketProblems([e])).toEqual([]);
+  });
+  it('opis błędu: poza listą i adres gościa razem, dobre pominięte, kolejność zachowana', () => {
+    const list = [
+      webSocketEntry('wss://mixture.example/assets/ok', WS_BASE),
+      webSocketEntry('wss://mixture.example/g/collect?u=example.com', WS_BASE),
+      webSocketEntry('wss://ws-out.test/w', WS_BASE),
+      webSocketEntry('nie adres', WS_BASE),
+    ];
+    expect(webSocketProblems(list)).toEqual([
+      'wss://mixture.example/g/collect (poza listą) (adres gościa)',
+      'wss://ws-out.test/w (poza listą)',
+      'zły adres (poza listą)',
+    ]);
+    expect(webSocketProblems([])).toEqual([]);
   });
 });

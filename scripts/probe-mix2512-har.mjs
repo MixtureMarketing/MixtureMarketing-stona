@@ -273,8 +273,14 @@ export async function startEgressProxy(baseOrigin, { upstream = null } = {}) {
   return { port: server.address().port, stats, close };
 }
 
+/** Zamrożenie w głąb (MIX-2834, U5): zmiana zagnieżdżonego pola rzuca TypeError (moduł ESM = tryb ścisły). */
+export function deepFreeze(o) {
+  for (const v of Object.values(o)) if (v && typeof v === 'object') deepFreeze(v);
+  return Object.freeze(o);
+}
+
 // Profil Chrome (R1/R2): WebRTC bez UDP poza proxy (STUN omija proxy HTTP), bez predykcji sieci i DNS prefetch.
-export const CHROME_PREFS = Object.freeze({
+export const CHROME_PREFS = deepFreeze({
   webrtc: {
     ip_handling_policy: 'disable_non_proxied_udp',
     multiple_routes_enabled: false,
@@ -394,17 +400,35 @@ export function handleBrowserPaused(session, e, baseOrigin, stats) {
 }
 
 /**
- * Karta przed nawigacją (R1): service worker omijany (żądania strony idą do sieci przez strażnika strony, nie przez
- * SW) i licznik WebSocketów (ws nie przechodzi przez przechwytywanie; host sprawdza proxy). Zwraca tablicę ws.
+ * MIX-2834 (U2 z MIX-2831): ocena WebSocketu z karty. CDP nie przerywa ws (proxy sprawdza tylko host:port), więc
+ * narzędzie ocenia go tą samą listą co https: wss -> https (ws bez TLS = poza listą), ścieżka z BASE_PATHS albo
+ * ALLOWED_FOREIGN; adres gościa szukany w CAŁYM adresie (także w zapytaniu, w każdej postaci z has()).
+ * Ślad bez zapytania. Zły ws (poza listą albo z adresem gościa) main() wpisuje do fails (rc 1).
  */
-export async function preparePage(page) {
+export function webSocketEntry(url, baseOrigin) {
+  const x = parse(url);
+  const guestHit = has(url);
+  if (!x) return { path: 'zły adres', allowed: false, guestHit };
+  const allowed = x.protocol === 'wss:' && isAllowed(`https:${x.href.slice(4)}`, baseOrigin);
+  return { path: `${x.protocol}//${x.host}${x.pathname}`, allowed, guestHit };
+}
+
+/** Opisy złych WebSocketów (poza listą albo z adresem gościa); pusta lista = dobrze. */
+export function webSocketProblems(webSockets) {
+  return webSockets
+    .filter((w) => !w.allowed || w.guestHit)
+    .map((w) => `${w.path}${w.allowed ? '' : ' (poza listą)'}${w.guestHit ? ' (adres gościa)' : ''}`);
+}
+
+/**
+ * Karta przed nawigacją (R1): service worker omijany (żądania strony idą do sieci przez strażnika strony, nie przez
+ * SW) i rejestr WebSocketów z oceną webSocketEntry (ws nie przechodzi przez przechwytywanie). Zwraca tablicę ws.
+ */
+export async function preparePage(page, baseOrigin) {
   await page.setBypassServiceWorker(true);
   const webSockets = [];
   const cdp = await page.createCDPSession();
-  cdp.on('Network.webSocketCreated', (e) => {
-    const x = parse(e.url);
-    webSockets.push(x ? `${x.protocol}//${x.host}${x.pathname}` : 'zły adres');
-  });
+  cdp.on('Network.webSocketCreated', (e) => webSockets.push(webSocketEntry(e.url, baseOrigin)));
   await cdp.send('Network.enable');
   return webSockets;
 }
@@ -695,7 +719,7 @@ async function main() {
     const ctx = await browser.createBrowserContext();
     const page = await ctx.newPage();
     await page.setViewport({ width: 1366, height: 768 });
-    const webSockets = await preparePage(page);
+    const webSockets = await preparePage(page, base.origin);
     const entries = [];
     const docs = [];
     const writes = [];
@@ -807,6 +831,9 @@ async function main() {
     await fs.writeFile(path.join(out, `${sc.name}.har`), buildHar(entries, scrub));
     summary.scenarios[sc.name] = r;
     await ctx.close();
+    const badWs = webSocketProblems(webSockets);
+    if (badWs.length)
+      summary.fails.push(`${sc.name}: WebSocket poza listą albo z adresem gościa: ${badWs.join(', ')}`);
   }
   await browser.close();
   await proxy.close();
@@ -824,7 +851,7 @@ async function main() {
   console.log(text);
   for (const [n, r] of Object.entries(summary.scenarios)) {
     console.log(
-      `WYNIK ${n}: trafienia=${r.hits.total} (zaraz=${r.hits.zaraz}, google=${r.hits.google}; url=${r.hits.inUrl}, treść=${r.hits.inBody}, referer=${r.hits.inReferer}) żądania_analityczne=${r.analyticsRequestsScenario} (zaraz=${r.zarazRequestsScenario}) kontrola_sciezki_audytu=${r.auditPathSeenScenario} beacony=${r.beaconsScenario} zapisy_przerwane=${r.writesBlocked.length} poza_lista=${r.offListBlocked.length} (z_adresem_goscia=${r.offListBlocked.filter((e) => e.guestHit).length}) websockety=${(r.webSockets || []).length} adres_w_pasku=${r.guestInBarEver} do_ms=${r.guestInBarMs}`,
+      `WYNIK ${n}: trafienia=${r.hits.total} (zaraz=${r.hits.zaraz}, google=${r.hits.google}; url=${r.hits.inUrl}, treść=${r.hits.inBody}, referer=${r.hits.inReferer}) żądania_analityczne=${r.analyticsRequestsScenario} (zaraz=${r.zarazRequestsScenario}) kontrola_sciezki_audytu=${r.auditPathSeenScenario} beacony=${r.beaconsScenario} zapisy_przerwane=${r.writesBlocked.length} poza_lista=${r.offListBlocked.length} (z_adresem_goscia=${r.offListBlocked.filter((e) => e.guestHit).length}) websockety=${(r.webSockets || []).length} (zle=${webSocketProblems(r.webSockets || []).length}) adres_w_pasku=${r.guestInBarEver} do_ms=${r.guestInBarMs}`,
     );
   }
   const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);

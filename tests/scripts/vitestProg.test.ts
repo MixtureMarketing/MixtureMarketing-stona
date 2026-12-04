@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import {
   CHROME_TEST_FILE,
   CHROME_TEST_TITLE,
+  E2E_PROBE_FILE,
   MIN_TESTOW,
   WYMAGANE_PLIKI,
   ZAPAS_MINIMUM,
@@ -43,6 +44,7 @@ const raport = (passed: number, chromeStatus: string | null, pending = 0) => ({
     },
     plikZaliczony(PLIK_LISTY),
     plikZaliczony(PLIK_PROGU),
+    plikZaliczony(E2E_PROBE_FILE),
     {
       name: `/tmp/w/${CHROME_TEST_FILE}`,
       status: 'passed',
@@ -157,13 +159,31 @@ const bezPliku = (rel: string) => (p: Plik[]) => p.filter((x) => x.name !== `${R
 const ocen = (r: object, chromeJest = false) => ocenRaport(r, { prog: 0, chromeJest, root: ROOT });
 
 describe('MIX-2445: wymagane pliki testow strazy', () => {
-  it('allowlista: plik listy, plik progu i plik Chrome', () => {
-    expect([...WYMAGANE_PLIKI]).toEqual([PLIK_LISTY, PLIK_PROGU, CHROME_TEST_FILE]);
+  it('allowlista: plik listy, plik progu, plik Chrome i e2e narzędzia pomiaru (MIX-2834)', () => {
+    expect([...WYMAGANE_PLIKI]).toEqual([PLIK_LISTY, PLIK_PROGU, CHROME_TEST_FILE, E2E_PROBE_FILE]);
+    expect(E2E_PROBE_FILE).toBe('tests/scripts/probeMix2831.e2e.test.ts');
   });
-  it('noga ujemna: wszystkie trzy uruchomione i zaliczone (Chrome brak, jego test skipped) = zielono', () => {
+  it('atak MIX-2834: e2e narzędzia pomiaru pominięte (ctx.skip, brak Chrome) = czerwono z nazwą pliku', () => {
+    const r = zmien(raport(10, 'skipped', 2), (p) =>
+      p.map((x) =>
+        x.name === `${ROOT}/${E2E_PROBE_FILE}`
+          ? {
+              ...x,
+              status: 'skipped',
+              assertionResults: x.assertionResults.map((a) => ({ ...a, status: 'skipped' })),
+            }
+          : x,
+      ),
+    );
+    const t = ocen(r).linie.join('\n');
+    expect(ocen(r).ok).toBe(false);
+    expect(t).toContain(`WYMAGANY PLIK: ${E2E_PROBE_FILE} ma 0 zaliczonych testow (z 1)`);
+    expect(t).toContain(`MINIMUM TESTOW: ${E2E_PROBE_FILE} ma 0 zaliczonych testow < minimum 1`);
+  });
+  it('noga ujemna: wszystkie cztery uruchomione i zaliczone (Chrome brak, jego test skipped) = zielono', () => {
     const w = ocen(raport(10, 'skipped', 1));
     expect(w.ok).toBe(true);
-    expect(w.linie.join('\n')).toMatch(/wymagane pliki testow: 3 uruchomione i zaliczone/);
+    expect(w.linie.join('\n')).toMatch(/wymagane pliki testow: 4 uruchomione i zaliczone/);
   });
   it('noga ujemna: Chrome jest i wszystko passed = zielono', () => {
     expect(ocen(raport(10, 'passed'), true).ok).toBe(true);
@@ -345,8 +365,9 @@ describe('MIX-2453: minimalna liczba testow w kazdym pliku strazy', () => {
     expect(Object.keys(MIN_TESTOW).sort()).toEqual([...WYMAGANE_PLIKI].sort());
     expect(MIN_TESTOW).toEqual({
       [PLIK_LISTY]: 33,
-      [PLIK_PROGU]: 50,
+      [PLIK_PROGU]: 51,
       [CHROME_TEST_FILE]: 87,
+      [E2E_PROBE_FILE]: 1,
     });
     expect(Object.isFrozen(MIN_TESTOW)).toBe(true);
   });
@@ -555,7 +576,7 @@ describe('MIX-2727: CLI scripts/vitest-prog.mjs (rc i linia odmowy)', () => {
   it('noga ujemna: poprawny raport, Chrome brak, test Chrome skipped: rc == 0, linie na stdout', () => {
     const w = uruchom(raportCli());
     expect(w.rc).toBe(0);
-    expect(w.out).toContain('wymagane pliki testow: 3 uruchomione i zaliczone');
+    expect(w.out).toContain('wymagane pliki testow: 4 uruchomione i zaliczone');
     expect(w.out).toContain('chrome=brak');
     expect(w.err).toBe('');
   }, 60_000);
