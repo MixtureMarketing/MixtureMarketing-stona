@@ -218,7 +218,8 @@ describe('MIX-2832 stan „liczę” po wysyłce', () => {
   });
 
   it('nakładka „liczę” pod stałym menu strony (--z-nav) i nad paskiem ceny (z-40)', async () => {
-    const css = readFileSync(resolvePath(dirname(new URL(import.meta.url).pathname), '../../../index.css'), 'utf8');
+    const here = dirname(new URL(import.meta.url).pathname);
+    const css = readFileSync(resolvePath(here, '../../../index.css'), 'utf8');
     const nav = Number(/--z-nav:\s*(\d+)/.exec(css)?.[1]);
     expect(nav).toBeGreaterThan(41);
     submitPublicQuote.mockReturnValue(new Promise(() => {}));
