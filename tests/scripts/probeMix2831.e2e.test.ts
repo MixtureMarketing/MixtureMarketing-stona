@@ -51,7 +51,10 @@ try { const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${
 const SW = `self.addEventListener('install', (e) => e.waitUntil(Promise.all([
   fetch('https://sw-out.test/i'), fetch('https://cdn.sanity.io/images/sw-ok.png'), fetch('/g/collect?sw=1'),
 ].map((p) => p.catch(() => {})))));
-self.addEventListener('activate', () => { try { new WebSocket('wss://swws-out.test/w'); } catch (e) {} });`;
+self.addEventListener('activate', (e) => { try { new WebSocket('wss://swws-out.test/w'); } catch (x) {}
+  e.waitUntil(self.clients.claim()); });
+// SW przejmuje żądania strony: bez setBypassServiceWorker strażnik strony by ich nie widział
+self.addEventListener('fetch', (e) => e.respondWith(fetch(e.request)));`;
 const SHW = `fetch('https://shw-out.test/s').catch(() => {}); fetch('https://cdn.sanity.io/images/shw-ok.png').catch(() => {});
 fetch('/g/collect?shw=1').catch(() => {}); try { new WebSocket('wss://shwws-out.test/w'); } catch (e) {}`;
 const FRAME = `<script>fetch('https://frame-out.test/f').catch(() => {});
@@ -194,6 +197,17 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
         Number(/WYNIK przegladarka: przerwane=(\d+)/.exec(run.out)?.[1]),
         diag,
       ).toBeGreaterThan(0);
+
+      // setBypassServiceWorker: strażnik strony widzi bramkę na własnym originie w każdym scenariuszu (nie SW)
+      const summary = JSON.parse(fs.readFileSync(`${dir}/out/podsumowanie.json`, 'utf8'));
+      for (const [n, r] of Object.entries(summary.scenarios) as [
+        string,
+        { offListBlocked: { path: string }[] },
+      ][])
+        expect(
+          [n, r.offListBlocked.some((e) => e.path === `${BASE_HOST}/g/collect`)],
+          diag,
+        ).toEqual([n, true]);
 
       // K1/K2: WSZYSTKIE hosty, które wyszły z narzędzia, są na liście (żaden kanał, żaden ruch Chrome)
       const hosts = [...new Set(connects)];
