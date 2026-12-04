@@ -180,7 +180,7 @@ describe('MIX-1815 r3: formularz', () => {
     await reachResult();
     expect(screen.queryByTestId('calc-form-box')).toBeNull();
     expect(
-      screen.getByRole('heading', { level: 2, name: /^Twój projekt: .*zł$/ }),
+      screen.getByRole('heading', { level: 2, name: /^Twój projekt:.*zł$/ }),
     ).toBeInTheDocument();
     expect(screen.getByTestId('calc-result').textContent).not.toContain('przeniesiemy');
     fireEvent.click(screen.getByRole('link', { name: 'Umów rozmowę' }));

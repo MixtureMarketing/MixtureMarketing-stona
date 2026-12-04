@@ -73,7 +73,7 @@ describe('MIX-1892 / MIX-2832 oś czasu na ekranie wyniku (jeden wygląd, układ
       await reachResult();
 
       const box = screen.getByTestId('calc-result');
-      const head = screen.getByRole('heading', { level: 2, name: /^Twój projekt: .*zł$/ });
+      const head = screen.getByRole('heading', { level: 2, name: /^Twój projekt:.*zł$/ });
       await waitFor(() => expect(head).toHaveFocus());
       expect(box.textContent).toContain('27 500 – 53 000 zł');
       expect(screen.getByRole('link', { name: /Umów rozmowę/ })).toBeInTheDocument();
