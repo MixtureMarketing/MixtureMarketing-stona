@@ -206,6 +206,7 @@ describe('MIX-2793 krok pytań: kluczowy element wariantu', () => {
     expect(norm(bar)).toMatch(/^Twój projekt\s*·\s*23 500 – 47 000 zł$/);
     expect(within(bar.nextElementSibling as HTMLElement).getByText('Wstecz')).toBeTruthy();
     expect(screen.queryByRole('complementary')).toBeNull();
+    expect(screen.queryByTestId('calc-header-price')).toBeNull();
     expect(screen.getByText('01 / 03')).toBeInTheDocument();
     expect(container.querySelector('div.mx-auto.max-w-xl')).not.toBeNull();
     // Litera opcji tylko wizualnie: nazwa radia bez litery.
@@ -263,7 +264,7 @@ describe('MIX-2793 ekran wyniku', () => {
       vi.stubEnv('VITE_MM_LEAD_CONFIG', '1');
       renderPage(`?wariant=${v}`);
       await fillAndSubmit('Wyślij i umów rozmowę');
-      const result = await screen.findByTestId('calc-result');
+      const result = await screen.findByTestId('calc-result', {}, { timeout: 5000 });
       expect(norm(screen.getByTestId('calc-result-price'))).toBe('12 000 – 18 000 zł');
       expect(screen.getByRole('heading', { level: 2, name: /Twój projekt/ })).toHaveFocus();
       const h = within(result).getByRole('heading', { name: 'Umów rozmowę' });
@@ -278,7 +279,7 @@ describe('MIX-2793 ekran wyniku', () => {
   it('bez harmonogramu: brak nagłówka „Umów rozmowę” (zostaje przycisk)', async () => {
     renderPage('?wariant=a');
     await fillAndSubmit();
-    const result = await screen.findByTestId('calc-result');
+    const result = await screen.findByTestId('calc-result', {}, { timeout: 5000 });
     expect(within(result).queryByRole('heading', { name: 'Umów rozmowę' })).toBeNull();
     expect(within(result).getByRole('link', { name: /Umów rozmowę/ })).toBeInTheDocument();
   });

@@ -124,8 +124,9 @@ const PublicCalculator: React.FC = () => {
           />
         ) : null
       }
-      aside={variant === 'a' ? <ProjectAside state={live} /> : null}
-      headerPrice={variant === 'b' && liveEnabled ? <HeaderPrice state={live} /> : null}
+      // Prawą kolumnę renderuje tylko układ A, cenę w nagłówku tylko układ B (VariantFormLayout).
+      aside={variant ? <ProjectAside state={live} /> : null}
+      headerPrice={variant && liveEnabled ? <HeaderPrice state={live} /> : null}
       configPreview={
         configEnabled ? <ConfigPreview goal={c.answers.project_goal} scope={live.scope} /> : null
       }
