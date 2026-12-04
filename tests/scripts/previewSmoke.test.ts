@@ -301,6 +301,7 @@ describe('preview-smoke: znacznik', () => {
     expect(spr(html, '/x/', { '/x/': ['Polityka Prywatności', ''] })).toEqual({ ok: false, powod });
     expect(spr(html, '/x/', { '/x/': 'Polityka Prywatności' })).toEqual({ ok: false, powod });
     expect(spr(html, '/x/', { '/x/': [] })).toEqual({ ok: false, powod });
+    expect(spr(html, '/x/', null)).toEqual({ ok: false, powod });
     expect(spr(html, '/x/', { '/x/': ['Polityka Prywatności'] })).toEqual({ ok: true });
   });
   it('MIX-2784: klucz z prototypu mapy nie jest znacznikiem', () => {
