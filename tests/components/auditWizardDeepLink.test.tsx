@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -19,7 +20,7 @@ import {
   type Mock,
   type MockInstance,
 } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { configure, render, screen, waitFor } from '@testing-library/react';
 import { auditService, type AuditOgolny } from '@/services/auditService';
 import { CONSENT_STORAGE_KEY } from '@/utils/consentValue';
 import { REFUSED, sanitizeGa4Event } from '@/utils/ga4Events';
@@ -86,6 +87,16 @@ const named = (name: string) => hits.filter((h) => h.event === name);
 
 const setConsent = (analytics: boolean) =>
   window.localStorage.setItem(CONSENT_STORAGE_KEY, JSON.stringify({ analytics, marketing: false }));
+
+// MIX-2733: pod obciążeniem pełnej kontroli domyślne 1 s czekania RTL (findBy/waitFor) to za
+// mało (bieg m2733-s3 3a: render kreatora 1,4 s już na spokojnej maszynie). Dłuższe czekanie
+// nie zmienia żadnej asercji; test i tak kończy się, gdy warunek jest spełniony.
+configure({ asyncUtilTimeout: 5000 });
+vi.setConfig({ testTimeout: 20000 });
+// Koszt pierwszego importu kreatora poza czasem testu (wcześniej liczył się w pierwszym renderze).
+beforeAll(async () => {
+  await import('@/components/features/audit/AuditWizard');
+});
 
 const origUrl = window.location.href;
 beforeEach(() => {

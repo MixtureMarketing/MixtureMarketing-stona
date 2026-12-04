@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, cleanup } from '@testing-library/react';
+import { act, configure, render, screen, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -30,6 +30,11 @@ vi.mock('../../components/common/PortableTextRenderer', () => ({ default: () => 
 vi.mock('../../components/common/ArticleSchemaSeo', () => ({ default: () => null }));
 
 const BASE = 'https://mixturemarketing.pl';
+
+// MIX-2733: pod obciążeniem pełnej kontroli domyślne 1 s czekania RTL (findBy/waitFor) to za mało.
+// Dłuższe czekanie nie zmienia żadnej asercji; test i tak kończy się, gdy warunek jest spełniony.
+configure({ asyncUtilTimeout: 5000 });
+vi.setConfig({ testTimeout: 20000 });
 
 const putSnapshot = (data: Record<string, unknown>) => {
   const el = document.createElement('script');
