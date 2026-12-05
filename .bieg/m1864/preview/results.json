@@ -1,0 +1,199 @@
+{
+  "meta": {
+    "base": "https://dev.mixturemarketing-stona.pages.dev",
+    "viewports": [
+      "desktop",
+      "mobile"
+    ],
+    "checks": {
+      "desktop": {
+        "cta_clicks": 0,
+        "static": 0,
+        "funnel_steps": 9
+      },
+      "mobile": {
+        "cta_clicks": 0,
+        "static": 0,
+        "funnel_steps": 9
+      }
+    }
+  },
+  "safety": {
+    "aborted": 6,
+    "mocked": 0,
+    "abortedNonGet": [
+      "POST https://calendar-pa.clients6.google.com/$rpc/google.internal.calendar.v1.AppointmentBookingService/GetAppointmentServiceDefinition?%24httpHe",
+      "POST https://calendar-pa.clients6.google.com/$rpc/google.internal.calendar.v1.AppointmentBookingService/ListAvailableSlots?%24httpHeaders=X-Goog-",
+      "POST https://calendar.google.com/calendar/_/CalendarWebAppSlots/jserror?script=https%3A%2F%2Fcalendar.google.com%2Fcalendar%2Fappointments%2Fsche",
+      "POST https://calendar-pa.clients6.google.com/$rpc/google.internal.calendar.v1.AppointmentBookingService/GetAppointmentServiceDefinition?%24httpHe",
+      "POST https://calendar-pa.clients6.google.com/$rpc/google.internal.calendar.v1.AppointmentBookingService/ListAvailableSlots?%24httpHeaders=X-Goog-",
+      "POST https://calendar.google.com/calendar/_/CalendarWebAppSlots/jserror?script=https%3A%2F%2Fcalendar.google.com%2Fcalendar%2Fappointments%2Fsche"
+    ]
+  },
+  "results": [
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "desktop",
+      "name": "01 pytania załadowane",
+      "status": "pass",
+      "expected": "„Krok 1 z N” widoczny",
+      "actual": "Krok 1 z 4"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "desktop",
+      "name": "02 przejście wszystkich kroków bez odpowiedzi",
+      "status": "pass",
+      "expected": "krok kontaktowy osiągnięty",
+      "actual": "kroki: 1/4 → 2/4 → 3/4 → 4/4"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "desktop",
+      "name": "03 „Poznaj widełki” bez odpowiedzi → walidacja (bez żądania)",
+      "status": "pass",
+      "expected": "błąd + powrót do kroku z pierwszym błędem + fokus",
+      "actual": "Uzupełnij, żeby poznać widełki: Co ma robić projekt?; adres  | Krok 1 z 4 | fokus: button.group.flex.min-h-12 \"Sklep internetowy\""
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "desktop",
+      "name": "04 odpowiedzi na wszystkie pytania (pierwsza opcja)",
+      "status": "pass",
+      "expected": "krok kontaktowy, brak błędów pytań",
+      "actual": "alert: Uzupełnij, żeby poznać widełki: adres e-mail"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "desktop",
+      "name": "05 niepoprawny e-mail → walidacja (bez żądania)",
+      "status": "pass",
+      "expected": "błąd e-maila widoczny, zero POST",
+      "actual": "Podaj poprawny adres e-mail."
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "desktop",
+      "name": "06 poprawny e-mail → „Wyślij i umów rozmowę”",
+      "status": "pass",
+      "expected": "POST public-quote 200, nagłówek X-MM-Turnstile-Test: 1",
+      "actual": "HTTP 200, X-MM-Turnstile-Test: 1"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "desktop",
+      "name": "07 stan wyniku (podziękowanie) wyrenderowany",
+      "status": "pass",
+      "expected": "[data-testid=calc-result] widoczny; klatka ≤ 3 s; długie zadania ≤ 200 ms łącznie",
+      "actual": "klatka 2429 ms; długie zadania 0 szt., 0 ms (blokujące 0 ms, max 0 ms); „TWÓJ PROJEKT\n:\n30 000 – 60 000 zł”"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "desktop",
+      "name": "08 wysyłka leada (nasz POST, nie kalendarz Google)",
+      "status": "pass",
+      "expected": "POST /api/estimation/public-quote 200 z X-MM-Turnstile-Test: 1",
+      "actual": "POST /api/estimation/public-quote 200, X-MM-Turnstile-Test: 1 (kalendarz Google, nie wysyłka: 3)"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "desktop",
+      "name": "POST kalendarza Google (strona trzecia, nie wysyłka)",
+      "status": "pass",
+      "expected": "zablokowane, nie liczone jako wysyłka leada",
+      "actual": "zablokowano 3"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "mobile",
+      "name": "01 pytania załadowane",
+      "status": "pass",
+      "expected": "„Krok 1 z N” widoczny",
+      "actual": "Krok 1 z 4"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "mobile",
+      "name": "02 przejście wszystkich kroków bez odpowiedzi",
+      "status": "pass",
+      "expected": "krok kontaktowy osiągnięty",
+      "actual": "kroki: 1/4 → 2/4 → 3/4 → 4/4"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "mobile",
+      "name": "03 „Poznaj widełki” bez odpowiedzi → walidacja (bez żądania)",
+      "status": "warn",
+      "expected": "błąd + powrót do kroku z pierwszym błędem + fokus",
+      "actual": "komunikat walidacji poza viewportem (top=864) bez przewinięcia; Uzupełnij, żeby poznać widełki: Co ma robić projekt?; adres  | Krok 1 z 4 | fokus: button.group.flex.min-h-12 \"Sklep internetowy\"",
+      "screenshot": "/home/mixture/kod/p7-mix-1864-r3/.bieg/m1864/preview/shots/0015-F_wycena_mobile_Poznaj_wide_ki_bez_odpowiedzi_walidacja_bez_dania_.png",
+      "url": "https://dev.mixturemarketing-stona.pages.dev/wycena/"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "mobile",
+      "name": "04 odpowiedzi na wszystkie pytania (pierwsza opcja)",
+      "status": "pass",
+      "expected": "krok kontaktowy, brak błędów pytań",
+      "actual": "alert: Uzupełnij, żeby poznać widełki: adres e-mail"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "mobile",
+      "name": "05 niepoprawny e-mail → walidacja (bez żądania)",
+      "status": "pass",
+      "expected": "błąd e-maila widoczny, zero POST",
+      "actual": "Podaj poprawny adres e-mail."
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "mobile",
+      "name": "06 poprawny e-mail → „Wyślij i umów rozmowę”",
+      "status": "pass",
+      "expected": "POST public-quote 200, nagłówek X-MM-Turnstile-Test: 1",
+      "actual": "HTTP 200, X-MM-Turnstile-Test: 1"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "mobile",
+      "name": "07 stan wyniku (podziękowanie) wyrenderowany",
+      "status": "pass",
+      "expected": "[data-testid=calc-result] widoczny; klatka ≤ 3 s; długie zadania ≤ 200 ms łącznie",
+      "actual": "klatka 2508 ms; długie zadania 0 szt., 0 ms (blokujące 0 ms, max 0 ms); „TWÓJ PROJEKT\n:\n30 000 – 60 000 zł”"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "mobile",
+      "name": "08 wysyłka leada (nasz POST, nie kalendarz Google)",
+      "status": "pass",
+      "expected": "POST /api/estimation/public-quote 200 z X-MM-Turnstile-Test: 1",
+      "actual": "POST /api/estimation/public-quote 200, X-MM-Turnstile-Test: 1 (kalendarz Google, nie wysyłka: 3)"
+    },
+    {
+      "kind": "funnel",
+      "page": "wycena",
+      "viewport": "mobile",
+      "name": "POST kalendarza Google (strona trzecia, nie wysyłka)",
+      "status": "pass",
+      "expected": "zablokowane, nie liczone jako wysyłka leada",
+      "actual": "zablokowano 3"
+    }
+  ]
+}

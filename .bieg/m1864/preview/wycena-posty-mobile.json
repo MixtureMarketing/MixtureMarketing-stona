@@ -1,0 +1,45 @@
+{
+  "base": "https://dev.mixturemarketing-stona.pages.dev",
+  "posts": [
+    {
+      "method": "POST",
+      "url": "https://dev.mixturemarketing-stona.pages.dev/api/estimation/public-preview",
+      "verdict": "allow-post"
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.mixturemarketing-stona.pages.dev/api/estimation/public-quote",
+      "verdict": "allow-post",
+      "status": 200,
+      "testHeader": "1"
+    },
+    {
+      "method": "POST",
+      "url": "https://calendar-pa.clients6.google.com/$rpc/google.internal.calendar.v1.AppointmentBookingService/GetAppointmentServiceDefinition?%24httpHeaders=X-Goog-Api-Key%3AAIzaSyA7GKm43l8WNxlLTjsldq9z9n80CL6KW4U%0D%0AContent-Type%3Aapplication%2Fjson%2Bprotobuf%0D%0AX-User-Agent%3Agrpc-web-javascript%2F0.1%0",
+      "verdict": "abort"
+    },
+    {
+      "method": "POST",
+      "url": "https://calendar-pa.clients6.google.com/$rpc/google.internal.calendar.v1.AppointmentBookingService/ListAvailableSlots?%24httpHeaders=X-Goog-Api-Key%3AAIzaSyA7GKm43l8WNxlLTjsldq9z9n80CL6KW4U%0D%0AContent-Type%3Aapplication%2Fjson%2Bprotobuf%0D%0AX-User-Agent%3Agrpc-web-javascript%2F0.1%0D%0A",
+      "verdict": "abort"
+    },
+    {
+      "method": "POST",
+      "url": "https://calendar.google.com/calendar/_/CalendarWebAppSlots/jserror?script=https%3A%2F%2Fcalendar.google.com%2Fcalendar%2Fappointments%2Fschedules%2FAcZssZ3BjudwE3-s8uOf_UCGGuNEPZ2We5uAymq1F2rZ1BRU23QreOwcAT6-XwOqeY1QAcD7S_0JL1p3%3Fgv%3Dtrue&error=Rpc%20failed%20due%20to%20xhr%20error.%20uri%3A%20htt",
+      "verdict": "abort"
+    }
+  ],
+  "ocena": {
+    "ok": true,
+    "reason": "POST /api/estimation/public-quote 200, X-MM-Turnstile-Test: 1 (kalendarz Google, nie wysyłka: 3)",
+    "submission": {
+      "method": "POST",
+      "url": "https://dev.mixturemarketing-stona.pages.dev/api/estimation/public-quote",
+      "verdict": "allow-post",
+      "status": 200,
+      "testHeader": "1"
+    },
+    "calendar": 3,
+    "other": []
+  }
+}

@@ -1,0 +1,294 @@
+[
+ {
+  "viewport": "desktop",
+  "zrzut": "0001-wycena_desktop_01_pytania_za_adowane.png",
+  "nazwa": "wycena-desktop-01 pytania załadowane",
+  "krok": "Krok 1 z 4",
+  "pytania": [
+   "Co ma robić projekt?"
+  ],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": [
+   "GET /api/estimation/public-questions -> 200 contractVersion:number questions[8]"
+  ]
+ },
+ {
+  "viewport": "desktop",
+  "zrzut": "0002-wycena_desktop_02_przej_cie_wszystkich_krok_w_bez_odpowiedzi.png",
+  "nazwa": "wycena-desktop-02 przejście wszystkich kroków bez odpowiedzi",
+  "krok": "Krok 4 z 4",
+  "pytania": [],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "desktop",
+  "zrzut": "0003-wycena_desktop_03_Poznaj_wide_ki_bez_odpowiedzi_walidacja_bez_dania_.png",
+  "nazwa": "wycena-desktop-03 „Poznaj widełki” bez odpowiedzi → walidacja (bez żądania)",
+  "krok": "Krok 1 z 4",
+  "pytania": [
+   "Co ma robić projekt?"
+  ],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: Co ma robić projekt?; adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "desktop",
+  "zrzut": "0004-wycena_desktop_odpowiedzi_krok_1z4.png",
+  "nazwa": "wycena-desktop-odpowiedzi-krok-1z4",
+  "krok": "Krok 1 z 4",
+  "pytania": [
+   "Co ma robić projekt?"
+  ],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "desktop",
+  "zrzut": "0005-wycena_desktop_odpowiedzi_krok_2z4.png",
+  "nazwa": "wycena-desktop-odpowiedzi-krok-2z4",
+  "krok": "Krok 2 z 4",
+  "pytania": [
+   "Kto się loguje?",
+   "Co się dzieje, gdy system stoi godzinę?",
+   "Czy przetwarzamy dane wrażliwe/płatnicze poza bramką?"
+  ],
+  "pola": 0,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "desktop",
+  "zrzut": "0006-wycena_desktop_odpowiedzi_krok_3z4.png",
+  "nazwa": "wycena-desktop-odpowiedzi-krok-3z4",
+  "krok": "Krok 3 z 4",
+  "pytania": [
+   "Czy projekt wymaga nietypowej logiki biznesowej poza standar",
+   "Czy zależy Wam na nowoczesnym, dopracowanym wrażeniu i bardz"
+  ],
+  "pola": 0,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "desktop",
+  "zrzut": "0007-wycena_desktop_odpowiedzi_krok_4z4.png",
+  "nazwa": "wycena-desktop-odpowiedzi-krok-4z4",
+  "krok": "Krok 4 z 4",
+  "pytania": [],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "desktop",
+  "zrzut": "0008-wycena_desktop_04_odpowiedzi_na_wszystkie_pytania_pierwsza_opcja_.png",
+  "nazwa": "wycena-desktop-04 odpowiedzi na wszystkie pytania (pierwsza opcja)",
+  "krok": "Krok 4 z 4",
+  "pytania": [],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "desktop",
+  "zrzut": "0009-wycena_desktop_05_niepoprawny_e_mail_walidacja_bez_dania_.png",
+  "nazwa": "wycena-desktop-05 niepoprawny e-mail → walidacja (bez żądania)",
+  "krok": "Krok 4 z 4",
+  "pytania": [],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "mobile",
+  "zrzut": "0010-wycena_mobile_01_pytania_za_adowane.png",
+  "nazwa": "wycena-mobile-01 pytania załadowane",
+  "krok": "Krok 1 z 4",
+  "pytania": [
+   "Co ma robić projekt?"
+  ],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": [
+   "GET /api/estimation/public-questions -> 200 contractVersion:number questions[8]"
+  ]
+ },
+ {
+  "viewport": "mobile",
+  "zrzut": "0011-wycena_mobile_02_przej_cie_wszystkich_krok_w_bez_odpowiedzi.png",
+  "nazwa": "wycena-mobile-02 przejście wszystkich kroków bez odpowiedzi",
+  "krok": "Krok 4 z 4",
+  "pytania": [],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "mobile",
+  "zrzut": "0013-wycena_mobile_odpowiedzi_krok_1z4.png",
+  "nazwa": "wycena-mobile-odpowiedzi-krok-1z4",
+  "krok": "Krok 1 z 4",
+  "pytania": [
+   "Co ma robić projekt?"
+  ],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "mobile",
+  "zrzut": "0014-wycena_mobile_odpowiedzi_krok_2z4.png",
+  "nazwa": "wycena-mobile-odpowiedzi-krok-2z4",
+  "krok": "Krok 2 z 4",
+  "pytania": [
+   "Kto się loguje?",
+   "Co się dzieje, gdy system stoi godzinę?",
+   "Czy przetwarzamy dane wrażliwe/płatnicze poza bramką?"
+  ],
+  "pola": 0,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "mobile",
+  "zrzut": "0015-wycena_mobile_odpowiedzi_krok_3z4.png",
+  "nazwa": "wycena-mobile-odpowiedzi-krok-3z4",
+  "krok": "Krok 3 z 4",
+  "pytania": [
+   "Czy projekt wymaga nietypowej logiki biznesowej poza standar",
+   "Czy zależy Wam na nowoczesnym, dopracowanym wrażeniu i bardz"
+  ],
+  "pola": 0,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "mobile",
+  "zrzut": "0016-wycena_mobile_odpowiedzi_krok_4z4.png",
+  "nazwa": "wycena-mobile-odpowiedzi-krok-4z4",
+  "krok": "Krok 4 z 4",
+  "pytania": [],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "mobile",
+  "zrzut": "0017-wycena_mobile_04_odpowiedzi_na_wszystkie_pytania_pierwsza_opcja_.png",
+  "nazwa": "wycena-mobile-04 odpowiedzi na wszystkie pytania (pierwsza opcja)",
+  "krok": "Krok 4 z 4",
+  "pytania": [],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ },
+ {
+  "viewport": "mobile",
+  "zrzut": "0018-wycena_mobile_05_niepoprawny_e_mail_walidacja_bez_dania_.png",
+  "nazwa": "wycena-mobile-05 niepoprawny e-mail → walidacja (bez żądania)",
+  "krok": "Krok 4 z 4",
+  "pytania": [],
+  "pola": 2,
+  "pasekCeny": [],
+  "podglad": [],
+  "alerty": [
+   "Uzupełnij, żeby poznać widełki: adres e-mail"
+  ],
+  "ladowanie": false,
+  "h1": "Ile kosztuje Twój projekt?",
+  "api": []
+ }
+]
