@@ -1328,6 +1328,7 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       'wss://mixture.example/g/collect',
       'wss://mixture.example/assets/example.com',
       'wss://mixture.example/assets/../g/x',
+      'wss://mixture.example/assets/./ok',
       'wss://mixture.example/assets/%2e%2e/g',
       'wss://mixture.example/assets/*',
       'wss://mixture.example/assets/:id',
