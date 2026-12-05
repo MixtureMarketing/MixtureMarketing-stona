@@ -1282,7 +1282,11 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       expect(webSocketProblems([e])[0], u).toContain('(poza listą)');
     }
     // ta sama lista ws, ale ścieżka spoza listy https = dalej poza listą (dwie listy naraz)
-    expect(webSocketEntry('wss://mixture.example/g/collect', WS_BASE, ['wss://mixture.example/g/collect']).allowed).toBe(false);
+    expect(
+      webSocketEntry('wss://mixture.example/g/collect', WS_BASE, [
+        'wss://mixture.example/g/collect',
+      ]).allowed,
+    ).toBe(false);
   });
   it('wsCsp: connect-src bez ws:, wss: i self (odmowa domyślna ws), wyjątki tylko z listy ws', () => {
     expect(wsCsp()).toBe('connect-src https: data: blob:');
@@ -1307,7 +1311,10 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       ' wss://mixture.example/assets/ws-ok,wss://cdn.sanity.io/images/frame-ws ',
       WS_BASE,
     );
-    expect(ok).toEqual(['wss://mixture.example/assets/ws-ok', 'wss://cdn.sanity.io/images/frame-ws']);
+    expect(ok).toEqual([
+      'wss://mixture.example/assets/ws-ok',
+      'wss://cdn.sanity.io/images/frame-ws',
+    ]);
     expect(Object.isFrozen(ok)).toBe(true);
     for (const bad of [
       'ws://mixture.example/assets/ws',
@@ -1341,7 +1348,10 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
     expect(root.params).toEqual([
       [
         'Target.setAutoAttach',
-        { ...opts, filter: [{ type: 'browser', exclude: true }, { type: 'tab', exclude: true }, {}] },
+        {
+          ...opts,
+          filter: [{ type: 'browser', exclude: true }, { type: 'tab', exclude: true }, {}],
+        },
       ],
     ]);
     expect(page.params).toEqual([
@@ -1366,6 +1376,7 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
         'Fetch.continueResponse',
         {
           requestId: 'r1',
+          responseCode: 200,
           responseHeaders: [
             ...h,
             {
@@ -1379,6 +1390,7 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
         'Fetch.continueResponse',
         {
           requestId: 'r2',
+          responseCode: 302,
           responseHeaders: [
             { name: 'Content-Security-Policy', value: 'connect-src https: data: blob:' },
           ],
@@ -1394,9 +1406,24 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
   it('fail-closed: CSP nie dołożone (inny błąd niż żądanie anulowane / cel zniknął) = cspErrors', async () => {
     const stats = { csp: 0, cspErrors: [] as string[] };
     const e = { requestId: 'r', responseStatusCode: 200, responseHeaders: [] };
-    await handleBrowserResponse(fakeSession({ 'Fetch.continueResponse': 'Invalid header' }), e, [], stats);
-    await handleBrowserResponse(fakeSession({ 'Fetch.continueResponse': 'Invalid InterceptionId.' }), e, [], stats);
-    await handleBrowserResponse(fakeSession({ 'Fetch.continueResponse': 'Target closed' }), e, [], stats);
+    await handleBrowserResponse(
+      fakeSession({ 'Fetch.continueResponse': 'Invalid header' }),
+      e,
+      [],
+      stats,
+    );
+    await handleBrowserResponse(
+      fakeSession({ 'Fetch.continueResponse': 'Invalid InterceptionId.' }),
+      e,
+      [],
+      stats,
+    );
+    await handleBrowserResponse(
+      fakeSession({ 'Fetch.continueResponse': 'Target closed' }),
+      e,
+      [],
+      stats,
+    );
     expect(stats).toEqual({ csp: 3, cspErrors: ['Invalid header'] });
   });
   it('guardBrowser: Fetch na etapie żądania i odpowiedzi; odpowiedź = CSP, żądanie = lista https', async () => {
@@ -1453,7 +1480,9 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
   it('u23: adres gościa liczony też po kanonizacji (tabulator w surowym adresie)', () => {
     const e = webSocketEntry('wss://mixture.example/assets/exam\tple.com', WS_BASE, WS_T);
     expect(e.guestHit).toBe(true);
-    expect(webSocketProblems([e])).toEqual(['wss://mixture.example/assets/example.com (adres gościa)']);
+    expect(webSocketProblems([e])).toEqual([
+      'wss://mixture.example/assets/example.com (adres gościa)',
+    ]);
   });
   it('Y13: settleAndClose czeka 500 ms na ostatnie zdarzenia ws, dopiero potem zamyka przeglądarkę', async () => {
     vi.useFakeTimers();

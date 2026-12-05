@@ -481,7 +481,12 @@ export function handleBrowserResponse(session, e, wsAllow, stats) {
     { name: 'Content-Security-Policy', value: wsCsp(wsAllow) },
   ];
   return session
-    .send('Fetch.continueResponse', { requestId: e.requestId, responseHeaders })
+    // Chrome: zmiana nagłówków wymaga też kodu odpowiedzi (inaczej „Cannot override only status or headers”)
+    .send('Fetch.continueResponse', {
+      requestId: e.requestId,
+      responseCode: e.responseStatusCode,
+      responseHeaders,
+    })
     .catch((err) => {
       const m = String(err?.message ?? err);
       if (!GONE.test(m) && !RESPONSE_GONE.test(m)) stats.cspErrors.push(m.slice(0, 80));

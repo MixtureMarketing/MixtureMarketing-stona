@@ -116,8 +116,10 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
   let accessSeen: string[] = [];
   let connects: string[] = [];
   let a10 = false; // strona z formą A10 (MIX-2834)
-  let runTool: (outDir: string, wsAllow?: string) => Promise<{ rc: number | null; out: string }> =
-    async () => ({
+  let runTool: (
+    outDir: string,
+    wsAllow?: string,
+  ) => Promise<{ rc: number | null; out: string }> = async () => ({
     rc: null,
     out: '',
   });
@@ -308,7 +310,9 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     expect(bw, diag).not.toBeNull();
     expect([Number(bw?.[2]), Number(bw?.[4])], diag).toEqual([0, 0]);
     expect(Number(bw?.[1]), diag).toBeGreaterThanOrEqual(5);
-    expect(run.out, diag).toMatch(/blokada_ws=csp odpowiedzi_z_csp=[1-9]\d* bledy_csp=0 lista_ws=6/);
+    expect(run.out, diag).toMatch(
+      /blokada_ws=csp odpowiedzi_z_csp=[1-9]\d* bledy_csp=0 lista_ws=6/,
+    );
     for (const t of ['page', 'worker', 'shared_worker', 'iframe'])
       expect(String(bw?.[5]).split(','), `${t}\n${diag}`).toContain(t);
 
@@ -404,7 +408,9 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     ).toEqual([`UPGRADE ${BASE_HOST}/assets/ws-ok?nq=1`]);
     expect(upgrades, atkDiag).toContain(`UPGRADE ${BASE_HOST}/assets/ws-ok`);
     expect(atk.out, atkDiag).toContain(`wss://${BASE_HOST}/assets/ws-ok (zapytanie)`);
-    expect(atk.out, atkDiag).toMatch(/blokada_ws=csp odpowiedzi_z_csp=[1-9]\d* bledy_csp=0 lista_ws=6/);
+    expect(atk.out, atkDiag).toMatch(
+      /blokada_ws=csp odpowiedzi_z_csp=[1-9]\d* bledy_csp=0 lista_ws=6/,
+    );
     const atkScen = atk.out
       .split('\n')
       .filter((l) => /^WYNIK (male-litery|wielkie-litery|zwiastun):/.test(l));
@@ -450,7 +456,9 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       [...new Set(reached)].filter((r) => r.startsWith('UPGRADE ')),
       emptyDiag,
     ).toEqual([]);
-    expect(empty.out, emptyDiag).toMatch(/blokada_ws=csp odpowiedzi_z_csp=[1-9]\d* bledy_csp=0 lista_ws=0/);
+    expect(empty.out, emptyDiag).toMatch(
+      /blokada_ws=csp odpowiedzi_z_csp=[1-9]\d* bledy_csp=0 lista_ws=0/,
+    );
     expect(empty.out, emptyDiag).not.toMatch(/cel bez licznika/);
     // ws, który dotarł do zdarzeń CDP, jest spoza (pustej) listy = wpis w fails i rc 1
     const ew = /WYNIK websockety_przegladarka: wszystkie=(\d+) zle=(\d+)/.exec(empty.out);
