@@ -1216,6 +1216,7 @@ describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
     expect(page.sent).toEqual([
       'Network.enable',
       'Target.setAutoAttach',
+      'Fetch.enable',
       'Runtime.runIfWaitingForDebugger',
     ]);
     // cel potomny (worker z karty) przychodzi przez sesję karty
@@ -1357,8 +1358,41 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
     expect(page.params).toEqual([
       ['Network.enable', undefined],
       ['Target.setAutoAttach', opts],
+      ['Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Response' }] }],
       ['Runtime.runIfWaitingForDebugger', undefined],
     ]);
+  });
+  it('karta i ramka: CSP blokady ws na poziomie celu (Fetch, etap odpowiedzi), worker bez Fetch', async () => {
+    const page = fakeSession();
+    const frame = fakeSession();
+    const worker = fakeSession();
+    const { root, browser } = fakeBrowser({ p: page, f: frame, w: worker });
+    const csp = { csp: 0, cspErrors: [] as string[] };
+    await watchWebSockets(browser, WS_BASE, ['wss://mixture.example/assets/ws-ok'], csp);
+    root.h['Target.attachedToTarget']({ sessionId: 'p', targetInfo: { type: 'page' } });
+    root.h['Target.attachedToTarget']({ sessionId: 'f', targetInfo: { type: 'iframe' } });
+    root.h['Target.attachedToTarget']({ sessionId: 'w', targetInfo: { type: 'worker' } });
+    await tick();
+    expect(frame.sent).toContain('Fetch.enable');
+    expect(worker.sent).not.toContain('Fetch.enable');
+    page.h['Fetch.requestPaused']({ requestId: 'd', responseStatusCode: 200, responseHeaders: [] });
+    frame.h['Fetch.requestPaused']({ requestId: 'e', responseStatusCode: 200, responseHeaders: [] });
+    await tick();
+    expect(page.params.at(-1)).toEqual([
+      'Fetch.continueResponse',
+      {
+        requestId: 'd',
+        responseCode: 200,
+        responseHeaders: [
+          {
+            name: 'Content-Security-Policy',
+            value: 'connect-src https: data: blob: wss://mixture.example/assets/ws-ok',
+          },
+        ],
+      },
+    ]);
+    expect(frame.sent.at(-1)).toBe('Fetch.continueResponse');
+    expect(csp).toEqual({ csp: 2, cspErrors: [] });
   });
   it('handleBrowserResponse: każda odpowiedź dostaje CSP z listą ws, nagłówki strony zostają', async () => {
     const s = fakeSession();
