@@ -437,6 +437,15 @@ export function webSocketFailLine(label, webSockets) {
     : null;
 }
 
+/** Linie do fails z licznika celów przeglądarki: złe ws i cele bez licznika (pusta lista = dobrze). */
+export function browserWsFailLines(ws) {
+  const out = [];
+  const bad = webSocketFailLine('cele przeglądarki', ws.list);
+  if (bad) out.push(bad);
+  if (ws.unattached.length) out.push(`cel bez licznika WebSocket: ${ws.unattached.join('; ')}`);
+  return out;
+}
+
 // Błąd podpięcia, który znaczy tylko, że cel już zniknął (nie luka w liczniku).
 const GONE = /closed|detached|no target|not found|session with given id/i;
 
@@ -903,10 +912,7 @@ async function main() {
   await new Promise((ok) => setTimeout(ok, 500)); // ostatnie zdarzenia ws z celów przeglądarki
   await browser.close();
   // r2: ws z każdego celu przeglądarki (okna, ramki OOPIF, workery) i cele bez licznika
-  const browserWsFail = webSocketFailLine('cele przeglądarki', browserWs.list);
-  if (browserWsFail) summary.fails.push(browserWsFail);
-  if (browserWs.unattached.length)
-    summary.fails.push(`cel bez licznika WebSocket: ${browserWs.unattached.join('; ')}`);
+  summary.fails.push(...browserWsFailLines(browserWs));
   await proxy.close();
   const pv = safe.finish(); // exitCode 1 przy przecieku analityki albo karcie bez blokady
   summary.prodSafe = { blocked: safe.stats.blocked, passed: safe.stats.passed, ok: pv.ok };
