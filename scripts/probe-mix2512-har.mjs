@@ -496,7 +496,12 @@ export async function handleBrowserResponse(session, e, wsAllow, stats) {
     fail(err); // bez treści: odpowiedź i tak odchodzi (z CSP), pomiar nie wisi; błąd = rc 1
   }
   return session
-    .send('Fetch.fulfillRequest', { requestId: e.requestId, responseCode: code, responseHeaders, body })
+    .send('Fetch.fulfillRequest', {
+      requestId: e.requestId,
+      responseCode: code,
+      responseHeaders,
+      body,
+    })
     .catch(fail);
 }
 

@@ -1362,7 +1362,10 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
     ]);
   });
   it('handleBrowserResponse: odpowiedź oddana przez fulfillRequest z CSP i treścią, bez nagłówków kodowania', async () => {
-    const s = fakeSession({}, { 'Fetch.getResponseBody': { body: '<p>ż</p>', base64Encoded: false } });
+    const s = fakeSession(
+      {},
+      { 'Fetch.getResponseBody': { body: '<p>ż</p>', base64Encoded: false } },
+    );
     const stats = { csp: 0, cspErrors: [] as string[] };
     const h = [
       { name: 'Content-Type', value: 'text/html' },
@@ -1405,7 +1408,9 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       {
         requestId: 'r2',
         responseCode: 304,
-        responseHeaders: [{ name: 'Content-Security-Policy', value: 'connect-src https: data: blob:' }],
+        responseHeaders: [
+          { name: 'Content-Security-Policy', value: 'connect-src https: data: blob:' },
+        ],
         body: 'QUJD',
       },
     ]);
@@ -1447,7 +1452,9 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       {
         requestId: 'r',
         responseCode: 200,
-        responseHeaders: [{ name: 'Content-Security-Policy', value: 'connect-src https: data: blob:' }],
+        responseHeaders: [
+          { name: 'Content-Security-Policy', value: 'connect-src https: data: blob:' },
+        ],
         body: '',
       },
     ]);
