@@ -1664,6 +1664,10 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
     expect(serviceWorkerFailLines({ csp: 1, cspErrors: [] })).toEqual([]);
     const line = 'service worker uruchomiony mimo blokady: 2 cel(e) service_worker';
     expect(serviceWorkerFailLines(t({ page: 1, service_worker: 2 }))).toEqual([line]);
+    // jeden cel service_worker wystarczy (mutant R13: próg > 1 przeżył)
+    expect(serviceWorkerFailLines(t({ service_worker: 1 }))).toEqual([
+      'service worker uruchomiony mimo blokady: 1 cel(e) service_worker',
+    ]);
     expect(browserWsFailLines(clean, t({ page: 1, service_worker: 2 }))).toEqual([line]);
     expect(browserWsFailLines(clean, t({ page: 1, shared_worker: 1 }))).toEqual([]);
   });
