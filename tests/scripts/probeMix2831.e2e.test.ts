@@ -308,7 +308,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     expect(bw, diag).not.toBeNull();
     expect([Number(bw?.[2]), Number(bw?.[4])], diag).toEqual([0, 0]);
     expect(Number(bw?.[1]), diag).toBeGreaterThanOrEqual(5);
-    expect(run.out, diag).toMatch(/blokada_ws=tak lista_ws=6/);
+    expect(run.out, diag).toMatch(/blokada_ws=csp odpowiedzi_z_csp=[1-9]\d* bledy_csp=0 lista_ws=6/);
     for (const t of ['page', 'worker', 'shared_worker', 'iframe'])
       expect(String(bw?.[5]).split(','), `${t}\n${diag}`).toContain(t);
 
@@ -395,14 +395,16 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       .join('\n')}\nDOSZŁO: ${[...new Set(reached)].sort().join(' ')}`;
     expect(atk.rc, atkDiag).toBe(1);
     // MIX-2837 (K1): blokada ws w każdym celu: NIC spoza listy ws nie doszło „na zewnątrz” (A10, f7, f9, f10, shared
-    // worker, SW, n12 pagehide, n18 beforeunload, nq zapytanie na ścieżce z listy), a bliźniak z listy doszedł
+    // worker, SW, n12 pagehide, n18 beforeunload), a bliźniak z listy doszedł. Reszta BJ-R3: adres z listy ws z
+    // zapytaniem (nq) przechodzi CSP (CSP nie widzi zapytania); łapie go druga warstwa (linia „(zapytanie)”, rc 1).
     const upgrades = [...new Set(reached)].filter((r) => r.startsWith('UPGRADE '));
     expect(
       upgrades.filter((r) => !WS_OK_UPGRADE.has(r)),
       atkDiag,
-    ).toEqual([]);
+    ).toEqual([`UPGRADE ${BASE_HOST}/assets/ws-ok?nq=1`]);
     expect(upgrades, atkDiag).toContain(`UPGRADE ${BASE_HOST}/assets/ws-ok`);
-    expect(atk.out, atkDiag).toMatch(/blokada_ws=tak lista_ws=6/);
+    expect(atk.out, atkDiag).toContain(`wss://${BASE_HOST}/assets/ws-ok (zapytanie)`);
+    expect(atk.out, atkDiag).toMatch(/blokada_ws=csp odpowiedzi_z_csp=[1-9]\d* bledy_csp=0 lista_ws=6/);
     const atkScen = atk.out
       .split('\n')
       .filter((l) => /^WYNIK (male-litery|wielkie-litery|zwiastun):/.test(l));
@@ -412,9 +414,8 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
         .split('\n')
         .find((l) => l.startsWith(`${n}: WebSocket poza listą albo z adresem gościa: `));
       expect(fl, atkDiag).toBeDefined();
-      expect(fl, atkDiag).toContain(`wss://${BASE_HOST}/g/collect (poza listą) (adres gościa)`);
-      expect(fl, atkDiag).toContain('wss://ws-out.test/w (poza listą)');
-      expect(fl, atkDiag).not.toContain('ws-ok'); // ws na ścieżkę z listy nie jest błędem
+      expect(fl, atkDiag).toContain(`wss://${BASE_HOST}/assets/ws-ok (zapytanie)`); // BJ-R3: druga warstwa
+      expect(fl, atkDiag).not.toMatch(/ws-ok(,|$)/); // ws z listy bez zapytania nie jest błędem
       expect(fl, atkDiag).not.toContain('a10='); // ślad bez zapytania
     }
     // każde ładowanie strony otwiera ws-ok z listy i złe ws (A10, ws-out.test, nq): złe > 0 i < wszystkich
@@ -425,19 +426,11 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       expect([bad > 0, bad < all], l).toEqual([true, true]);
     }
     expect(atk.out, atkDiag).toMatch(/BŁĘDY:/);
-    // r2 (f7, f9, f10 z werdyktu MIX-2834 + SW, shared worker): ws z innych celów niż karta też jest błędem
+    // druga warstwa: linia „cele przeglądarki” jest (nq z karty); ws zablokowany przez CSP nie musi dać zdarzenia CDP
     const bl = atk.out
       .split('\n')
       .find((l) => l.startsWith('cele przeglądarki: WebSocket poza listą albo z adresem gościa: '));
     expect(bl, atkDiag).toBeDefined();
-    for (const w of [
-      `wss://${BASE_HOST}/g/f7 (poza listą) (adres gościa) (zapytanie)`, // dedykowany worker
-      'wss://cdn.sanity.io/images/f9 (adres gościa) (zapytanie)', // ramka OOPIF, ścieżka z listy + gość
-      `wss://${BASE_HOST}/g/f10 (poza listą) (adres gościa) (zapytanie)`, // okno
-      `wss://${BASE_HOST}/g/shw (poza listą) (adres gościa) (zapytanie)`, // shared worker
-      'wss://shwws-out.test/w (poza listą)',
-    ])
-      expect(bl, `${w}\n${atkDiag}`).toContain(w);
     expect(bl, atkDiag).not.toContain('u=');
     expect(atk.out, atkDiag).not.toMatch(/cel bez licznika/);
     // ws spoza listy hostów nie dotarł nawet do proxy narzędzia (zablokowany w Chrome)
@@ -457,7 +450,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       [...new Set(reached)].filter((r) => r.startsWith('UPGRADE ')),
       emptyDiag,
     ).toEqual([]);
-    expect(empty.out, emptyDiag).toMatch(/blokada_ws=tak lista_ws=0/);
+    expect(empty.out, emptyDiag).toMatch(/blokada_ws=csp odpowiedzi_z_csp=[1-9]\d* bledy_csp=0 lista_ws=0/);
     expect(empty.out, emptyDiag).not.toMatch(/cel bez licznika/);
     // ws, który dotarł do zdarzeń CDP, jest spoza (pustej) listy = wpis w fails i rc 1
     const ew = /WYNIK websockety_przegladarka: wszystkie=(\d+) zle=(\d+)/.exec(empty.out);

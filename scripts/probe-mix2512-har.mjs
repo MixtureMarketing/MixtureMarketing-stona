@@ -427,13 +427,13 @@ export function webSocketEntry(url, baseOrigin, wsAllow = WS_ALLOWED) {
 }
 
 /**
- * MIX-2837 (po 2. NIE w MIX-2834): ws jest BLOKOWANY w każdym celu przed jego wznowieniem, ocena zdarzeń CDP
- * zostaje jako druga warstwa (zdarzenie ws otwartego w pagehide ginie razem z dokumentem: BJ-R2, n12).
+ * MIX-2837 (po 2. NIE w MIX-2834): ws jest BLOKOWANY w każdym celu, zanim jego kod ruszy (CSP z odpowiedzi), ocena
+ * zdarzeń CDP zostaje jako druga warstwa (zdarzenie ws otwartego w pagehide ginie razem z dokumentem: BJ-R2, n12).
  * Lista dozwolonych ws: dokładne adresy wss bez zapytania; strona nie używa ws, więc pusta.
  */
 export const WS_ALLOWED = Object.freeze([]);
 
-// Wpis listy ws: tylko znaki bez znaczenia w składni URLPattern (wzorzec dla Network.setBlockedURLs).
+// Wpis listy ws: tylko znaki bez znaczenia w CSP (bez spacji, `;`, `,`, `*`, `'`): dokładny adres wss.
 const WS_ALLOW_ENTRY = /^wss:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*(\/[A-Za-z0-9._-]*)+$/;
 
 /** PROBE_WS_ALLOW -> lista ws (zamrożona). Zły wpis = wyjątek (main(): rc 2), nigdy ciche pominięcie. */
@@ -456,19 +456,36 @@ export function parseWsAllow(s, baseOrigin) {
 }
 
 /**
- * Parametry Network.setBlockedURLs: odmowa domyślna dla ws:// i wss:// (stare `urls` i nowe `urlPatterns`), wyjątek
- * tylko dla wpisu listy ws bez zapytania (`?` na końcu wzorca = puste zapytanie). urlPatterns mają pierwszeństwo,
- * pierwszy pasujący decyduje.
+ * Blokada ws: polityka CSP `connect-src` bez `ws:`, `wss:` i `'self'` (w CSP3 'self' dopuszcza ws do własnego hosta),
+ * więc KAŻDY ws poza listą ws jest odrzucany przez Chrome, zanim powstanie (też w pagehide i beforeunload).
+ * Network.setBlockedURLs NIE blokuje ws (pomiar Chrome 156, m2837-exp1: fetch zablokowany, UPGRADE doszedł we
+ * wszystkich 7 wariantach `urls`/`urlPatterns`). Druga polityka CSP może tylko zaostrzyć politykę strony.
+ * Wyjątek z listy: CSP nie widzi zapytania, więc ws z listy z zapytaniem łapie druga warstwa (webSocketEntry: query).
  */
-export function wsBlockParams(wsAllow = WS_ALLOWED) {
-  return {
-    urls: ['ws://*', 'wss://*'],
-    urlPatterns: [
-      ...wsAllow.map((u) => ({ urlPattern: `${u}?`, block: false })),
-      { urlPattern: 'ws://*:*/*', block: true },
-      { urlPattern: 'wss://*:*/*', block: true },
-    ],
-  };
+export function wsCsp(wsAllow = WS_ALLOWED) {
+  return ['connect-src', 'https:', 'data:', 'blob:', ...wsAllow].join(' ');
+}
+
+/**
+ * Warstwa przeglądarki, etap odpowiedzi (Fetch, sesja przeglądarki: karty, okna, ramki OOPIF, skrypty workerów,
+ * service workera i shared workera): do każdej odpowiedzi dokłada nagłówek CSP z wsCsp. Dokumenty i workery z
+ * adresów lokalnych (about:blank, srcdoc, blob:, data:) dziedziczą politykę twórcy. Błąd inny niż „cel zniknął” =
+ * wpis w stats.cspErrors (main(): fails, rc 1).
+ */
+export function handleBrowserResponse(session, e, wsAllow, stats) {
+  if (e.responseErrorReason)
+    return session.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {});
+  stats.csp++;
+  const responseHeaders = [
+    ...(e.responseHeaders || []),
+    { name: 'Content-Security-Policy', value: wsCsp(wsAllow) },
+  ];
+  return session
+    .send('Fetch.continueResponse', { requestId: e.requestId, responseHeaders })
+    .catch((err) => {
+      const m = String(err?.message ?? err);
+      if (!GONE.test(m) && !RESPONSE_GONE.test(m)) stats.cspErrors.push(m.slice(0, 80));
+    });
 }
 
 /** Opisy złych WebSocketów (poza listą, z adresem gościa albo z zapytaniem); pusta lista = dobrze. */
@@ -500,6 +517,17 @@ export function browserWsFailLines(ws) {
 
 // Błąd podpięcia, który znaczy tylko, że cel już zniknął (nie luka w liczniku).
 const GONE = /closed|detached|no target|not found|session with given id/i;
+// Odpowiedź, której już nie ma (żądanie anulowane, np. nawigacja): nie dojdzie do celu, więc nie jest luką w CSP.
+const RESPONSE_GONE = /invalid interceptionid/i;
+
+/** MIX-2837: linie do fails, gdy blokada ws (CSP) nie zadziałała: 0 odpowiedzi z CSP albo błąd dołożenia. */
+export function cspFailLines(stats) {
+  const out = [];
+  if (!stats.csp) out.push('blokada WebSocket nieaktywna: 0 odpowiedzi z CSP');
+  if (stats.cspErrors.length)
+    out.push(`blokada WebSocket: CSP nie dołożone: ${stats.cspErrors.join('; ')}`);
+  return out;
+}
 
 /**
  * r2 (werdykt MIX-2834: ws z dedykowanego workera, ramki OOPIF i okna nie był oceniany): licznik ws we WSZYSTKICH
@@ -521,12 +549,7 @@ export async function watchWebSockets(browser, baseOrigin, wsAllow = WS_ALLOWED)
       ws.list.push({ type, ...webSocketEntry(e.url, baseOrigin, wsAllow) }),
     );
     s.on('Target.attachedToTarget', attach);
-    // MIX-2837: blokada ws w celu przed wznowieniem (odrzucona = cel bez blokady = unattached, rc 1)
-    const setup = [
-      s.send('Network.enable'),
-      s.send('Network.setBlockedURLs', wsBlockParams(wsAllow)),
-      s.send('Target.setAutoAttach', opts),
-    ];
+    const setup = [s.send('Network.enable'), s.send('Target.setAutoAttach', opts)];
     s.send('Runtime.runIfWaitingForDebugger').catch(() => {});
     return Promise.allSettled(setup).then((rs) => {
       for (const r of rs) {
@@ -569,18 +592,26 @@ export async function preparePage(page, baseOrigin, wsAllow = WS_ALLOWED) {
     webSockets.push(webSocketEntry(e.url, baseOrigin, wsAllow)),
   );
   await cdp.send('Network.enable');
-  // MIX-2837: druga sesja karty z tą samą blokadą ws (pierwsza: watchWebSockets przed wznowieniem)
-  await cdp.send('Network.setBlockedURLs', wsBlockParams(wsAllow));
   return webSockets;
 }
 
 /** Włącza warstwę przeglądarki i licznik nowych celów (service_worker, shared_worker, page, other). */
-export async function guardBrowser(browser, baseOrigin) {
-  const stats = { blocked: [], passed: 0, targets: {} };
+export async function guardBrowser(browser, baseOrigin, wsAllow = WS_ALLOWED) {
+  const stats = { blocked: [], passed: 0, targets: {}, csp: 0, cspErrors: [] };
   browser.on('targetcreated', (t) => bump(stats.targets, t.type()));
   const session = await browser.target().createCDPSession();
-  session.on('Fetch.requestPaused', (e) => handleBrowserPaused(session, e, baseOrigin, stats));
-  await session.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
+  // MIX-2837: etap odpowiedzi (jest kod albo błąd odpowiedzi) = blokada ws przez CSP; etap żądania = lista https
+  session.on('Fetch.requestPaused', (e) =>
+    e.responseStatusCode !== undefined || e.responseErrorReason
+      ? handleBrowserResponse(session, e, wsAllow, stats)
+      : handleBrowserPaused(session, e, baseOrigin, stats),
+  );
+  await session.send('Fetch.enable', {
+    patterns: [
+      { urlPattern: '*', requestStage: 'Request' },
+      { urlPattern: '*', requestStage: 'Response' },
+    ],
+  });
   return stats;
 }
 
@@ -807,7 +838,7 @@ async function main() {
   const profile = await prepareChromeProfile(out);
   const browser = await puppeteer.launch(chromeLaunchOptions(proxy.port, profile));
   safe.watchBrowser(browser);
-  const browserGuard = await guardBrowser(browser, base.origin);
+  const browserGuard = await guardBrowser(browser, base.origin, wsAllow);
   const browserWs = await watchWebSockets(browser, base.origin, wsAllow);
   const summary = {
     base: base.origin,
@@ -981,6 +1012,8 @@ async function main() {
   await settleAndClose(browser); // ostatnie zdarzenia ws z celów przeglądarki
   // r2: ws z każdego celu przeglądarki (okna, ramki OOPIF, workery) i cele bez licznika
   summary.fails.push(...browserWsFailLines(browserWs));
+  // MIX-2837: blokada ws (CSP) nieaktywna albo nie dołożona do odpowiedzi = rc 1 (fail-closed)
+  summary.fails.push(...cspFailLines(browserGuard));
   await proxy.close();
   const pv = safe.finish(); // exitCode 1 przy przecieku analityki albo karcie bez blokady
   summary.prodSafe = { blocked: safe.stats.blocked, passed: safe.stats.passed, ok: pv.ok };
@@ -1005,7 +1038,7 @@ async function main() {
     `WYNIK przegladarka: przerwane=${browserGuard.blocked.length} przepuszczone=${browserGuard.passed} cele=${JSON.stringify(browserGuard.targets)}`,
   );
   console.log(
-    `WYNIK websockety_przegladarka: wszystkie=${browserWs.list.length} zle=${webSocketProblems(browserWs.list).length} cele_podpiete=${browserWs.targets} cele_bez_licznika=${browserWs.unattached.length} typy=${[...new Set(browserWs.list.map((w) => w.type))].sort().join(',')} blokada_ws=tak lista_ws=${wsAllow.length}`,
+    `WYNIK websockety_przegladarka: wszystkie=${browserWs.list.length} zle=${webSocketProblems(browserWs.list).length} cele_podpiete=${browserWs.targets} cele_bez_licznika=${browserWs.unattached.length} typy=${[...new Set(browserWs.list.map((w) => w.type))].sort().join(',')} blokada_ws=csp odpowiedzi_z_csp=${browserGuard.csp} bledy_csp=${browserGuard.cspErrors.length} lista_ws=${wsAllow.length}`,
   );
   console.log(
     `WYNIK proxy: polaczenia=${sum(proxy.stats.allowed)} odmowy=${sum(proxy.stats.refused)} hosty_odmowy=${Object.keys(proxy.stats.refused).join(',')}`,

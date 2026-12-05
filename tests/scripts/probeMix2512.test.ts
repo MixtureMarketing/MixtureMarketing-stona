@@ -37,7 +37,10 @@ import {
   watchWebSockets,
   WS_ALLOWED,
   parseWsAllow,
-  wsBlockParams,
+  wsCsp,
+  handleBrowserResponse,
+  cspFailLines,
+  guardBrowser,
   settleAndClose,
 } from '../../scripts/probe-mix2512-har.mjs';
 
@@ -1002,7 +1005,7 @@ describe('MIX-2831 (R1): karta przed nawigacją', () => {
       }),
     };
     const ws = await preparePage(page, WS_BASE, WS_T);
-    expect(calls).toEqual(['bypass:true', 'Network.enable', 'Network.setBlockedURLs']);
+    expect(calls).toEqual(['bypass:true', 'Network.enable']);
     handlers['Network.webSocketCreated']({ url: 'wss://ws-out.test/w?x=example.com' });
     handlers['Network.webSocketCreated']({ url: 'nie adres' });
     handlers['Network.webSocketCreated']({ url: `${WS_BASE.replace('https', 'wss')}/assets/ws` });
@@ -1212,7 +1215,6 @@ describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
     await tick();
     expect(page.sent).toEqual([
       'Network.enable',
-      'Network.setBlockedURLs',
       'Target.setAutoAttach',
       'Runtime.runIfWaitingForDebugger',
     ]);
@@ -1221,7 +1223,6 @@ describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
     await tick();
     expect(worker.sent).toEqual([
       'Network.enable',
-      'Network.setBlockedURLs',
       'Target.setAutoAttach',
       'Runtime.runIfWaitingForDebugger',
     ]);
@@ -1271,7 +1272,7 @@ describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
 });
 
 // MIX-2837 (kierunek po 2. NIE w MIX-2834): blokada ws w każdym celu przed wznowieniem, lista ws pusta.
-describe('MIX-2837: blokada WebSocket (Network.setBlockedURLs) i lista ws', () => {
+describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i lista ws', () => {
   it('lista ws na produkcji jest pusta i zamrożona; bez listy każdy ws jest poza listą', () => {
     expect(WS_ALLOWED).toEqual([]);
     expect(Object.isFrozen(WS_ALLOWED)).toBe(true);
@@ -1283,34 +1284,21 @@ describe('MIX-2837: blokada WebSocket (Network.setBlockedURLs) i lista ws', () =
     // ta sama lista ws, ale ścieżka spoza listy https = dalej poza listą (dwie listy naraz)
     expect(webSocketEntry('wss://mixture.example/g/collect', WS_BASE, ['wss://mixture.example/g/collect']).allowed).toBe(false);
   });
-  it('wsBlockParams: odmowa domyślna ws:// i wss:// (urls i urlPatterns), wyjątek z listy tylko bez zapytania, przed blokadą', () => {
-    expect(wsBlockParams()).toEqual({
-      urls: ['ws://*', 'wss://*'],
-      urlPatterns: [
-        { urlPattern: 'ws://*:*/*', block: true },
-        { urlPattern: 'wss://*:*/*', block: true },
-      ],
-    });
-    expect(wsBlockParams(['wss://mixture.example/assets/ws-ok'])).toEqual({
-      urls: ['ws://*', 'wss://*'],
-      urlPatterns: [
-        { urlPattern: 'wss://mixture.example/assets/ws-ok?', block: false },
-        { urlPattern: 'ws://*:*/*', block: true },
-        { urlPattern: 'wss://*:*/*', block: true },
-      ],
-    });
-    // semantyka wzorców (URLPattern, ta sama składnia co w Chrome), gdy środowisko ją ma
-    const UP = (globalThis as { URLPattern?: new (s: string) => { test: (u: string) => boolean } })
-      .URLPattern;
-    if (UP) {
-      const [allow, wsBlock, wssBlock] = wsBlockParams(['wss://mixture.example/assets/ws-ok'])
-        .urlPatterns.map((p) => new UP(p.urlPattern));
-      expect(allow.test('wss://mixture.example/assets/ws-ok')).toBe(true);
-      expect(allow.test('wss://mixture.example/assets/ws-ok?u=example.com')).toBe(false);
-      expect(allow.test('wss://mixture.example/assets/ws-ok2')).toBe(false);
-      expect(wssBlock.test('wss://ws-out.test:8443/w?u=example.com')).toBe(true);
-      expect(wsBlock.test('ws://mixture.example/assets/ws-ok')).toBe(true);
-    }
+  it('wsCsp: connect-src bez ws:, wss: i self (odmowa domyślna ws), wyjątki tylko z listy ws', () => {
+    expect(wsCsp()).toBe('connect-src https: data: blob:');
+    expect(wsCsp(['wss://mixture.example/assets/ws-ok'])).toBe(
+      'connect-src https: data: blob: wss://mixture.example/assets/ws-ok',
+    );
+    for (const bad of ["'self'", 'wss:', 'ws:', '*']) expect(wsCsp().split(' ')).not.toContain(bad);
+  });
+  it('cspFailLines: 0 odpowiedzi z CSP albo błąd dołożenia = linia w fails; czysto = []', () => {
+    expect(cspFailLines({ csp: 3, cspErrors: [] })).toEqual([]);
+    expect(cspFailLines({ csp: 0, cspErrors: [] })).toEqual([
+      'blokada WebSocket nieaktywna: 0 odpowiedzi z CSP',
+    ]);
+    expect(cspFailLines({ csp: 1, cspErrors: ['a', 'b'] })).toEqual([
+      'blokada WebSocket: CSP nie dołożone: a; b',
+    ]);
   });
   it('parseWsAllow: pusto = [], dobre wpisy zamrożone, zły wpis = wyjątek (nigdy ciche pominięcie)', () => {
     expect(parseWsAllow(undefined, WS_BASE)).toEqual([]);
@@ -1343,7 +1331,7 @@ describe('MIX-2837: blokada WebSocket (Network.setBlockedURLs) i lista ws', () =
         /PROBE_WS_ALLOW: zły wpis/,
       );
   });
-  it('Y6: auto-attach z waitForDebuggerOnStart i blokada ws z listą w każdym celu (parametry CDP)', async () => {
+  it('Y6: auto-attach z waitForDebuggerOnStart w przeglądarce i w każdym celu (parametry CDP)', async () => {
     const page = fakeSession();
     const { root, browser } = fakeBrowser({ p: page });
     await watchWebSockets(browser, WS_BASE, WS_T);
@@ -1358,36 +1346,109 @@ describe('MIX-2837: blokada WebSocket (Network.setBlockedURLs) i lista ws', () =
     ]);
     expect(page.params).toEqual([
       ['Network.enable', undefined],
-      ['Network.setBlockedURLs', wsBlockParams(WS_T)],
       ['Target.setAutoAttach', opts],
       ['Runtime.runIfWaitingForDebugger', undefined],
     ]);
   });
-  it('fail-closed: cel, w którym blokada ws została odrzucona = unattached (rc 1)', async () => {
-    const t = fakeSession({ 'Network.setBlockedURLs': 'Invalid parameters' });
-    const { root, browser } = fakeBrowser({ t });
-    const ws = await watchWebSockets(browser, WS_BASE);
-    root.h['Target.attachedToTarget']({ sessionId: 't', targetInfo: { type: 'service_worker' } });
-    await tick();
-    expect(ws.unattached).toEqual(['service_worker: Invalid parameters']);
-    expect(t.params).toContainEqual(['Network.setBlockedURLs', wsBlockParams()]);
-  });
-  it('karta: druga sesja z tą samą blokadą ws', async () => {
-    const params: [string, unknown][] = [];
-    const page = {
-      setBypassServiceWorker: async () => {},
-      createCDPSession: async () => ({
-        on: () => {},
-        send: async (m: string, p?: unknown) => {
-          params.push([m, p]);
+  it('handleBrowserResponse: każda odpowiedź dostaje CSP z listą ws, nagłówki strony zostają', async () => {
+    const s = fakeSession();
+    const stats = { csp: 0, cspErrors: [] as string[] };
+    const h = [{ name: 'Content-Type', value: 'text/html' }];
+    await handleBrowserResponse(
+      s,
+      { requestId: 'r1', responseStatusCode: 200, responseHeaders: h },
+      ['wss://mixture.example/assets/ws-ok'],
+      stats,
+    );
+    await handleBrowserResponse(s, { requestId: 'r2', responseStatusCode: 302 }, [], stats);
+    expect(s.params).toEqual([
+      [
+        'Fetch.continueResponse',
+        {
+          requestId: 'r1',
+          responseHeaders: [
+            ...h,
+            {
+              name: 'Content-Security-Policy',
+              value: 'connect-src https: data: blob: wss://mixture.example/assets/ws-ok',
+            },
+          ],
         },
-      }),
-    };
-    await preparePage(page, WS_BASE);
-    expect(params).toEqual([
-      ['Network.enable', undefined],
-      ['Network.setBlockedURLs', wsBlockParams()],
+      ],
+      [
+        'Fetch.continueResponse',
+        {
+          requestId: 'r2',
+          responseHeaders: [
+            { name: 'Content-Security-Policy', value: 'connect-src https: data: blob:' },
+          ],
+        },
+      ],
     ]);
+    expect(stats).toEqual({ csp: 2, cspErrors: [] });
+    // błąd odpowiedzi: bez treści, tylko dalej (nie liczy się jako CSP)
+    await handleBrowserResponse(s, { requestId: 'r3', responseErrorReason: 'Failed' }, [], stats);
+    expect(s.params.at(-1)).toEqual(['Fetch.continueRequest', { requestId: 'r3' }]);
+    expect(stats.csp).toBe(2);
+  });
+  it('fail-closed: CSP nie dołożone (inny błąd niż żądanie anulowane / cel zniknął) = cspErrors', async () => {
+    const stats = { csp: 0, cspErrors: [] as string[] };
+    const e = { requestId: 'r', responseStatusCode: 200, responseHeaders: [] };
+    await handleBrowserResponse(fakeSession({ 'Fetch.continueResponse': 'Invalid header' }), e, [], stats);
+    await handleBrowserResponse(fakeSession({ 'Fetch.continueResponse': 'Invalid InterceptionId.' }), e, [], stats);
+    await handleBrowserResponse(fakeSession({ 'Fetch.continueResponse': 'Target closed' }), e, [], stats);
+    expect(stats).toEqual({ csp: 3, cspErrors: ['Invalid header'] });
+  });
+  it('guardBrowser: Fetch na etapie żądania i odpowiedzi; odpowiedź = CSP, żądanie = lista https', async () => {
+    const s = fakeSession();
+    const browser = {
+      on: () => {},
+      target: () => ({ createCDPSession: async () => s }),
+    };
+    const stats = await guardBrowser(browser, WS_BASE, ['wss://mixture.example/assets/ws-ok']);
+    expect(s.params).toEqual([
+      [
+        'Fetch.enable',
+        {
+          patterns: [
+            { urlPattern: '*', requestStage: 'Request' },
+            { urlPattern: '*', requestStage: 'Response' },
+          ],
+        },
+      ],
+    ]);
+    s.h['Fetch.requestPaused']({
+      requestId: 'a',
+      request: { url: 'https://mixture.example/', method: 'GET' },
+      responseStatusCode: 200,
+      responseHeaders: [],
+    });
+    s.h['Fetch.requestPaused']({
+      requestId: 'b',
+      request: { url: 'https://mixture.example/g/collect', method: 'GET' },
+      resourceType: 'Ping',
+    });
+    s.h['Fetch.requestPaused']({
+      requestId: 'c',
+      request: { url: 'https://mixture.example/x', method: 'GET' },
+      responseErrorReason: 'Failed',
+    });
+    await tick();
+    expect(s.sent.slice(1)).toEqual([
+      'Fetch.continueResponse',
+      'Fetch.failRequest',
+      'Fetch.continueRequest',
+    ]);
+    expect(s.params[1][1]).toMatchObject({
+      responseHeaders: [
+        {
+          name: 'Content-Security-Policy',
+          value: 'connect-src https: data: blob: wss://mixture.example/assets/ws-ok',
+        },
+      ],
+    });
+    expect(stats).toMatchObject({ csp: 1, cspErrors: [], passed: 0 });
+    expect(stats.blocked).toHaveLength(1);
   });
   it('u23: adres gościa liczony też po kanonizacji (tabulator w surowym adresie)', () => {
     const e = webSocketEntry('wss://mixture.example/assets/exam\tple.com', WS_BASE, WS_T);
