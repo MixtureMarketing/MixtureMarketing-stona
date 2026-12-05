@@ -1117,11 +1117,14 @@ describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa 
     ['adres w segmencie', 'wss://mixture.example/assets/example.com'],
     ['adres w segmencie, wielkie litery', 'wss://mixture.example/portfolio/EXAMPLE.COM'],
     ['host z listy', 'wss://cdn.sanity.io/images/example.com'],
-  ])('r2 (W04): ścieżka z listy bez zapytania, ale adres gościa w ścieżce (%s) = błąd', (_, url) => {
-    const e = webSocketEntry(url, WS_BASE);
-    expect(e).toMatchObject({ allowed: true, guestHit: true, query: false });
-    expect(webSocketProblems([e])).toEqual([`${e.path} (adres gościa)`]);
-  });
+  ])(
+    'r2 (W04): ścieżka z listy bez zapytania, ale adres gościa w ścieżce (%s) = błąd',
+    (_, url) => {
+      const e = webSocketEntry(url, WS_BASE);
+      expect(e).toMatchObject({ allowed: true, guestHit: true, query: false });
+      expect(webSocketProblems([e])).toEqual([`${e.path} (adres gościa)`]);
+    },
+  );
   it('r2 (X3): dokładnie JEDEN zły ws daje linię błędu; same dobre = null', () => {
     const one = [
       webSocketEntry('wss://mixture.example/assets/ok', WS_BASE),
@@ -1168,7 +1171,11 @@ describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
       'cel bez licznika WebSocket: iframe: x',
     ]);
     expect(
-      browserWsFailLines({ list: [good, { type: 'worker', ...bad }], unattached: ['a', 'b'], targets: 2 }),
+      browserWsFailLines({
+        list: [good, { type: 'worker', ...bad }],
+        unattached: ['a', 'b'],
+        targets: 2,
+      }),
     ).toEqual([
       'cele przeglądarki: WebSocket poza listą albo z adresem gościa: wss://mixture.example/g/x (poza listą)',
       'cel bez licznika WebSocket: a; b',
