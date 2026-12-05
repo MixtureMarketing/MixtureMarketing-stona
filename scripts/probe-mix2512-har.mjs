@@ -524,8 +524,6 @@ export function browserWsFailLines(ws) {
 const GONE = /closed|detached|no target|not found|session with given id/i;
 // Odpowiedź, której już nie ma (żądanie anulowane, np. nawigacja): nie dojdzie do celu, więc nie jest luką w CSP.
 const RESPONSE_GONE = /invalid interceptionid/i;
-// Cele z dokumentem (MIX-2837): CSP dokładany też w sesji celu, przed jego wznowieniem.
-const DOC_TARGETS = new Set(['page', 'iframe']);
 
 /** MIX-2837: linie do fails, gdy blokada ws (CSP) nie zadziałała: 0 odpowiedzi z CSP albo błąd dołożenia. */
 export function cspFailLines(stats) {
@@ -543,12 +541,7 @@ export function cspFailLines(stats) {
  * (cele potomne), a dopiero potem rusza (runIfWaitingForDebugger), więc ws ze startu celu też jest widoczny.
  * Cel, którego nie dało się podpiąć (inny błąd niż „cel zniknął”) = wpis w unattached (main(): fails, rc 1).
  */
-export async function watchWebSockets(
-  browser,
-  baseOrigin,
-  wsAllow = WS_ALLOWED,
-  cspStats = { csp: 0, cspErrors: [] },
-) {
+export async function watchWebSockets(browser, baseOrigin, wsAllow = WS_ALLOWED) {
   const ws = { list: [], unattached: [], targets: 0 };
   const root = await browser.target().createCDPSession();
   const conn = root.connection();
@@ -562,12 +555,6 @@ export async function watchWebSockets(
     );
     s.on('Target.attachedToTarget', attach);
     const setup = [s.send('Network.enable'), s.send('Target.setAutoAttach', opts)];
-    // MIX-2837: karta i ramka: CSP blokady ws także na poziomie celu (żądania karty i jej ramek przechwytuje
-    // puppeteer na poziomie celu, a wtedy etap odpowiedzi z sesji przeglądarki ich nie obejmuje; pomiar m2837-cel4)
-    if (DOC_TARGETS.has(type)) {
-      s.on('Fetch.requestPaused', (e) => handleBrowserResponse(s, e, wsAllow, cspStats));
-      setup.push(s.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Response' }] }));
-    }
     s.send('Runtime.runIfWaitingForDebugger').catch(() => {});
     return Promise.allSettled(setup).then((rs) => {
       for (const r of rs) {
@@ -857,7 +844,7 @@ async function main() {
   const browser = await puppeteer.launch(chromeLaunchOptions(proxy.port, profile));
   safe.watchBrowser(browser);
   const browserGuard = await guardBrowser(browser, base.origin, wsAllow);
-  const browserWs = await watchWebSockets(browser, base.origin, wsAllow, browserGuard);
+  const browserWs = await watchWebSockets(browser, base.origin, wsAllow);
   const summary = {
     base: base.origin,
     accessHeaders: secretValues.length > 0,
