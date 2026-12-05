@@ -13,6 +13,13 @@ export const LIVE_PRICE_DEBOUNCE_MS = 400;
 export const LIVE_PRICE_MIN_GAP_MS = 1000;
 
 /**
+ * MIX-2843: najdłuższy czas (ms) ciągłego „Liczę…”, liczony od pierwszego wejścia w liczenie.
+ * Po nim pasek pokazuje komunikat błędu zamiast „Liczę…”; odpowiedź, która przyjdzie później,
+ * dalej pokazuje cenę. Zwykła droga: 400 ms zwłoki + ≤ 1 s odstępu + token + ≤ 4 s zapytania.
+ */
+export const LIVE_PRICE_STALL_MS = 10000;
+
+/**
  * Włączony tylko dla wartości dokładnie `1` (MIX-1846: `true` już nie włącza, tak jak strażnik
  * ci.yml i przełączniki w config/flags.ts); brak, puste i cokolwiek innego = wyłączony.
  */
