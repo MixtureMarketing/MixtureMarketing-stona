@@ -468,30 +468,40 @@ export function wsCsp(wsAllow = WS_ALLOWED) {
 
 /**
  * Warstwa przeglądarki, etap odpowiedzi (Fetch, sesja przeglądarki: karty, okna, ramki OOPIF, skrypty workerów,
- * service workera i shared workera): do każdej odpowiedzi dokłada nagłówek CSP z wsCsp. Dokumenty i workery z
- * adresów lokalnych (about:blank, srcdoc, blob:, data:) dziedziczą politykę twórcy. Błąd inny niż „cel zniknął” =
- * wpis w stats.cspErrors (main(): fails, rc 1).
+ * service workera i shared workera): każda odpowiedź jest oddawana przez Fetch.fulfillRequest z nagłówkiem CSP z
+ * wsCsp. Fetch.continueResponse z nagłówkami NIE działa (Chrome nie przelicza CSP; m2837-exp2: ws inline, srcdoc,
+ * worker blob i pagehide doszły), fulfillRequest działa (0 ws). Dokumenty i workery z adresów lokalnych
+ * (about:blank, srcdoc, blob:, data:) dziedziczą politykę twórcy. Treść jest już zdekodowana, więc nagłówki
+ * kodowania i długości są zdejmowane. Przekierowanie (bez treści, bez dokumentu) idzie dalej bez zmian. Błąd inny
+ * niż „cel zniknął” / „żądanie anulowane” = wpis w stats.cspErrors (main(): fails, rc 1).
  */
-export function handleBrowserResponse(session, e, wsAllow, stats) {
-  if (e.responseErrorReason)
+export async function handleBrowserResponse(session, e, wsAllow, stats) {
+  const code = e.responseStatusCode;
+  if (e.responseErrorReason || (code >= 300 && code < 400 && code !== 304))
     return session.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {});
   stats.csp++;
+  const fail = (err) => {
+    const m = String(err?.message ?? err);
+    if (!GONE.test(m) && !RESPONSE_GONE.test(m)) stats.cspErrors.push(m.slice(0, 80));
+  };
   const responseHeaders = [
-    ...(e.responseHeaders || []),
+    ...(e.responseHeaders || []).filter((h) => !BODY_HEADERS.test(h.name)),
     { name: 'Content-Security-Policy', value: wsCsp(wsAllow) },
   ];
+  let body = '';
+  try {
+    const b = await session.send('Fetch.getResponseBody', { requestId: e.requestId });
+    body = b.base64Encoded ? b.body : Buffer.from(b.body, 'utf8').toString('base64');
+  } catch (err) {
+    fail(err); // bez treści: odpowiedź i tak odchodzi (z CSP), pomiar nie wisi; błąd = rc 1
+  }
   return session
-    // Chrome: zmiana nagłówków wymaga też kodu odpowiedzi (inaczej „Cannot override only status or headers”)
-    .send('Fetch.continueResponse', {
-      requestId: e.requestId,
-      responseCode: e.responseStatusCode,
-      responseHeaders,
-    })
-    .catch((err) => {
-      const m = String(err?.message ?? err);
-      if (!GONE.test(m) && !RESPONSE_GONE.test(m)) stats.cspErrors.push(m.slice(0, 80));
-    });
+    .send('Fetch.fulfillRequest', { requestId: e.requestId, responseCode: code, responseHeaders, body })
+    .catch(fail);
 }
+
+// Nagłówki opisujące surową treść (getResponseBody oddaje ją już zdekodowaną).
+const BODY_HEADERS = /^(content-encoding|content-length|transfer-encoding)$/i;
 
 /** Opisy złych WebSocketów (poza listą, z adresem gościa albo z zapytaniem); pusta lista = dobrze. */
 export function webSocketProblems(webSockets) {

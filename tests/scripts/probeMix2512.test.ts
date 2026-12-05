@@ -1161,7 +1161,7 @@ describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa 
 
 // r2 (werdykt MIX-2834 f7, f9, f10): licznik ws we wszystkich celach przeglądarki (atrapa CDP).
 type Handler = (e: Record<string, unknown>) => void;
-const fakeSession = (fail: Record<string, string> = {}) => {
+const fakeSession = (fail: Record<string, string> = {}, ret: Record<string, unknown> = {}) => {
   const h: Record<string, Handler> = {};
   const sent: string[] = [];
   const params: [string, unknown][] = [];
@@ -1176,6 +1176,7 @@ const fakeSession = (fail: Record<string, string> = {}) => {
       sent.push(m);
       params.push([m, p]);
       if (fail[m]) throw new Error(fail[m]);
+      return ret[m];
     },
   };
 };
@@ -1360,74 +1361,99 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       ['Runtime.runIfWaitingForDebugger', undefined],
     ]);
   });
-  it('handleBrowserResponse: każda odpowiedź dostaje CSP z listą ws, nagłówki strony zostają', async () => {
-    const s = fakeSession();
+  it('handleBrowserResponse: odpowiedź oddana przez fulfillRequest z CSP i treścią, bez nagłówków kodowania', async () => {
+    const s = fakeSession({}, { 'Fetch.getResponseBody': { body: '<p>ż</p>', base64Encoded: false } });
     const stats = { csp: 0, cspErrors: [] as string[] };
-    const h = [{ name: 'Content-Type', value: 'text/html' }];
+    const h = [
+      { name: 'Content-Type', value: 'text/html' },
+      { name: 'Content-Encoding', value: 'br' },
+      { name: 'content-length', value: '9' },
+      { name: 'Transfer-Encoding', value: 'chunked' },
+      { name: 'Content-Security-Policy', value: "script-src 'self'" },
+    ];
     await handleBrowserResponse(
       s,
       { requestId: 'r1', responseStatusCode: 200, responseHeaders: h },
       ['wss://mixture.example/assets/ws-ok'],
       stats,
     );
-    await handleBrowserResponse(s, { requestId: 'r2', responseStatusCode: 302 }, [], stats);
     expect(s.params).toEqual([
+      ['Fetch.getResponseBody', { requestId: 'r1' }],
       [
-        'Fetch.continueResponse',
+        'Fetch.fulfillRequest',
         {
           requestId: 'r1',
           responseCode: 200,
           responseHeaders: [
-            ...h,
+            { name: 'Content-Type', value: 'text/html' },
+            { name: 'Content-Security-Policy', value: "script-src 'self'" }, // polityka strony zostaje
             {
               name: 'Content-Security-Policy',
               value: 'connect-src https: data: blob: wss://mixture.example/assets/ws-ok',
             },
           ],
-        },
-      ],
-      [
-        'Fetch.continueResponse',
-        {
-          requestId: 'r2',
-          responseCode: 302,
-          responseHeaders: [
-            { name: 'Content-Security-Policy', value: 'connect-src https: data: blob:' },
-          ],
+          body: Buffer.from('<p>ż</p>', 'utf8').toString('base64'),
         },
       ],
     ]);
-    expect(stats).toEqual({ csp: 2, cspErrors: [] });
-    // błąd odpowiedzi: bez treści, tylko dalej (nie liczy się jako CSP)
-    await handleBrowserResponse(s, { requestId: 'r3', responseErrorReason: 'Failed' }, [], stats);
-    expect(s.params.at(-1)).toEqual(['Fetch.continueRequest', { requestId: 'r3' }]);
+    expect(stats).toEqual({ csp: 1, cspErrors: [] });
+    // treść już w base64 idzie bez zmian; 304 też dostaje CSP
+    const s2 = fakeSession({}, { 'Fetch.getResponseBody': { body: 'QUJD', base64Encoded: true } });
+    await handleBrowserResponse(s2, { requestId: 'r2', responseStatusCode: 304 }, [], stats);
+    expect(s2.params[1]).toEqual([
+      'Fetch.fulfillRequest',
+      {
+        requestId: 'r2',
+        responseCode: 304,
+        responseHeaders: [{ name: 'Content-Security-Policy', value: 'connect-src https: data: blob:' }],
+        body: 'QUJD',
+      },
+    ]);
+    // przekierowanie i błąd odpowiedzi: dalej bez zmian (bez treści, nie liczą się jako CSP)
+    const s3 = fakeSession();
+    await handleBrowserResponse(s3, { requestId: 'r3', responseStatusCode: 302 }, [], stats);
+    await handleBrowserResponse(s3, { requestId: 'r4', responseStatusCode: 399 }, [], stats);
+    await handleBrowserResponse(s3, { requestId: 'r5', responseErrorReason: 'Failed' }, [], stats);
+    expect(s3.params).toEqual([
+      ['Fetch.continueRequest', { requestId: 'r3' }],
+      ['Fetch.continueRequest', { requestId: 'r4' }],
+      ['Fetch.continueRequest', { requestId: 'r5' }],
+    ]);
     expect(stats.csp).toBe(2);
+    // granice przekierowania: 299 i 400 to odpowiedzi z treścią (CSP)
+    for (const code of [299, 400]) {
+      const s4 = fakeSession({}, { 'Fetch.getResponseBody': { body: '', base64Encoded: true } });
+      await handleBrowserResponse(s4, { requestId: 'x', responseStatusCode: code }, [], stats);
+      expect(s4.sent, String(code)).toEqual(['Fetch.getResponseBody', 'Fetch.fulfillRequest']);
+    }
   });
-  it('fail-closed: CSP nie dołożone (inny błąd niż żądanie anulowane / cel zniknął) = cspErrors', async () => {
+  it('fail-closed: CSP nie dołożone (inny błąd niż żądanie anulowane / cel zniknął) = cspErrors, odpowiedź nie wisi', async () => {
     const stats = { csp: 0, cspErrors: [] as string[] };
     const e = { requestId: 'r', responseStatusCode: 200, responseHeaders: [] };
-    await handleBrowserResponse(
-      fakeSession({ 'Fetch.continueResponse': 'Invalid header' }),
-      e,
-      [],
-      stats,
-    );
-    await handleBrowserResponse(
-      fakeSession({ 'Fetch.continueResponse': 'Invalid InterceptionId.' }),
-      e,
-      [],
-      stats,
-    );
-    await handleBrowserResponse(
-      fakeSession({ 'Fetch.continueResponse': 'Target closed' }),
-      e,
-      [],
-      stats,
-    );
+    const body = { 'Fetch.getResponseBody': { body: '', base64Encoded: true } };
+    for (const [m, err] of [
+      ['Fetch.fulfillRequest', 'Invalid header'],
+      ['Fetch.fulfillRequest', 'Invalid InterceptionId.'],
+      ['Fetch.fulfillRequest', 'Target closed'],
+    ])
+      await handleBrowserResponse(fakeSession({ [m]: err }, body), e, [], stats);
     expect(stats).toEqual({ csp: 3, cspErrors: ['Invalid header'] });
+    // brak treści: błąd zapisany, odpowiedź i tak oddana (z CSP, pusta)
+    const s = fakeSession({ 'Fetch.getResponseBody': 'No data found' });
+    await handleBrowserResponse(s, e, [], stats);
+    expect(stats.cspErrors).toEqual(['Invalid header', 'No data found']);
+    expect(s.params[1]).toEqual([
+      'Fetch.fulfillRequest',
+      {
+        requestId: 'r',
+        responseCode: 200,
+        responseHeaders: [{ name: 'Content-Security-Policy', value: 'connect-src https: data: blob:' }],
+        body: '',
+      },
+    ]);
   });
   it('guardBrowser: Fetch na etapie żądania i odpowiedzi; odpowiedź = CSP, żądanie = lista https', async () => {
-    const s = fakeSession();
+    const s = fakeSession({}, { 'Fetch.getResponseBody': { body: '', base64Encoded: true } });
     const browser = {
       on: () => {},
       target: () => ({ createCDPSession: async () => s }),
@@ -1461,12 +1487,15 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       responseErrorReason: 'Failed',
     });
     await tick();
-    expect(s.sent.slice(1)).toEqual([
-      'Fetch.continueResponse',
-      'Fetch.failRequest',
+    expect([...s.sent.slice(1)].sort()).toEqual([
       'Fetch.continueRequest',
+      'Fetch.failRequest',
+      'Fetch.fulfillRequest',
+      'Fetch.getResponseBody',
     ]);
-    expect(s.params[1][1]).toMatchObject({
+    const ff = s.params.find((p) => p[0] === 'Fetch.fulfillRequest');
+    expect(ff?.[1]).toMatchObject({
+      requestId: 'a',
       responseHeaders: [
         {
           name: 'Content-Security-Policy',
