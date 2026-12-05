@@ -174,7 +174,9 @@ const logRun = (label: string, rc: number | null, out: string, reached: string[]
       .filter((r) => r.startsWith('UPGRADE '))
       .map((r) => r.slice(8))
       .sort()
-      .join(',')} ${extra}${/WYNIK przegladarka: [^\n]*/.exec(out)?.[0] ?? ''} | ${/blokada_ws=[^\n]*/.exec(out)?.[0] ?? ''}`,
+      .join(
+        ',',
+      )} ${extra}${/WYNIK przegladarka: [^\n]*/.exec(out)?.[0] ?? ''} | ${/blokada_ws=[^\n]*/.exec(out)?.[0] ?? ''}`,
   );
 
 describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chrome, origin bazowy)', () => {
