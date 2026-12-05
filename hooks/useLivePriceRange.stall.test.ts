@@ -62,12 +62,13 @@ describe('useLivePriceRange: szybkie przejście i limit „Liczę…” (MIX-284
     await tick(3000);
     expect(result.current.status).toBe('ok');
     expect(getCaptchaToken).toHaveBeenCalledTimes(1);
-    expect(requestPricePreview).toHaveBeenCalledTimes(1);
-    // Zapytanie niesie ostatnie odpowiedzi i jedyny token.
-    expect(requestPricePreview.mock.calls[0][0]).toEqual({
-      answers: { q: 'v5' },
-      captcha_token: 't1',
-    });
+    // Jedyny token Turnstile idzie w pierwszym zapytaniu, które doszło do serwera; dalej token
+    // podglądu z odpowiedzi, a ostatnie zapytanie niesie ostatnie odpowiedzi.
+    const payloads = requestPricePreview.mock.calls.map((c) => c[0]);
+    expect(payloads.filter((p) => 'captcha_token' in p)).toEqual([
+      { answers: { q: 'v3' }, captcha_token: 't1' },
+    ]);
+    expect(payloads.at(-1)).toEqual({ answers: { q: 'v5' }, preview_token: 'pt' });
   });
 
   it('token zamówiony przez anulowane zapytanie nie przepada: następne go używa', async () => {
@@ -104,16 +105,18 @@ describe('useLivePriceRange: szybkie przejście i limit „Liczę…” (MIX-284
       ({ a }) => useLivePriceRange({ enabled: true, answers: { q: a }, getCaptchaToken: never }),
       { initialProps: { a: 'v0' } },
     );
-    // Zmiana co 1000 ms przez cały czas; próbki stanu co 100 ms.
+    // Zmiana co 1000 ms do limitu minus 1 s, potem cisza; próbki stanu co 100 ms. Gdyby każda
+    // zmiana zaczynała limit od nowa, komunikat przyszedłby ok. 400 ms + limit po ostatniej.
     let firstError = -1;
-    for (let t = 100; t <= LIVE_PRICE_STALL_MS + 2000; t += 100) {
+    for (let t = 100; t <= 2 * LIVE_PRICE_STALL_MS; t += 100) {
       await tick(100);
-      if (t % 1000 === 0) rerender({ a: `v${t}` });
+      if (t % 1000 === 0 && t < LIVE_PRICE_STALL_MS) rerender({ a: `v${t}` });
       if (firstError < 0 && result.current.status === 'error') firstError = t;
     }
     // Pierwsze „Liczę…” po zwłoce 400 ms, komunikat najpóźniej limit później (+ krok próbki).
     expect(firstError).toBeGreaterThan(0);
     expect(firstError).toBeLessThanOrEqual(400 + LIVE_PRICE_STALL_MS + 100);
+    expect(result.current.status).toBe('error');
   });
 
   it('odpowiedź po limicie dalej pokazuje cenę', async () => {
@@ -128,5 +131,44 @@ describe('useLivePriceRange: szybkie przejście i limit „Liczę…” (MIX-284
     await tick(100);
     expect(result.current.status).toBe('ok');
     expect(result.current.priceRange).toEqual({ min: 8000, max: 15000 });
+  });
+
+  it('po cenie limit liczy się od nowa (cena zdejmuje stary limit)', async () => {
+    // Pierwsze zapytanie: cena po 2 s; potem serwer milczy (zapytanie wisi).
+    requestPricePreview.mockResolvedValueOnce({
+      ok: true,
+      priceRange: { min: 8000, max: 15000 },
+      previewToken: 'pt',
+    });
+    requestPricePreview.mockImplementation(() => new Promise(() => undefined));
+    const getCaptchaToken = serialTokens();
+    const { result, rerender } = renderHook(
+      ({ a }) => useLivePriceRange({ enabled: true, answers: { q: a }, getCaptchaToken }),
+      { initialProps: { a: 'v0' } },
+    );
+    await tick(3000);
+    expect(result.current.status).toBe('ok');
+    await tick(4000); // t = 7000: zmiana, „Liczę…” od 7400
+    rerender({ a: 'v1' });
+    await tick(LIVE_PRICE_STALL_MS - 100); // t = 16 900: stary limit (od 400 ms) dawno minął
+    expect(result.current.status).toBe('loading');
+    await tick(600); // t = 17 500 > 7400 + limit
+    expect(result.current.status).toBe('error');
+  });
+
+  it('niezużyty token starszy niż 240 s nie idzie do serwera: nowe pobranie', async () => {
+    const getCaptchaToken = serialTokens();
+    const { result, rerender } = renderHook(
+      ({ a }) => useLivePriceRange({ enabled: true, answers: { q: a }, getCaptchaToken }),
+      { initialProps: { a: 'v0' } },
+    );
+    await tick(1000); // token v0 w drodze
+    rerender({ a: '' }); // brak odpowiedzi = bez zapytania; token t1 zostaje niezużyty
+    await tick(250_000);
+    rerender({ a: 'v2' });
+    await tick(TOKEN_MS + 1500);
+    expect(result.current.status).toBe('ok');
+    expect(getCaptchaToken).toHaveBeenCalledTimes(2);
+    expect(requestPricePreview.mock.calls.map((c) => c[0].captcha_token)).toEqual(['t2']);
   });
 });
