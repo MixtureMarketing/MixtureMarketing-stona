@@ -165,6 +165,18 @@ const listen = (s: net.Server | dgram.Socket) =>
     else s.listen(0, '127.0.0.1', () => ok((s.address() as net.AddressInfo).port));
   });
 
+// MIX-2837 r2: jedna linia wyniku biegu main() do logu testu (UPGRADE u serwera i linia warstwy przeglądarki)
+const logRun = (label: string, rc: number | null, out: string, reached: string[], extra = '') =>
+  console.log(
+    `E2E-${label} rc=${rc} UPGRADE(${[...new Set(reached)].filter((r) => r.startsWith('UPGRADE ')).length})=${[
+      ...new Set(reached),
+    ]
+      .filter((r) => r.startsWith('UPGRADE '))
+      .map((r) => r.slice(8))
+      .sort()
+      .join(',')} ${extra}${/WYNIK przegladarka: [^\n]*/.exec(out)?.[0] ?? ''} | ${/blokada_ws=[^\n]*/.exec(out)?.[0] ?? ''}`,
+  );
+
 describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chrome, origin bazowy)', () => {
   // MIX-2834: wspólne przygotowanie (certyfikat, serwer „na zewnątrz”, proxy wyższego rzędu, UDP) dla 2 biegów main().
   let skipReason = '';
@@ -334,6 +346,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     const diag = `rc=${run.rc}\n${lines.join('\n')}\nCONNECT: ${[...new Set(connects)].join(' ')}\nDOSZŁO: ${[...new Set(reached)].sort().join(' ')}`;
 
     // narzędzie działa (3 scenariusze, rc 0), a strażnik strony widzi żądania spoza listy (R3: main() woła listę)
+    logRun('DODATNI', run.rc, run.out, reached);
     expect(run.rc, diag).toBe(0);
     const scen = lines.filter((l) => /^WYNIK (male-litery|wielkie-litery|zwiastun):/.test(l));
     expect(scen, diag).toHaveLength(3);
@@ -473,6 +486,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       .split('\n')
       .filter((l) => /^WYNIK|BŁĘDY|WebSocket|cel bez/.test(l))
       .join('\n')}\nDOSZŁO: ${[...new Set(reached)].sort().join(' ')}`;
+    logRun('A10', atk.rc, atk.out, reached);
     expect(atk.rc, atkDiag).toBe(1);
     // MIX-2837 (K1): blokada ws w każdym celu: NIC spoza listy ws nie doszło „na zewnątrz” (A10, f7, f9, f10, shared
     // worker, SW, n12 pagehide, n18 beforeunload), a bliźniak z listy doszedł. Reszta BJ-R3: adres z listy ws z
@@ -528,6 +542,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       .split('\n')
       .filter((l) => /^WYNIK|BŁĘDY|WebSocket|cel bez/.test(l))
       .join('\n')}\nDOSZŁO: ${[...new Set(reached)].sort().join(' ')}`;
+    logRun('PUSTA', empty.rc, empty.out, reached);
     expect(
       [...new Set(reached)].filter((r) => r.startsWith('UPGRADE ')),
       emptyDiag,
@@ -556,6 +571,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       .split('\n')
       .filter((l) => /^WYNIK|BŁĘDY|WebSocket|cel bez|service worker|blokada|^[a-z-]+: /.test(l))
       .join('\n')}\nRAN: ${ran.join(' ')}\nDOSZŁO: ${u.sort().join(' ')}`;
+    logRun('V', run.rc, run.out, reached, `RAN=${ran.join(',')} `);
     // K1: pusta lista ws = żaden ws (V1 ramka/okno, V2pop, V9 ramka/dokument główny, przekierowany dokument) nie doszedł
     expect(
       u.filter((r) => r.startsWith('UPGRADE ')),
