@@ -378,12 +378,37 @@ export function handlePageRequest(req, ctx) {
   return req.continue({ headers: d.headers }).catch(() => {});
 }
 
+// MIX-2837 r2: nagłówek, który Chrome dokłada do pobrania skryptu service workera (także importScripts).
+const SW_SCRIPT_HEADER = /^service-worker$/i;
+
+/** MIX-2837 r2: czy żądanie to skrypt service workera (nagłówek Service-Worker, wielkość liter dowolna). */
+export function isServiceWorkerScript(headers) {
+  return Object.keys(headers || {}).some((k) => SW_SCRIPT_HEADER.test(k));
+}
+
 /**
  * Warstwa całej przeglądarki (R1): Fetch.requestPaused z sesji przeglądarki widzi też service worker, shared
  * worker, okna i ramki OOPIF. Ta sama decyzja co dla strony; nagłówków nie zmienia (robi to warstwa strony).
+ * MIX-2837 r2 (werdykt r1: V2pop, dokument z odpowiedzi syntetycznej SW nie przechodzi przez Fetch, więc bez CSP):
+ * service workery z odmową domyślną. Pobranie skryptu SW (nagłówek Service-Worker, każda wartość) = failRequest,
+ * więc rejestracja zawsze pada, zanim SW ruszy; wpis w stats.blocked (kind service_worker) i stats.swBlocked.
+ * Druga warstwa: cel service_worker mimo to = linia w fails (serviceWorkerFailLines).
  */
 export function handleBrowserPaused(session, e, baseOrigin, stats) {
-  const { url, method } = e.request;
+  const { url, method, headers } = e.request;
+  if (isServiceWorkerScript(headers)) {
+    const x = parse(url);
+    stats.swBlocked = (stats.swBlocked ?? 0) + 1;
+    stats.blocked.push({
+      kind: 'service_worker',
+      type: e.resourceType,
+      method,
+      path: x ? x.host + x.pathname : '?',
+    });
+    return session
+      .send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'BlockedByClient' })
+      .catch(() => {});
+  }
   const d = decideRequest(url, method, {}, baseOrigin, {});
   if (d.action === 'abort') {
     const x = parse(url);
@@ -467,19 +492,25 @@ export function wsCsp(wsAllow = WS_ALLOWED) {
 }
 
 /**
- * Warstwa przeglądarki, etap odpowiedzi (Fetch, sesja przeglądarki: karty, okna, ramki OOPIF, skrypty workerów,
- * service workera i shared workera): każda odpowiedź jest oddawana przez Fetch.fulfillRequest z nagłówkiem CSP z
- * wsCsp. Fetch.continueResponse z nagłówkami NIE działa (Chrome nie przelicza CSP; m2837-exp2: ws inline, srcdoc,
- * worker blob i pagehide doszły), fulfillRequest działa (0 ws). Dokumenty i workery z adresów lokalnych
- * (about:blank, srcdoc, blob:, data:) dziedziczą politykę twórcy. Treść jest już zdekodowana, więc nagłówki
- * kodowania i długości są zdejmowane. Przekierowanie (bez treści, bez dokumentu) idzie dalej bez zmian. Błąd inny
- * niż „cel zniknął” / „żądanie anulowane” = wpis w stats.cspErrors (main(): fails, rc 1).
+ * Warstwa przeglądarki, etap odpowiedzi (Fetch, sesja przeglądarki: karty, okna, ramki OOPIF, skrypty workerów
+ * i shared workera): KAŻDA odpowiedź (każdy kod, także 3xx i 304) jest oddawana przez Fetch.fulfillRequest z
+ * nagłówkiem CSP z wsCsp. Fetch.continueResponse z nagłówkami NIE działa (Chrome nie przelicza CSP; m2837-exp2: ws
+ * inline, srcdoc, worker blob i pagehide doszły), fulfillRequest działa (0 ws). Dokumenty i workery z adresów
+ * lokalnych (about:blank, srcdoc, blob:, data:) dziedziczą politykę twórcy. Treść jest już zdekodowana, więc nagłówki
+ * kodowania i długości są zdejmowane. Błąd inny niż „cel zniknął” / „żądanie anulowane” = wpis w stats.cspErrors
+ * (main(): fails, rc 1). Tylko błąd sieci (responseErrorReason, bez odpowiedzi) idzie dalej przez continueRequest.
+ * MIX-2837 r2 (werdykt r1: V1, V9): 3xx szło dalej bez CSP, a 3xx BEZ Location Chrome wyświetla jako dokument (ws
+ * na starcie i w pagehide doszły, V9 z rc 0). Teraz 3xx też dostaje CSP. Przekierowanie (3xx z niepustym Location)
+ * jest oddawane z tym samym kodem i nagłówkami (Location zostaje), więc Chrome idzie dalej za Location; jego treść
+ * bywa niedostępna (getResponseBody) i to nie jest błąd (stats.redirectNoBody), bo i tak nie jest wyświetlana.
  */
 export async function handleBrowserResponse(session, e, wsAllow, stats) {
   const code = e.responseStatusCode;
-  if (e.responseErrorReason || (code >= 300 && code < 400 && code !== 304))
+  const redirect = isRedirect(code, e.responseHeaders);
+  if (e.responseErrorReason)
     return session.send('Fetch.continueRequest', { requestId: e.requestId }).catch(() => {});
   stats.csp++;
+  if (redirect) stats.redirects = (stats.redirects ?? 0) + 1;
   const fail = (err) => {
     const m = String(err?.message ?? err);
     if (!GONE.test(m) && !RESPONSE_GONE.test(m)) stats.cspErrors.push(m.slice(0, 80));
@@ -493,7 +524,9 @@ export async function handleBrowserResponse(session, e, wsAllow, stats) {
     const b = await session.send('Fetch.getResponseBody', { requestId: e.requestId });
     body = b.base64Encoded ? b.body : Buffer.from(b.body, 'utf8').toString('base64');
   } catch (err) {
-    fail(err); // bez treści: odpowiedź i tak odchodzi (z CSP), pomiar nie wisi; błąd = rc 1
+    // bez treści: odpowiedź i tak odchodzi (z CSP), pomiar nie wisi; błąd = rc 1, poza przekierowaniem
+    if (redirect) stats.redirectNoBody = (stats.redirectNoBody ?? 0) + 1;
+    else fail(err);
   }
   return session
     .send('Fetch.fulfillRequest', {
@@ -507,6 +540,16 @@ export async function handleBrowserResponse(session, e, wsAllow, stats) {
 
 // Nagłówki opisujące surową treść (getResponseBody oddaje ją już zdekodowaną).
 const BODY_HEADERS = /^(content-encoding|content-length|transfer-encoding)$/i;
+const LOCATION = /^location$/i;
+
+/** MIX-2837 r2: przekierowanie = kod 3xx z niepustym nagłówkiem Location (3xx bez Location Chrome wyświetla). */
+export function isRedirect(code, headers) {
+  return (
+    code >= 300 &&
+    code < 400 &&
+    (headers || []).some((h) => LOCATION.test(h.name) && String(h.value ?? '').trim() !== '')
+  );
+}
 
 /** Opisy złych WebSocketów (poza listą, z adresem gościa albo z zapytaniem); pusta lista = dobrze. */
 export function webSocketProblems(webSockets) {
@@ -527,11 +570,12 @@ export function webSocketFailLine(label, webSockets) {
 }
 
 /**
- * Linie do fails z licznika celów przeglądarki: złe ws, cele bez licznika i (MIX-2837) blokada ws (CSP) nieaktywna
- * albo niedołożona (pusta lista = dobrze). Jedno wywołanie w main() obejmuje obie warstwy.
+ * Linie do fails z licznika celów przeglądarki: złe ws, cele bez licznika, (MIX-2837) blokada ws (CSP) nieaktywna
+ * albo niedołożona i (r2) service worker uruchomiony mimo blokady (pusta lista = dobrze). Jedno wywołanie w main()
+ * obejmuje wszystkie warstwy.
  */
 export function browserWsFailLines(ws, csp) {
-  const out = [...cspFailLines(csp)];
+  const out = [...cspFailLines(csp), ...serviceWorkerFailLines(csp)];
   const bad = webSocketFailLine('cele przeglądarki', ws.list);
   if (bad) out.push(bad);
   if (ws.unattached.length) out.push(`cel bez licznika WebSocket: ${ws.unattached.join('; ')}`);
@@ -542,6 +586,16 @@ export function browserWsFailLines(ws, csp) {
 const GONE = /closed|detached|no target|not found|session with given id/i;
 // Odpowiedź, której już nie ma (żądanie anulowane, np. nawigacja): nie dojdzie do celu, więc nie jest luką w CSP.
 const RESPONSE_GONE = /invalid interceptionid/i;
+
+/**
+ * MIX-2837 r2: druga warstwa blokady service workera (fail-closed). Cel service_worker z licznika celów
+ * (guardBrowser: stats.targets) znaczy, że skrypt SW przeszedł mimo blokady, a jego odpowiedzi syntetyczne nie mają
+ * CSP: linia w fails, rc 1.
+ */
+export function serviceWorkerFailLines(stats) {
+  const n = stats.targets?.service_worker ?? 0;
+  return n ? [`service worker uruchomiony mimo blokady: ${n} cel(e) service_worker`] : [];
+}
 
 /** MIX-2837: linie do fails, gdy blokada ws (CSP) nie zadziałała: 0 odpowiedzi z CSP albo błąd dołożenia. */
 export function cspFailLines(stats) {
@@ -620,10 +674,21 @@ export async function preparePage(page, baseOrigin, wsAllow = WS_ALLOWED) {
 
 /** Włącza warstwę przeglądarki i licznik nowych celów (service_worker, shared_worker, page, other). */
 export async function guardBrowser(browser, baseOrigin, wsAllow = WS_ALLOWED) {
-  const stats = { blocked: [], passed: 0, targets: {}, csp: 0, cspErrors: [] };
+  const stats = {
+    blocked: [],
+    passed: 0,
+    targets: {},
+    csp: 0,
+    cspErrors: [],
+    redirects: 0,
+    redirectNoBody: 0,
+    swBlocked: 0,
+  };
   browser.on('targetcreated', (t) => bump(stats.targets, t.type()));
   const session = await browser.target().createCDPSession();
   // MIX-2837: etap odpowiedzi (jest kod albo błąd odpowiedzi) = blokada ws przez CSP; etap żądania = lista https
+  // i (r2) odmowa skryptu service workera. Fetch jest włączony, zanim powstanie pierwsza karta, więc obie blokady
+  // działają przed wznowieniem każdego celu.
   session.on('Fetch.requestPaused', (e) =>
     e.responseStatusCode !== undefined || e.responseErrorReason
       ? handleBrowserResponse(session, e, wsAllow, stats)
@@ -1035,6 +1100,7 @@ async function main() {
   await settleAndClose(browser); // ostatnie zdarzenia ws z celów przeglądarki
   // r2: ws z każdego celu przeglądarki (okna, ramki OOPIF, workery) i cele bez licznika
   // MIX-2837: także blokada ws (CSP) nieaktywna albo nie dołożona do odpowiedzi = rc 1 (fail-closed)
+  // r2: także cel service_worker mimo blokady skryptu SW = rc 1
   summary.fails.push(...browserWsFailLines(browserWs, browserGuard));
   await proxy.close();
   const pv = safe.finish(); // exitCode 1 przy przecieku analityki albo karcie bez blokady
@@ -1057,7 +1123,7 @@ async function main() {
   }
   const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
   console.log(
-    `WYNIK przegladarka: przerwane=${browserGuard.blocked.length} przepuszczone=${browserGuard.passed} cele=${JSON.stringify(browserGuard.targets)}`,
+    `WYNIK przegladarka: przerwane=${browserGuard.blocked.length} przepuszczone=${browserGuard.passed} sw_zablokowane=${browserGuard.swBlocked} przekierowania_z_csp=${browserGuard.redirects} (bez_tresci=${browserGuard.redirectNoBody}) cele=${JSON.stringify(browserGuard.targets)}`,
   );
   console.log(
     `WYNIK websockety_przegladarka: wszystkie=${browserWs.list.length} zle=${webSocketProblems(browserWs.list).length} cele_podpiete=${browserWs.targets} cele_bez_licznika=${browserWs.unattached.length} typy=${[...new Set(browserWs.list.map((w) => w.type))].sort().join(',')} blokada_ws=csp odpowiedzi_z_csp=${browserGuard.csp} bledy_csp=${browserGuard.cspErrors.length} lista_ws=${wsAllow.length}`,

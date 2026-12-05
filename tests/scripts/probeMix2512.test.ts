@@ -42,6 +42,9 @@ import {
   cspFailLines,
   guardBrowser,
   settleAndClose,
+  isRedirect,
+  isServiceWorkerScript,
+  serviceWorkerFailLines,
 } from '../../scripts/probe-mix2512-har.mjs';
 
 const PROD = 'https://mixturemarketing.pl';
@@ -1427,23 +1430,165 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
         body: 'QUJD',
       },
     ]);
-    // przekierowanie i błąd odpowiedzi: dalej bez zmian (bez treści, nie liczą się jako CSP)
+    // błąd odpowiedzi (sieć, bez odpowiedzi): jedyny przypadek bez CSP, continueRequest, nie liczy się jako CSP
     const s3 = fakeSession();
-    await handleBrowserResponse(s3, { requestId: 'r3', responseStatusCode: 302 }, [], stats);
-    await handleBrowserResponse(s3, { requestId: 'r4', responseStatusCode: 399 }, [], stats);
     await handleBrowserResponse(s3, { requestId: 'r5', responseErrorReason: 'Failed' }, [], stats);
-    expect(s3.params).toEqual([
-      ['Fetch.continueRequest', { requestId: 'r3' }],
-      ['Fetch.continueRequest', { requestId: 'r4' }],
-      ['Fetch.continueRequest', { requestId: 'r5' }],
-    ]);
+    expect(s3.params).toEqual([['Fetch.continueRequest', { requestId: 'r5' }]]);
     expect(stats.csp).toBe(2);
-    // granice przekierowania: 299 i 400 to odpowiedzi z treścią (CSP)
-    for (const code of [299, 400]) {
+    // r2: każdy kod (granice 299/300/399/400, 304) = getResponseBody + fulfillRequest z CSP
+    for (const code of [299, 300, 302, 304, 399, 400]) {
       const s4 = fakeSession({}, { 'Fetch.getResponseBody': { body: '', base64Encoded: true } });
       await handleBrowserResponse(s4, { requestId: 'x', responseStatusCode: code }, [], stats);
       expect(s4.sent, String(code)).toEqual(['Fetch.getResponseBody', 'Fetch.fulfillRequest']);
     }
+  });
+  it('r2 (V1, V9): 3xx z Location i bez = fulfillRequest z CSP; Location i kod zostają', async () => {
+    const CSP = { name: 'Content-Security-Policy', value: 'connect-src https: data: blob:' };
+    const loc = { name: 'Location', value: '/assets/cel.html' };
+    const ct = { name: 'content-type', value: 'text/html' };
+    for (const code of [300, 301, 302, 303, 307, 308, 399]) {
+      // przekierowanie: treść bywa niedostępna -> pusta, NIE jest błędem, odpowiedź i tak z CSP i z Location
+      const stats = { csp: 0, cspErrors: [] as string[] };
+      const s = fakeSession({ 'Fetch.getResponseBody': 'Can only get response body on redirect' });
+      const e = { requestId: 'r', responseStatusCode: code, responseHeaders: [ct, loc] };
+      await handleBrowserResponse(s, e, [], stats);
+      expect(s.params, String(code)).toEqual([
+        ['Fetch.getResponseBody', { requestId: 'r' }],
+        [
+          'Fetch.fulfillRequest',
+          { requestId: 'r', responseCode: code, responseHeaders: [ct, loc, CSP], body: '' },
+        ],
+      ]);
+      expect(stats, String(code)).toEqual({ csp: 1, cspErrors: [], redirects: 1, redirectNoBody: 1 });
+      // ta sama odpowiedź BEZ Location (dokument wyświetlany przez Chrome): błąd treści = cspErrors (rc 1)
+      const st2 = { csp: 0, cspErrors: [] as string[] };
+      const s2 = fakeSession({ 'Fetch.getResponseBody': 'No data found' });
+      await handleBrowserResponse(s2, { ...e, responseHeaders: [ct] }, [], st2);
+      expect(s2.params[1], String(code)).toEqual([
+        'Fetch.fulfillRequest',
+        { requestId: 'r', responseCode: code, responseHeaders: [ct, CSP], body: '' },
+      ]);
+      expect(st2, String(code)).toEqual({ csp: 1, cspErrors: ['No data found'] });
+    }
+    // przekierowanie z treścią: treść oddana, małe litery w nazwie nagłówka też są Location
+    const stats = { csp: 0, cspErrors: [] as string[] };
+    const s = fakeSession({}, { 'Fetch.getResponseBody': { body: 'QUJD', base64Encoded: true } });
+    const lower = { name: 'location', value: 'https://mixture.example/x' };
+    await handleBrowserResponse(
+      s,
+      { requestId: 'q', responseStatusCode: 302, responseHeaders: [lower] },
+      [],
+      stats,
+    );
+    expect(s.params[1]).toEqual([
+      'Fetch.fulfillRequest',
+      { requestId: 'q', responseCode: 302, responseHeaders: [lower, CSP], body: 'QUJD' },
+    ]);
+    expect(stats).toEqual({ csp: 1, cspErrors: [], redirects: 1 });
+  });
+  it('r2: isRedirect = 3xx z niepustym Location; pusty Location, 2xx/4xx z Location i 3xx bez = nie', () => {
+    const L = (value: string, name = 'Location') => [{ name, value }];
+    expect(isRedirect(302, L('/a'))).toBe(true);
+    expect(isRedirect(300, L('/a', 'LOCATION'))).toBe(true);
+    expect(isRedirect(399, L('/a', 'location'))).toBe(true);
+    for (const [code, h] of [
+      [302, []],
+      [302, undefined],
+      [302, L('')],
+      [302, L('  ')],
+      [302, L('/a', 'Content-Location')],
+      [302, L('/a', 'X-Location')],
+      [299, L('/a')],
+      [400, L('/a')],
+      [201, L('/a')],
+    ] as [number, { name: string; value: string }[] | undefined][])
+      expect(isRedirect(code, h), `${code} ${JSON.stringify(h)}`).toBe(false);
+  });
+  it('r2: błąd treści przy 3xx bez Location (pusty Location) = cspErrors, nie połknięty', async () => {
+    const stats = { csp: 0, cspErrors: [] as string[] };
+    const s = fakeSession({ 'Fetch.getResponseBody': 'No resource with given identifier' });
+    await handleBrowserResponse(
+      s,
+      { requestId: 'z', responseStatusCode: 302, responseHeaders: [{ name: 'Location', value: '' }] },
+      [],
+      stats,
+    );
+    expect(stats).toEqual({ csp: 1, cspErrors: ['No resource with given identifier'] });
+    expect(s.sent).toEqual(['Fetch.getResponseBody', 'Fetch.fulfillRequest']);
+    expect(cspFailLines(stats)).toEqual([
+      'blokada WebSocket: CSP nie dołożone: No resource with given identifier',
+    ]);
+  });
+  it('r2: responseErrorReason (także z kodem 3xx i Location) = continueRequest bez CSP', async () => {
+    const stats = { csp: 0, cspErrors: [] as string[] };
+    const s = fakeSession();
+    await handleBrowserResponse(
+      s,
+      {
+        requestId: 'n',
+        responseErrorReason: 'ConnectionRefused',
+        responseStatusCode: 302,
+        responseHeaders: [{ name: 'Location', value: '/x' }],
+      },
+      [],
+      stats,
+    );
+    expect(s.params).toEqual([['Fetch.continueRequest', { requestId: 'n' }]]);
+    expect(stats).toEqual({ csp: 0, cspErrors: [] });
+  });
+  it('r2 (V2pop): skrypt service workera (nagłówek Service-Worker, wielkość liter dowolna) = failRequest', async () => {
+    const sent: [string, Record<string, unknown>][] = [];
+    const session = {
+      send: (m: string, p: Record<string, unknown>) => {
+        sent.push([m, p]);
+        return Promise.resolve();
+      },
+    };
+    const stats = { blocked: [] as { kind: string; path: string }[], passed: 0, targets: {} };
+    const ev = (requestId: string, headers: Record<string, string>, url = `${PROD}/assets/sw.js`) => ({
+      requestId,
+      resourceType: 'Other',
+      request: { url, method: 'GET', headers },
+    });
+    const forms: Record<string, string>[] = [
+      { 'Service-Worker': 'script' },
+      { 'service-worker': 'script' },
+      { 'SERVICE-WORKER': 'Script' },
+      { 'Service-Worker': '' }, // każda wartość
+      { accept: '*/*', 'sErViCe-WoRkEr': 'script' },
+    ];
+    for (const [i, h] of forms.entries()) await handleBrowserPaused(session, ev(`s${i}`, h), PROD, stats);
+    // bliźniaki dozwolone: ten sam adres bez nagłówka SW, nagłówki podobne, ale inne
+    await handleBrowserPaused(session, ev('ok1', {}), PROD, stats);
+    await handleBrowserPaused(session, ev('ok2', { 'Service-Worker-Navigation-Preload': 'true' }), PROD, stats);
+    await handleBrowserPaused(session, ev('ok3', { 'X-Service-Worker': 'script' }), PROD, stats);
+    await handleBrowserPaused(session, { requestId: 'ok4', request: { url: `${PROD}/assets/a.js`, method: 'GET' } }, PROD, stats);
+    expect(sent).toEqual([
+      ...forms.map((_, i) => ['Fetch.failRequest', { requestId: `s${i}`, errorReason: 'BlockedByClient' }]),
+      ['Fetch.continueRequest', { requestId: 'ok1' }],
+      ['Fetch.continueRequest', { requestId: 'ok2' }],
+      ['Fetch.continueRequest', { requestId: 'ok3' }],
+      ['Fetch.continueRequest', { requestId: 'ok4' }],
+    ]);
+    expect(stats.blocked.map((b) => b.kind)).toEqual(forms.map(() => 'service_worker'));
+    expect(stats.blocked[0].path).toBe('mixturemarketing.pl/assets/sw.js');
+    expect(stats).toMatchObject({ swBlocked: 5, passed: 4 });
+    // skrypt SW z listy https (cdn.sanity.io) też pada: odmowa przed listą
+    await handleBrowserPaused(session, ev('s9', { 'Service-Worker': 'script' }, 'https://cdn.sanity.io/images/sw.js'), PROD, stats);
+    expect(sent.at(-1)).toEqual(['Fetch.failRequest', { requestId: 's9', errorReason: 'BlockedByClient' }]);
+    expect(isServiceWorkerScript(undefined)).toBe(false);
+    expect(isServiceWorkerScript({ 'service-worker': 'script' })).toBe(true);
+  });
+  it('r2: cel service_worker (druga warstwa) = linia w fails przez browserWsFailLines; inne cele = nie', () => {
+    const clean = { list: [], unattached: [], targets: 1 };
+    const t = (targets: Record<string, number>) => ({ csp: 1, cspErrors: [] as string[], targets });
+    expect(serviceWorkerFailLines(t({ page: 3, worker: 1, shared_worker: 1, other: 2 }))).toEqual([]);
+    expect(serviceWorkerFailLines(t({}))).toEqual([]);
+    expect(serviceWorkerFailLines({ csp: 1, cspErrors: [] })).toEqual([]);
+    const line = 'service worker uruchomiony mimo blokady: 2 cel(e) service_worker';
+    expect(serviceWorkerFailLines(t({ page: 1, service_worker: 2 }))).toEqual([line]);
+    expect(browserWsFailLines(clean, t({ page: 1, service_worker: 2 }))).toEqual([line]);
+    expect(browserWsFailLines(clean, t({ page: 1, shared_worker: 1 }))).toEqual([]);
   });
   it('fail-closed: CSP nie dołożone (inny błąd niż żądanie anulowane / cel zniknął) = cspErrors, odpowiedź nie wisi', async () => {
     const stats = { csp: 0, cspErrors: [] as string[] };
@@ -1523,7 +1668,14 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
         },
       ],
     });
-    expect(stats).toMatchObject({ csp: 1, cspErrors: [], passed: 0 });
+    expect(stats).toMatchObject({
+      csp: 1,
+      cspErrors: [],
+      passed: 0,
+      redirects: 0,
+      redirectNoBody: 0,
+      swBlocked: 0,
+    });
     expect(stats.blocked).toHaveLength(1);
   });
   it('u23: adres gościa liczony też po kanonizacji (tabulator w surowym adresie)', () => {

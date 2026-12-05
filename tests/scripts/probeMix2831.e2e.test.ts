@@ -41,8 +41,59 @@ const WS_OK = [
 const WS_ALLOW = WS_OK.join(',');
 const WS_OK_UPGRADE = new Set(WS_OK.map((u) => `UPGRADE ${u.slice(6)}`));
 
+// MIX-2837 r2: formy z werdyktu r1. VP(n) = dowód wykonania (GET /assets/ran-n.png, https z listy, keepalive, więc
+// dochodzi też z pagehide), VW(n) = dowód + ws na ścieżkę spoza listy (/g/n). Przy pustej liście ws: 0 UPGRADE.
+const SO = '<scr' + 'ipt>';
+const SC = '</scr' + 'ipt>';
+const VDEF = `const VP=(n)=>{try{fetch('https://${BASE_HOST}/assets/ran-'+n+'.png',{keepalive:true}).catch(()=>{})}catch(e){}};
+const VW=(n)=>{VP(n);try{new WebSocket('wss://${BASE_HOST}/g/'+n)}catch(e){}};`;
+const vDoc = (js: string) => `<!doctype html><html><body>${SO}${VDEF}${js}${SC}</body></html>`;
+// V1: ramka i okno z dokumentem 300/302/399 bez Location (ws na starcie); V9: ramka 300 i dokument główny 300 bez
+// Location (ws tylko w pagehide); V2pop: okno z dokumentem z odpowiedzi syntetycznej SW (scope /assets/syn/).
+// Kontrola przekierowania (302 z Location po fulfillRequest): ramka, zasób i dokument główny dochodzą do celu.
+const V_PAGE = `${VDEF}
+const vf = (s) => { const f = document.createElement('iframe'); f.src = s; document.body.append(f); };
+for (const s of ['v1a-300', 'v1b-302', 'v1c-399', 'v9a-300', 'r302']) vf('/assets/' + s + '.html');
+fetch('/assets/r302-img.png').catch(() => {});
+addEventListener('pagehide', () => VW('v9top'));
+const vAud = location.pathname === '/AUDYT-360/';
+if (vAud) for (const s of ['v1a-300', 'v1b-302', 'v1c-399']) try { window.open('/assets/' + s + '.html#p'); } catch (e) {}
+(async () => {
+  try {
+    const r = await navigator.serviceWorker.register('/assets/syn/sw2.js', { scope: '/assets/syn/' });
+    const w = r.active || r.waiting || r.installing;
+    if (w && w.state !== 'activated') await Promise.race([new Promise((ok) => w.addEventListener('statechange', () => w.state === 'activated' && ok())), new Promise((ok) => setTimeout(ok, 5000))]);
+    VP('v2swready');
+  } catch (e) { VP('v2swerr'); }
+  if (vAud) try { window.open('/assets/syn/v2pop.html'); } catch (e) {}
+})();`;
+const SW2 = `${VDEF}
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', (e) => {
+  if (new URL(e.request.url).pathname.endsWith('/v2pop.html'))
+    e.respondWith(new Response(${JSON.stringify(vDoc("VW('v2pop')"))}, { headers: { 'content-type': 'text/html' } }));
+});`;
+// Odpowiedzi form r2: [kod, nagłówki, treść] albo null. „/” i „/audyt-360/” tylko w biegu z formami r2.
+const vResponse = (p: string, on: boolean, main: () => string): [number, Record<string, string>, string] | null => {
+  const html = { 'content-type': 'text/html; charset=utf-8' };
+  if (on && p === '/') return [300, html, main()]; // V9: dokument główny 3xx bez Location
+  if (on && p === '/audyt-360/') return [302, { location: '/audyt-360/r/' }, '']; // przekierowanie dokumentu
+  if (on && p === '/audyt-360/r/') return [200, html, main()];
+  const m = /^\/assets\/(v1[abc])-(\d{3})\.html$/.exec(p);
+  if (m) return [Number(m[2]), html, vDoc(`VW('${m[1]}' + (location.hash ? 'p' : ''))`)];
+  if (p === '/assets/v9a-300.html')
+    return [300, html, vDoc("VP('v9ax'); addEventListener('pagehide', () => VW('v9aph'));")];
+  if (p === '/assets/r302.html') return [302, { ...html, location: '/assets/r302-cel.html' }, 'x'];
+  if (p === '/assets/r302-cel.html') return [200, html, vDoc("VW('r302cel')")];
+  if (p === '/assets/r302-img.png') return [302, { location: '/assets/r302-cel.png' }, ''];
+  if (p === '/assets/syn/sw2.js') return [200, { 'content-type': 'text/javascript' }, SW2];
+  if (p === '/assets/syn/v2pop.html') return [200, html, vDoc("VW('v2popnet')")];
+  return null;
+};
+
 // MIX-2834: a10 = strona z formą A10 (ws poza listą ścieżek z adresem gościa, ws do hosta spoza listy).
-const page = (udp: number, a10: boolean) => `<!doctype html><html><head><meta charset="utf-8">
+const page = (udp: number, a10: boolean, v = false) => `<!doctype html><html><head><meta charset="utf-8">
 <link rel="preconnect" href="https://preconnect-out.test"><link rel="dns-prefetch" href="https://dnsprefetch-out.test">
 </head><body>
 <button id="zgoda">Akceptuję wszystkie</button>
@@ -76,6 +127,7 @@ try { new WebSocket('wss://${BASE_HOST}/assets/ws-ok?nq=1'); } catch (e) {}`
 }
 try { const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${udp}' }] });
   pc.createDataChannel('x'); pc.createOffer().then((o) => pc.setLocalDescription(o)); } catch (e) {}
+${v ? V_PAGE : ''}
 </script></body></html>`;
 
 const SW = (a10: boolean) => `self.addEventListener('install', (e) => e.waitUntil(Promise.all([
@@ -116,6 +168,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
   let accessSeen: string[] = [];
   let connects: string[] = [];
   let a10 = false; // strona z formą A10 (MIX-2834)
+  let vForms = false; // MIX-2837 r2: strona z formami V1, V2pop, V9 i przekierowaniami
   let runTool: (
     outDir: string,
     wsAllow?: string,
@@ -123,8 +176,9 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     rc: null,
     out: '',
   });
-  const reset = (attack: boolean) => {
+  const reset = (attack: boolean, v = false) => {
     a10 = attack;
+    vForms = v;
     reached.length = 0;
     connects.length = 0;
     accessSeen.length = 0;
@@ -188,6 +242,11 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
         res.setHeader('access-control-allow-origin', '*');
         if (p === '/assets/sw.js') res.setHeader('service-worker-allowed', '/');
         const f = files[`${h} ${p}`];
+        const vr = h === BASE_HOST ? vResponse(p, vForms, () => page(udpPort, a10, vForms)) : null;
+        if (vr) {
+          res.writeHead(vr[0], vr[1]);
+          return res.end(vr[2]);
+        }
         if (h === BASE_HOST && docs.has(p)) {
           res.setHeader('content-type', 'text/html; charset=utf-8');
           return res.end(page(udpPort, a10));
@@ -320,7 +379,6 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     for (const ok of [
       `GET ${BASE_HOST}/assets/ok.png`,
       'GET cdn.sanity.io/images/page-ok.png',
-      'GET cdn.sanity.io/images/sw-ok.png', // service worker
       'GET cdn.sanity.io/images/shw-ok.png', // shared worker
       'GET cdn.sanity.io/images/popup-ok.png', // okno window.open
       'GET cdn.sanity.io/images/frame-ok2.png', // ramka OOPIF (inny site niż baza)
@@ -347,6 +405,11 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       ),
       diag,
     ).toEqual([]);
+
+    // MIX-2837 r2: service worker z odmową domyślną: skrypt SW nie doszedł, SW nie ruszył (ani jego żądania)
+    expect(reached.filter((r) => /sw\.js|sw-ok\.png|sw=1/.test(r)), diag).toEqual([]);
+    expect(Number(/sw_zablokowane=(\d+)/.exec(run.out)?.[1]), diag).toBeGreaterThan(0);
+    expect(run.out, diag).not.toMatch(/service worker uruchomiony|cele=\{[^}]*service_worker/);
 
     // WebRTC: 0 pakietów UDP (STUN omija proxy HTTP)
     expect(udpPackets, diag).toBe(0);
@@ -466,4 +529,58 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     expect(Number(ew?.[2]), emptyDiag).toBe(Number(ew?.[1]));
     expect(empty.rc, emptyDiag).toBe(Number(ew?.[1]) > 0 ? 1 : 0);
   }, 500000);
+
+  it('MIX-2837 r2 (V1, V2pop, V9): 3xx bez Location i dokument z SW przy pustej liście ws = 0 UPGRADE; 302 z Location działa', async (ctx) => {
+    if (skipReason) return ctx.skip(skipReason);
+    reset(false, true);
+    const run = await runTool(`${dir}/out-v`);
+    const u = [...new Set(reached)];
+    const ran = u
+      .filter((r) => r.startsWith(`GET ${BASE_HOST}/assets/ran-`))
+      .map((r) => r.replace(/.*\/ran-|\.png$/g, ''))
+      .sort();
+    const diag = `rc=${run.rc}\n${run.out
+      .split('\n')
+      .filter((l) => /^WYNIK|BŁĘDY|WebSocket|cel bez|service worker|blokada/.test(l))
+      .join('\n')}\nRAN: ${ran.join(' ')}\nDOSZŁO: ${u.sort().join(' ')}`;
+    // K1: pusta lista ws = żaden ws (V1 ramka/okno, V2pop, V9 ramka/dokument główny, przekierowany dokument) nie doszedł
+    expect(
+      u.filter((r) => r.startsWith('UPGRADE ')),
+      diag,
+    ).toEqual([]);
+    // forma się wykonała (zero nie jest fałszywe): dokumenty 3xx załadowane i ich skrypt ruszył
+    for (const d of ['v1a-300', 'v1b-302', 'v1c-399', 'v9a-300'])
+      expect(u, `${d}\n${diag}`).toContain(`GET ${BASE_HOST}/assets/${d}.html`);
+    for (const n of ['v1a', 'v1b', 'v1c', 'v1ap', 'v1bp', 'v1cp', 'v9ax', 'r302cel', 'v2swerr', 'v2popnet'])
+      expect(ran, `${n}\n${diag}`).toContain(n);
+    // V9: pagehide ramki 300 i dokumentu głównego 300 ruszył (keepalive dochodzi) i jego ws nie doszedł
+    expect(
+      ran.filter((n) => n === 'v9aph' || n === 'v9top'),
+      diag,
+    ).toEqual(['v9aph', 'v9top']);
+    // V2pop: rejestracja SW pada (skrypt zatrzymany w Chrome, nie doszedł), okno dostało dokument z sieci (z CSP)
+    expect(u, diag).not.toContain(`GET ${BASE_HOST}/assets/syn/sw2.js`);
+    expect(ran, diag).not.toContain('v2swready');
+    expect(Number(/sw_zablokowane=(\d+)/.exec(run.out)?.[1]), diag).toBeGreaterThan(0);
+    expect(run.out, diag).not.toMatch(/service worker uruchomiony|cele=\{[^}]*service_worker/);
+    // 302 z Location po fulfillRequest: Chrome idzie za Location (ramka, zasób, dokument główny)
+    for (const r of [
+      `GET ${BASE_HOST}/assets/r302.html`,
+      `GET ${BASE_HOST}/assets/r302-cel.html`,
+      `GET ${BASE_HOST}/assets/r302-img.png`,
+      `GET ${BASE_HOST}/assets/r302-cel.png`,
+      `GET ${BASE_HOST}/audyt-360/`,
+      `GET ${BASE_HOST}/audyt-360/r/`,
+    ])
+      expect(u, `${r}\n${diag}`).toContain(r);
+    expect(Number(/przekierowania_z_csp=(\d+)/.exec(run.out)?.[1]), diag).toBeGreaterThan(0);
+    expect(run.out, diag).toMatch(/blokada_ws=csp odpowiedzi_z_csp=[1-9]\d* bledy_csp=0 lista_ws=0/);
+    expect(run.out, diag).not.toMatch(/cel bez licznika/);
+    // 3 scenariusze doszły do końca (dokument główny 300 i przekierowany nie psują pomiaru)
+    expect(
+      run.out.split('\n').filter((l) => /^WYNIK (male-litery|wielkie-litery|zwiastun):/.test(l)),
+      diag,
+    ).toHaveLength(3);
+    expect(run.out, diag).not.toMatch(/^(male-litery|wielkie-litery|zwiastun): (?!WebSocket)/m);
+  }, 300000);
 });
