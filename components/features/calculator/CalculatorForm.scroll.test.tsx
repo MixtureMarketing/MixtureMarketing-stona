@@ -79,7 +79,7 @@ describe('CalculatorForm — komunikat walidacji w widoku (MIX-2842)', () => {
     expect(alert).toHaveTextContent(/^Uzupełnij, żeby poznać widełki: Jaki jest cel projektu\?$/);
     await waitFor(() => expect(document.activeElement).toHaveTextContent('Sklep'));
 
-    const alertCalls = scrollSpy.mock.contexts.filter((c) => c === alert);
+    const alertCalls = scrollSpy.mock.contexts.filter((c: unknown) => c === alert);
     expect(alertCalls).toHaveLength(1);
     const idx = scrollSpy.mock.contexts.indexOf(alert);
     expect(scrollSpy.mock.calls[idx][0]).toEqual({ block: 'start' });
