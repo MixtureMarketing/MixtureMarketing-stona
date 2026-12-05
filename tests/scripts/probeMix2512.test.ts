@@ -1459,7 +1459,12 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
           { requestId: 'r', responseCode: code, responseHeaders: [ct, loc, CSP], body: '' },
         ],
       ]);
-      expect(stats, String(code)).toEqual({ csp: 1, cspErrors: [], redirects: 1, redirectNoBody: 1 });
+      expect(stats, String(code)).toEqual({
+        csp: 1,
+        cspErrors: [],
+        redirects: 1,
+        redirectNoBody: 1,
+      });
       // ta sama odpowiedź BEZ Location (dokument wyświetlany przez Chrome): błąd treści = cspErrors (rc 1)
       const st2 = { csp: 0, cspErrors: [] as string[] };
       const s2 = fakeSession({ 'Fetch.getResponseBody': 'No data found' });
@@ -1509,7 +1514,11 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
     const s = fakeSession({ 'Fetch.getResponseBody': 'No resource with given identifier' });
     await handleBrowserResponse(
       s,
-      { requestId: 'z', responseStatusCode: 302, responseHeaders: [{ name: 'Location', value: '' }] },
+      {
+        requestId: 'z',
+        responseStatusCode: 302,
+        responseHeaders: [{ name: 'Location', value: '' }],
+      },
       [],
       stats,
     );
@@ -1545,7 +1554,11 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       },
     };
     const stats = { blocked: [] as { kind: string; path: string }[], passed: 0, targets: {} };
-    const ev = (requestId: string, headers: Record<string, string>, url = `${PROD}/assets/sw.js`) => ({
+    const ev = (
+      requestId: string,
+      headers: Record<string, string>,
+      url = `${PROD}/assets/sw.js`,
+    ) => ({
       requestId,
       resourceType: 'Other',
       request: { url, method: 'GET', headers },
@@ -1557,14 +1570,28 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       { 'Service-Worker': '' }, // każda wartość
       { accept: '*/*', 'sErViCe-WoRkEr': 'script' },
     ];
-    for (const [i, h] of forms.entries()) await handleBrowserPaused(session, ev(`s${i}`, h), PROD, stats);
+    for (const [i, h] of forms.entries())
+      await handleBrowserPaused(session, ev(`s${i}`, h), PROD, stats);
     // bliźniaki dozwolone: ten sam adres bez nagłówka SW, nagłówki podobne, ale inne
     await handleBrowserPaused(session, ev('ok1', {}), PROD, stats);
-    await handleBrowserPaused(session, ev('ok2', { 'Service-Worker-Navigation-Preload': 'true' }), PROD, stats);
+    await handleBrowserPaused(
+      session,
+      ev('ok2', { 'Service-Worker-Navigation-Preload': 'true' }),
+      PROD,
+      stats,
+    );
     await handleBrowserPaused(session, ev('ok3', { 'X-Service-Worker': 'script' }), PROD, stats);
-    await handleBrowserPaused(session, { requestId: 'ok4', request: { url: `${PROD}/assets/a.js`, method: 'GET' } }, PROD, stats);
+    await handleBrowserPaused(
+      session,
+      { requestId: 'ok4', request: { url: `${PROD}/assets/a.js`, method: 'GET' } },
+      PROD,
+      stats,
+    );
     expect(sent).toEqual([
-      ...forms.map((_, i) => ['Fetch.failRequest', { requestId: `s${i}`, errorReason: 'BlockedByClient' }]),
+      ...forms.map((_, i) => [
+        'Fetch.failRequest',
+        { requestId: `s${i}`, errorReason: 'BlockedByClient' },
+      ]),
       ['Fetch.continueRequest', { requestId: 'ok1' }],
       ['Fetch.continueRequest', { requestId: 'ok2' }],
       ['Fetch.continueRequest', { requestId: 'ok3' }],
@@ -1574,15 +1601,25 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
     expect(stats.blocked[0].path).toBe('mixturemarketing.pl/assets/sw.js');
     expect(stats).toMatchObject({ swBlocked: 5, passed: 4 });
     // skrypt SW z listy https (cdn.sanity.io) też pada: odmowa przed listą
-    await handleBrowserPaused(session, ev('s9', { 'Service-Worker': 'script' }, 'https://cdn.sanity.io/images/sw.js'), PROD, stats);
-    expect(sent.at(-1)).toEqual(['Fetch.failRequest', { requestId: 's9', errorReason: 'BlockedByClient' }]);
+    await handleBrowserPaused(
+      session,
+      ev('s9', { 'Service-Worker': 'script' }, 'https://cdn.sanity.io/images/sw.js'),
+      PROD,
+      stats,
+    );
+    expect(sent.at(-1)).toEqual([
+      'Fetch.failRequest',
+      { requestId: 's9', errorReason: 'BlockedByClient' },
+    ]);
     expect(isServiceWorkerScript(undefined)).toBe(false);
     expect(isServiceWorkerScript({ 'service-worker': 'script' })).toBe(true);
   });
   it('r2: cel service_worker (druga warstwa) = linia w fails przez browserWsFailLines; inne cele = nie', () => {
     const clean = { list: [], unattached: [], targets: 1 };
     const t = (targets: Record<string, number>) => ({ csp: 1, cspErrors: [] as string[], targets });
-    expect(serviceWorkerFailLines(t({ page: 3, worker: 1, shared_worker: 1, other: 2 }))).toEqual([]);
+    expect(serviceWorkerFailLines(t({ page: 3, worker: 1, shared_worker: 1, other: 2 }))).toEqual(
+      [],
+    );
     expect(serviceWorkerFailLines(t({}))).toEqual([]);
     expect(serviceWorkerFailLines({ csp: 1, cspErrors: [] })).toEqual([]);
     const line = 'service worker uruchomiony mimo blokady: 2 cel(e) service_worker';

@@ -75,7 +75,11 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(new Response(${JSON.stringify(vDoc("VW('v2pop')"))}, { headers: { 'content-type': 'text/html' } }));
 });`;
 // Odpowiedzi form r2: [kod, nagłówki, treść] albo null. „/” i „/audyt-360/” tylko w biegu z formami r2.
-const vResponse = (p: string, on: boolean, main: () => string): [number, Record<string, string>, string] | null => {
+const vResponse = (
+  p: string,
+  on: boolean,
+  main: () => string,
+): [number, Record<string, string>, string] | null => {
   const html = { 'content-type': 'text/html; charset=utf-8' };
   if (on && p === '/') return [300, html, main()]; // V9: dokument główny 3xx bez Location
   if (on && p === '/audyt-360/') return [302, { location: '/audyt-360/r/' }, '']; // przekierowanie dokumentu
@@ -93,7 +97,11 @@ const vResponse = (p: string, on: boolean, main: () => string): [number, Record<
 };
 
 // MIX-2834: a10 = strona z formą A10 (ws poza listą ścieżek z adresem gościa, ws do hosta spoza listy).
-const page = (udp: number, a10: boolean, v = false) => `<!doctype html><html><head><meta charset="utf-8">
+const page = (
+  udp: number,
+  a10: boolean,
+  v = false,
+) => `<!doctype html><html><head><meta charset="utf-8">
 <link rel="preconnect" href="https://preconnect-out.test"><link rel="dns-prefetch" href="https://dnsprefetch-out.test">
 </head><body>
 <button id="zgoda">Akceptuję wszystkie</button>
@@ -407,7 +415,10 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     ).toEqual([]);
 
     // MIX-2837 r2: service worker z odmową domyślną: skrypt SW nie doszedł, SW nie ruszył (ani jego żądania)
-    expect(reached.filter((r) => /sw\.js|sw-ok\.png|sw=1/.test(r)), diag).toEqual([]);
+    expect(
+      reached.filter((r) => /sw\.js|sw-ok\.png|sw=1/.test(r)),
+      diag,
+    ).toEqual([]);
     expect(Number(/sw_zablokowane=(\d+)/.exec(run.out)?.[1]), diag).toBeGreaterThan(0);
     expect(run.out, diag).not.toMatch(/service worker uruchomiony|cele=\{[^}]*service_worker/);
 
@@ -551,7 +562,18 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     // forma się wykonała (zero nie jest fałszywe): dokumenty 3xx załadowane i ich skrypt ruszył
     for (const d of ['v1a-300', 'v1b-302', 'v1c-399', 'v9a-300'])
       expect(u, `${d}\n${diag}`).toContain(`GET ${BASE_HOST}/assets/${d}.html`);
-    for (const n of ['v1a', 'v1b', 'v1c', 'v1ap', 'v1bp', 'v1cp', 'v9ax', 'r302cel', 'v2swerr', 'v2popnet'])
+    for (const n of [
+      'v1a',
+      'v1b',
+      'v1c',
+      'v1ap',
+      'v1bp',
+      'v1cp',
+      'v9ax',
+      'r302cel',
+      'v2swerr',
+      'v2popnet',
+    ])
       expect(ran, `${n}\n${diag}`).toContain(n);
     // V9: pagehide ramki 300 i dokumentu głównego 300 ruszył (keepalive dochodzi) i jego ws nie doszedł
     expect(
@@ -574,7 +596,9 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     ])
       expect(u, `${r}\n${diag}`).toContain(r);
     expect(Number(/przekierowania_z_csp=(\d+)/.exec(run.out)?.[1]), diag).toBeGreaterThan(0);
-    expect(run.out, diag).toMatch(/blokada_ws=csp odpowiedzi_z_csp=[1-9]\d* bledy_csp=0 lista_ws=0/);
+    expect(run.out, diag).toMatch(
+      /blokada_ws=csp odpowiedzi_z_csp=[1-9]\d* bledy_csp=0 lista_ws=0/,
+    );
     expect(run.out, diag).not.toMatch(/cel bez licznika/);
     // 3 scenariusze doszły do końca (dokument główny 300 i przekierowany nie psują pomiaru)
     expect(
