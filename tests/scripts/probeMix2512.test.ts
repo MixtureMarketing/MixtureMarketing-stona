@@ -1193,9 +1193,9 @@ describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
     const good = webSocketEntry('wss://mixture.example/assets/ok', WS_BASE, WS_T);
     const bad = webSocketEntry('wss://mixture.example/g/x', WS_BASE, WS_T);
     expect(browserWsFailLines({ list: [good], unattached: [], targets: 1 }, CSP_OK)).toEqual([]);
-    expect(browserWsFailLines({ list: [good], unattached: ["iframe: x"], targets: 1 }, CSP_OK)).toEqual([
-      'cel bez licznika WebSocket: iframe: x',
-    ]);
+    expect(
+      browserWsFailLines({ list: [good], unattached: ['iframe: x'], targets: 1 }, CSP_OK),
+    ).toEqual(['cel bez licznika WebSocket: iframe: x']);
     expect(
       browserWsFailLines(
         {
