@@ -5,6 +5,8 @@
 //   node scripts/probe-mix2512-har.mjs <https://host> <katalog-wyjścia>
 //   PROBE_ACCESS_ID_FILE / PROBE_ACCESS_SECRET_FILE: pliki tokenu usługi Cloudflare Access (oba albo żaden;
 //   tylko dla Preview *.pages.dev; produkcja bez tokenu).
+//   PROBE_WS_ALLOW: (MIX-2837) adresy wss dopuszczone mimo blokady ws, po przecinku; domyślnie pusta (strona
+//   nie używa ws). Każdy wpis: wss://host/ścieżka bez zapytania, ścieżka z listy https; zły wpis = rc 2.
 //
 // Zasady:
 // - nagłówki Access idą WYŁĄCZNIE do żądań na origin Preview; do obcych originów są zdejmowane; nigdy nie
@@ -406,16 +408,66 @@ export function handleBrowserPaused(session, e, baseOrigin, stats) {
  * r2 (werdykt MIX-2834: gość zakodowany ×3): ws z JAKIMKOLWIEK zapytaniem też jest zły (strona nie używa ws, więc
  * odmowa domyślna; has() nie zna każdego kodowania). Ślad bez zapytania. Zły ws main() wpisuje do fails (rc 1).
  */
-export function webSocketEntry(url, baseOrigin) {
+export function webSocketEntry(url, baseOrigin, wsAllow = WS_ALLOWED) {
   const x = parse(url);
-  const guestHit = has(url);
+  // MIX-2837 (u23): także adres po kanonizacji (tabulator/nowa linia w surowym adresie znika dopiero w URL)
+  const guestHit = has(url) || (!!x && has(x.href));
   if (!x) return { path: 'zły adres', allowed: false, guestHit, query: false };
-  const allowed = x.protocol === 'wss:' && isAllowed(`https:${x.href.slice(4)}`, baseOrigin);
+  // MIX-2837: dozwolony tylko wss z listy ws (dokładny adres bez zapytania) I ze ścieżką z listy https
+  const allowed =
+    x.protocol === 'wss:' &&
+    wsAllow.includes(`wss://${x.host}${x.pathname}`) &&
+    isAllowed(`https:${x.href.slice(4)}`, baseOrigin);
   return {
     path: `${x.protocol}//${x.host}${x.pathname}`,
     allowed,
     guestHit,
     query: x.search !== '',
+  };
+}
+
+/**
+ * MIX-2837 (po 2. NIE w MIX-2834): ws jest BLOKOWANY w każdym celu przed jego wznowieniem, ocena zdarzeń CDP
+ * zostaje jako druga warstwa (zdarzenie ws otwartego w pagehide ginie razem z dokumentem: BJ-R2, n12).
+ * Lista dozwolonych ws: dokładne adresy wss bez zapytania; strona nie używa ws, więc pusta.
+ */
+export const WS_ALLOWED = Object.freeze([]);
+
+// Wpis listy ws: tylko znaki bez znaczenia w składni URLPattern (wzorzec dla Network.setBlockedURLs).
+const WS_ALLOW_ENTRY = /^wss:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*(\/[A-Za-z0-9._-]*)+$/;
+
+/** PROBE_WS_ALLOW -> lista ws (zamrożona). Zły wpis = wyjątek (main(): rc 2), nigdy ciche pominięcie. */
+export function parseWsAllow(s, baseOrigin) {
+  const out = [];
+  for (const raw of String(s ?? '').split(',')) {
+    const v = raw.trim();
+    if (!v) continue;
+    const x = parse(v);
+    const ok =
+      WS_ALLOW_ENTRY.test(v) &&
+      !!x &&
+      `wss://${x.host}${x.pathname}` === v &&
+      !has(v) &&
+      isAllowed(`https:${v.slice(4)}`, baseOrigin);
+    if (!ok) throw new Error(`PROBE_WS_ALLOW: zły wpis ${JSON.stringify(v.slice(0, 80))}`);
+    out.push(v);
+  }
+  return Object.freeze(out);
+}
+
+/**
+ * Parametry Network.setBlockedURLs: odmowa domyślna dla ws:// i wss:// (stare `urls` i nowe `urlPatterns`), wyjątek
+ * tylko dla wpisu listy ws bez zapytania (`?` na końcu wzorca = puste zapytanie). urlPatterns mają pierwszeństwo,
+ * pierwszy pasujący decyduje.
+ */
+export function wsBlockParams(wsAllow = WS_ALLOWED) {
+  return {
+    urls: ['ws://*', 'wss://*'],
+    urlPatterns: [
+      ...wsAllow.map((u) => ({ urlPattern: `${u}?`, block: false })),
+      { urlPattern: 'ws://*:*/*', block: true },
+      { urlPattern: 'wss://*:*/*', block: true },
+    ],
   };
 }
 
@@ -456,7 +508,7 @@ const GONE = /closed|detached|no target|not found|session with given id/i;
  * (cele potomne), a dopiero potem rusza (runIfWaitingForDebugger), więc ws ze startu celu też jest widoczny.
  * Cel, którego nie dało się podpiąć (inny błąd niż „cel zniknął”) = wpis w unattached (main(): fails, rc 1).
  */
-export async function watchWebSockets(browser, baseOrigin) {
+export async function watchWebSockets(browser, baseOrigin, wsAllow = WS_ALLOWED) {
   const ws = { list: [], unattached: [], targets: 0 };
   const root = await browser.target().createCDPSession();
   const conn = root.connection();
@@ -466,10 +518,15 @@ export async function watchWebSockets(browser, baseOrigin) {
   const watch = (s, type) => {
     ws.targets++;
     s.on('Network.webSocketCreated', (e) =>
-      ws.list.push({ type, ...webSocketEntry(e.url, baseOrigin) }),
+      ws.list.push({ type, ...webSocketEntry(e.url, baseOrigin, wsAllow) }),
     );
     s.on('Target.attachedToTarget', attach);
-    const setup = [s.send('Network.enable'), s.send('Target.setAutoAttach', opts)];
+    // MIX-2837: blokada ws w celu przed wznowieniem (odrzucona = cel bez blokady = unattached, rc 1)
+    const setup = [
+      s.send('Network.enable'),
+      s.send('Network.setBlockedURLs', wsBlockParams(wsAllow)),
+      s.send('Target.setAutoAttach', opts),
+    ];
     s.send('Runtime.runIfWaitingForDebugger').catch(() => {});
     return Promise.allSettled(setup).then((rs) => {
       for (const r of rs) {
@@ -494,16 +551,26 @@ export async function watchWebSockets(browser, baseOrigin) {
   return ws;
 }
 
+/** MIX-2837 (Y13): przed zamknięciem przeglądarki czeka `ms` na ostatnie zdarzenia ws z celów, potem zamyka. */
+export async function settleAndClose(browser, ms = 500) {
+  await new Promise((ok) => setTimeout(ok, ms));
+  await browser.close();
+}
+
 /**
  * Karta przed nawigacją (R1): service worker omijany (żądania strony idą do sieci przez strażnika strony, nie przez
  * SW) i rejestr WebSocketów z oceną webSocketEntry (ws nie przechodzi przez przechwytywanie). Zwraca tablicę ws.
  */
-export async function preparePage(page, baseOrigin) {
+export async function preparePage(page, baseOrigin, wsAllow = WS_ALLOWED) {
   await page.setBypassServiceWorker(true);
   const webSockets = [];
   const cdp = await page.createCDPSession();
-  cdp.on('Network.webSocketCreated', (e) => webSockets.push(webSocketEntry(e.url, baseOrigin)));
+  cdp.on('Network.webSocketCreated', (e) =>
+    webSockets.push(webSocketEntry(e.url, baseOrigin, wsAllow)),
+  );
   await cdp.send('Network.enable');
+  // MIX-2837: druga sesja karty z tą samą blokadą ws (pierwsza: watchWebSockets przed wznowieniem)
+  await cdp.send('Network.setBlockedURLs', wsBlockParams(wsAllow));
   return webSockets;
 }
 
@@ -727,7 +794,9 @@ async function main() {
   const scrub = (s) => scrubSecrets(s, secretValues);
 
   let upstream;
+  let wsAllow;
   try {
+    wsAllow = parseWsAllow(process.env.PROBE_WS_ALLOW, base.origin);
     upstream = parseUpstream(process.env.PROBE_UPSTREAM_PROXY);
   } catch (e) {
     console.error(e.message);
@@ -739,7 +808,7 @@ async function main() {
   const browser = await puppeteer.launch(chromeLaunchOptions(proxy.port, profile));
   safe.watchBrowser(browser);
   const browserGuard = await guardBrowser(browser, base.origin);
-  const browserWs = await watchWebSockets(browser, base.origin);
+  const browserWs = await watchWebSockets(browser, base.origin, wsAllow);
   const summary = {
     base: base.origin,
     accessHeaders: secretValues.length > 0,
@@ -794,7 +863,7 @@ async function main() {
     const ctx = await browser.createBrowserContext();
     const page = await ctx.newPage();
     await page.setViewport({ width: 1366, height: 768 });
-    const webSockets = await preparePage(page, base.origin);
+    const webSockets = await preparePage(page, base.origin, wsAllow);
     const entries = [];
     const docs = [];
     const writes = [];
@@ -909,8 +978,7 @@ async function main() {
     const wsFail = webSocketFailLine(sc.name, webSockets);
     if (wsFail) summary.fails.push(wsFail);
   }
-  await new Promise((ok) => setTimeout(ok, 500)); // ostatnie zdarzenia ws z celów przeglądarki
-  await browser.close();
+  await settleAndClose(browser); // ostatnie zdarzenia ws z celów przeglądarki
   // r2: ws z każdego celu przeglądarki (okna, ramki OOPIF, workery) i cele bez licznika
   summary.fails.push(...browserWsFailLines(browserWs));
   await proxy.close();
@@ -937,7 +1005,7 @@ async function main() {
     `WYNIK przegladarka: przerwane=${browserGuard.blocked.length} przepuszczone=${browserGuard.passed} cele=${JSON.stringify(browserGuard.targets)}`,
   );
   console.log(
-    `WYNIK websockety_przegladarka: wszystkie=${browserWs.list.length} zle=${webSocketProblems(browserWs.list).length} cele_podpiete=${browserWs.targets} cele_bez_licznika=${browserWs.unattached.length} typy=${[...new Set(browserWs.list.map((w) => w.type))].sort().join(',')}`,
+    `WYNIK websockety_przegladarka: wszystkie=${browserWs.list.length} zle=${webSocketProblems(browserWs.list).length} cele_podpiete=${browserWs.targets} cele_bez_licznika=${browserWs.unattached.length} typy=${[...new Set(browserWs.list.map((w) => w.type))].sort().join(',')} blokada_ws=tak lista_ws=${wsAllow.length}`,
   );
   console.log(
     `WYNIK proxy: polaczenia=${sum(proxy.stats.allowed)} odmowy=${sum(proxy.stats.refused)} hosty_odmowy=${Object.keys(proxy.stats.refused).join(',')}`,

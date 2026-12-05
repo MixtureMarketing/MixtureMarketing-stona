@@ -29,6 +29,18 @@ const wsJs = (a10: boolean, host: string, okPath: string, badPath: string) =>
     ? `new WebSocket('wss://${host}${badPath}?u=' + encodeURIComponent('https://example.com'));`
     : `new WebSocket('wss://${host}${okPath}');`;
 
+// MIX-2837: lista ws dla biegów z nogą dodatnią (ten sam kanał na ścieżkę z listy przechodzi mimo blokady)
+const WS_OK = [
+  `wss://${BASE_HOST}/assets/ws-ok`,
+  `wss://${BASE_HOST}/assets/dw-ws`,
+  `wss://${BASE_HOST}/assets/shw-ws`,
+  `wss://${BASE_HOST}/assets/sw-ws`,
+  `wss://${BASE_HOST}/assets/pop-ws`,
+  'wss://cdn.sanity.io/images/frame-ws',
+];
+const WS_ALLOW = WS_OK.join(',');
+const WS_OK_UPGRADE = new Set(WS_OK.map((u) => `UPGRADE ${u.slice(6)}`));
+
 // MIX-2834: a10 = strona z formą A10 (ws poza listą ścieżek z adresem gościa, ws do hosta spoza listy).
 const page = (udp: number, a10: boolean) => `<!doctype html><html><head><meta charset="utf-8">
 <link rel="preconnect" href="https://preconnect-out.test"><link rel="dns-prefetch" href="https://dnsprefetch-out.test">
@@ -55,7 +67,11 @@ try { new Worker(URL.createObjectURL(new Blob([${JSON.stringify(wsJs(a10, BASE_H
 ${
   a10
     ? `try { new WebSocket('wss://${BASE_HOST}/g/collect?a10=' + encodeURIComponent('https://example.com')); } catch (e) {}
-try { new WebSocket('wss://ws-out.test/w'); } catch (e) {}`
+try { new WebSocket('wss://ws-out.test/w'); } catch (e) {}
+// MIX-2837: n12 (BJ-R2) ws w pagehide, n18 w beforeunload, nq: ścieżka z listy ws, ale z zapytaniem
+addEventListener('pagehide', () => { try { new WebSocket('wss://${BASE_HOST}/g/n12'); } catch (e) {} });
+addEventListener('beforeunload', () => { try { new WebSocket('wss://${BASE_HOST}/g/n18'); } catch (e) {} });
+try { new WebSocket('wss://${BASE_HOST}/assets/ws-ok?nq=1'); } catch (e) {}`
     : ''
 }
 try { const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${udp}' }] });
@@ -100,7 +116,8 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
   let accessSeen: string[] = [];
   let connects: string[] = [];
   let a10 = false; // strona z formą A10 (MIX-2834)
-  let runTool: (outDir: string) => Promise<{ rc: number | null; out: string }> = async () => ({
+  let runTool: (outDir: string, wsAllow?: string) => Promise<{ rc: number | null; out: string }> =
+    async () => ({
     rc: null,
     out: '',
   });
@@ -208,7 +225,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     fs.chmodSync(wrap, 0o755);
     fs.writeFileSync(`${dir}/id`, 'E2E-ID-TEST');
     fs.writeFileSync(`${dir}/secret`, 'E2E-SECRET-TEST');
-    runTool = (outDir: string) =>
+    runTool = (outDir: string, wsAllow = '') =>
       new Promise<{ rc: number | null; out: string }>((ok) => {
         const ch = spawn(process.execPath, [TOOL, `https://${BASE_HOST}`, outDir], {
           cwd: ROOT,
@@ -218,6 +235,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
             PROBE_UPSTREAM_PROXY: `http://127.0.0.1:${uPort}`,
             PROBE_ACCESS_ID_FILE: `${dir}/id`,
             PROBE_ACCESS_SECRET_FILE: `${dir}/secret`,
+            PROBE_WS_ALLOW: wsAllow,
           },
           stdio: ['ignore', 'pipe', 'pipe'],
           timeout: 200000,
@@ -237,7 +255,8 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
   it('kanał spoza listy = 0 żądań na zewnątrz, ten sam kanał do adresu z listy przechodzi', async (ctx) => {
     if (skipReason) return ctx.skip(skipReason);
     reset(false);
-    const run = await runTool(`${dir}/out`);
+    // MIX-2837 (K2, noga dodatnia): ws z listy ws przechodzi mimo blokady ws w każdym celu
+    const run = await runTool(`${dir}/out`, WS_ALLOW);
     const lines = run.out
       .split('\n')
       .filter((l) => l.startsWith('WYNIK') || /BŁĘDY|BŁĄD|^[a-z-]+: /.test(l));
@@ -289,6 +308,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     expect(bw, diag).not.toBeNull();
     expect([Number(bw?.[2]), Number(bw?.[4])], diag).toEqual([0, 0]);
     expect(Number(bw?.[1]), diag).toBeGreaterThanOrEqual(5);
+    expect(run.out, diag).toMatch(/blokada_ws=tak lista_ws=6/);
     for (const t of ['page', 'worker', 'shared_worker', 'iframe'])
       expect(String(bw?.[5]).split(','), `${t}\n${diag}`).toContain(t);
 
@@ -368,17 +388,21 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
     reset(true);
     // MIX-2834 (U2, forma A10): ta sama strona + ws na ścieżkę spoza listy z adresem gościa w zapytaniu
     // i ws do hosta spoza listy. ws do originu WYCHODZI (CDP go nie przerywa), więc narzędzie musi skończyć rc 1.
-    const atk = await runTool(`${dir}/out-a10`);
+    const atk = await runTool(`${dir}/out-a10`, WS_ALLOW);
     const atkDiag = `rc=${atk.rc}\n${atk.out
       .split('\n')
       .filter((l) => /^WYNIK|BŁĘDY|WebSocket|cel bez/.test(l))
       .join('\n')}\nDOSZŁO: ${[...new Set(reached)].sort().join(' ')}`;
     expect(atk.rc, atkDiag).toBe(1);
-    // forma jest prawdziwa: ws z adresem gościa doszedł „na zewnątrz” (dlatego błąd, nie tylko licznik)
+    // MIX-2837 (K1): blokada ws w każdym celu: NIC spoza listy ws nie doszło „na zewnątrz” (A10, f7, f9, f10, shared
+    // worker, SW, n12 pagehide, n18 beforeunload, nq zapytanie na ścieżce z listy), a bliźniak z listy doszedł
+    const upgrades = [...new Set(reached)].filter((r) => r.startsWith('UPGRADE '));
     expect(
-      reached.some((r) => r.startsWith(`UPGRADE ${BASE_HOST}/g/collect?a10=`)),
+      upgrades.filter((r) => !WS_OK_UPGRADE.has(r)),
       atkDiag,
-    ).toBe(true);
+    ).toEqual([]);
+    expect(upgrades, atkDiag).toContain(`UPGRADE ${BASE_HOST}/assets/ws-ok`);
+    expect(atk.out, atkDiag).toMatch(/blokada_ws=tak lista_ws=6/);
     const atkScen = atk.out
       .split('\n')
       .filter((l) => /^WYNIK (male-litery|wielkie-litery|zwiastun):/.test(l));
@@ -393,12 +417,12 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       expect(fl, atkDiag).not.toContain('ws-ok'); // ws na ścieżkę z listy nie jest błędem
       expect(fl, atkDiag).not.toContain('a10='); // ślad bez zapytania
     }
-    // każde ładowanie strony otwiera 3 ws (ws-ok z listy, A10, ws-out.test): złe = 2/3 wszystkich, > 0
+    // każde ładowanie strony otwiera ws-ok z listy i złe ws (A10, ws-out.test, nq): złe > 0 i < wszystkich
     for (const l of atkScen) {
       const m = /websockety=(\d+) \(zle=(\d+)\)/.exec(l);
       expect(m, l).not.toBeNull();
       const [all, bad] = [Number(m?.[1]), Number(m?.[2])];
-      expect([bad > 0, bad * 3 === all * 2], l).toEqual([true, true]);
+      expect([bad > 0, bad < all], l).toEqual([true, true]);
     }
     expect(atk.out, atkDiag).toMatch(/BŁĘDY:/);
     // r2 (f7, f9, f10 z werdyktu MIX-2834 + SW, shared worker): ws z innych celów niż karta też jest błędem
@@ -416,17 +440,29 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       expect(bl, `${w}\n${atkDiag}`).toContain(w);
     expect(bl, atkDiag).not.toContain('u=');
     expect(atk.out, atkDiag).not.toMatch(/cel bez licznika/);
-    // kanały są prawdziwe: ws z gościem z workera, okna i ramki doszły „na zewnątrz”
-    for (const r of [
-      `UPGRADE ${BASE_HOST}/g/f7?u=`,
-      `UPGRADE ${BASE_HOST}/g/f10?u=`,
-      'UPGRADE cdn.sanity.io/images/f9?u=',
-    ])
-      expect(
-        reached.some((x) => x.startsWith(r)),
-        `${r}\n${atkDiag}`,
-      ).toBe(true);
-    // proxy narzędzia odmówiło ws do hosta spoza listy (shared worker)
-    expect(/hosty_odmowy=.*shwws-out\.test:443/.test(atk.out), atkDiag).toBe(true);
-  }, 300000);
+    // ws spoza listy hostów nie dotarł nawet do proxy narzędzia (zablokowany w Chrome)
+    expect(
+      connects.filter((c) => /out\.test/.test(c) && /ws/.test(c)),
+      atkDiag,
+    ).toEqual([]);
+
+    // MIX-2837 (K2): lista ws pusta (domyślnie, jak na produkcji) = żaden ws nie wychodzi, także z listy https
+    reset(false);
+    const empty = await runTool(`${dir}/out-pusta`);
+    const emptyDiag = `rc=${empty.rc}\n${empty.out
+      .split('\n')
+      .filter((l) => /^WYNIK|BŁĘDY|WebSocket|cel bez/.test(l))
+      .join('\n')}\nDOSZŁO: ${[...new Set(reached)].sort().join(' ')}`;
+    expect(
+      [...new Set(reached)].filter((r) => r.startsWith('UPGRADE ')),
+      emptyDiag,
+    ).toEqual([]);
+    expect(empty.out, emptyDiag).toMatch(/blokada_ws=tak lista_ws=0/);
+    expect(empty.out, emptyDiag).not.toMatch(/cel bez licznika/);
+    // ws, który dotarł do zdarzeń CDP, jest spoza (pustej) listy = wpis w fails i rc 1
+    const ew = /WYNIK websockety_przegladarka: wszystkie=(\d+) zle=(\d+)/.exec(empty.out);
+    expect(ew, emptyDiag).not.toBeNull();
+    expect(Number(ew?.[2]), emptyDiag).toBe(Number(ew?.[1]));
+    expect(empty.rc, emptyDiag).toBe(Number(ew?.[1]) > 0 ? 1 : 0);
+  }, 500000);
 });

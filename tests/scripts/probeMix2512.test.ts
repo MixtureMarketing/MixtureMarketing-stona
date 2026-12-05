@@ -1,7 +1,7 @@
 // MIX-2512: klasyfikacja żądań w pomiarze HAR (od niej zależą liczby trafień w raporcie)
 // oraz czyste funkcje main(): decyzja o żądaniu (tylko odczyt), liczenie trafień, HAR, analiza dokumentu.
 import net from 'node:net';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   analyzeDocument,
   ALLOWED_FOREIGN,
@@ -35,6 +35,10 @@ import {
   webSocketFailLine,
   browserWsFailLines,
   watchWebSockets,
+  WS_ALLOWED,
+  parseWsAllow,
+  wsBlockParams,
+  settleAndClose,
 } from '../../scripts/probe-mix2512-har.mjs';
 
 const PROD = 'https://mixturemarketing.pl';
@@ -997,8 +1001,8 @@ describe('MIX-2831 (R1): karta przed nawigacją', () => {
         },
       }),
     };
-    const ws = await preparePage(page, WS_BASE);
-    expect(calls).toEqual(['bypass:true', 'Network.enable']);
+    const ws = await preparePage(page, WS_BASE, WS_T);
+    expect(calls).toEqual(['bypass:true', 'Network.enable', 'Network.setBlockedURLs']);
     handlers['Network.webSocketCreated']({ url: 'wss://ws-out.test/w?x=example.com' });
     handlers['Network.webSocketCreated']({ url: 'nie adres' });
     handlers['Network.webSocketCreated']({ url: `${WS_BASE.replace('https', 'wss')}/assets/ws` });
@@ -1012,6 +1016,20 @@ describe('MIX-2831 (R1): karta przed nawigacją', () => {
 });
 
 const WS_BASE = 'https://mixture.example';
+// MIX-2837: lista ws testów (dokładne adresy); produkcja: WS_ALLOWED = [] (każdy ws spoza listy = błąd)
+const WS_T = [
+  'wss://mixture.example/',
+  'wss://mixture.example/assets/ok',
+  'wss://mixture.example/assets/ws',
+  'wss://mixture.example/assets/ws-ok',
+  'wss://mixture.example/assets/example.com',
+  'wss://mixture.example/portfolio/live',
+  'wss://mixture.example/portfolio/EXAMPLE.COM',
+  'wss://cdn.sanity.io/images/live',
+  'wss://cdn.sanity.io/images/ws',
+  'wss://cdn.sanity.io/images/example.com',
+  'wss://challenges.cloudflare.com/turnstile/v0/ws',
+];
 describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa = błąd (fails, rc 1)', () => {
   // A10 z werdyktu MIX-2831: ws do originu / hosta z listy na ścieżce spoza listy, adres gościa w zapytaniu.
   it.each([
@@ -1035,7 +1053,7 @@ describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa 
     ['host spoza listy', 'wss://ws-out.test/w', false],
     ['Google', 'wss://www.google.com/g/collect', false],
   ])('%s: %s', (_, url, guest) => {
-    const e = webSocketEntry(url, WS_BASE);
+    const e = webSocketEntry(url, WS_BASE, WS_T);
     expect(e.allowed).toBe(false);
     expect(e.guestHit).toBe(guest);
     expect(webSocketProblems([e])).toHaveLength(1);
@@ -1056,7 +1074,7 @@ describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa 
     ['wielkie litery', 'wss://mixture.example/assets/ws?u=EXAMPLE.COM'],
     ['host z listy', 'wss://cdn.sanity.io/images/ws?ref=example.com'],
   ])('ścieżka z listy, ale adres gościa (%s) = błąd', (_, url) => {
-    const e = webSocketEntry(url, WS_BASE);
+    const e = webSocketEntry(url, WS_BASE, WS_T);
     expect(e.allowed).toBe(true);
     expect(e.guestHit).toBe(true);
     expect(webSocketProblems([e])).toEqual([`${e.path} (adres gościa) (zapytanie)`]);
@@ -1070,16 +1088,16 @@ describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa 
     ['host z listy na ścieżce z listy', 'wss://cdn.sanity.io/images/live'],
     ['Turnstile na ścieżce z listy', 'wss://challenges.cloudflare.com/turnstile/v0/ws'],
   ])('noga dodatnia: %s przechodzi bez błędu', (_, url) => {
-    const e = webSocketEntry(url, WS_BASE);
+    const e = webSocketEntry(url, WS_BASE, WS_T);
     expect(e).toMatchObject({ allowed: true, guestHit: false, query: false });
     expect(webSocketProblems([e])).toEqual([]);
   });
   it('opis błędu: poza listą i adres gościa razem, dobre pominięte, kolejność zachowana', () => {
     const list = [
-      webSocketEntry('wss://mixture.example/assets/ok', WS_BASE),
-      webSocketEntry('wss://mixture.example/g/collect?u=example.com', WS_BASE),
-      webSocketEntry('wss://ws-out.test/w', WS_BASE),
-      webSocketEntry('nie adres', WS_BASE),
+      webSocketEntry('wss://mixture.example/assets/ok', WS_BASE, WS_T),
+      webSocketEntry('wss://mixture.example/g/collect?u=example.com', WS_BASE, WS_T),
+      webSocketEntry('wss://ws-out.test/w', WS_BASE, WS_T),
+      webSocketEntry('nie adres', WS_BASE, WS_T),
     ];
     expect(webSocketProblems(list)).toEqual([
       'wss://mixture.example/g/collect (poza listą) (adres gościa) (zapytanie)',
@@ -1101,13 +1119,13 @@ describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa 
     ],
     ['sam znak zapytania z treścią', 'wss://cdn.sanity.io/images/live?x'],
   ])('r2: ścieżka z listy, ale zapytanie (%s) = błąd', (_, url) => {
-    const e = webSocketEntry(url, WS_BASE);
+    const e = webSocketEntry(url, WS_BASE, WS_T);
     expect(e).toMatchObject({ allowed: true, query: true });
     expect(webSocketProblems([e])).toHaveLength(1);
     expect(webSocketProblems([e])[0]).toMatch(/ \(zapytanie\)$/);
   });
   it('r2: pusty znak zapytania nie jest zapytaniem (URL go zdejmuje), ślad bez niego', () => {
-    expect(webSocketEntry('wss://mixture.example/assets/ws?', WS_BASE)).toMatchObject({
+    expect(webSocketEntry('wss://mixture.example/assets/ws?', WS_BASE, WS_T)).toMatchObject({
       allowed: true,
       query: false,
       path: 'wss://mixture.example/assets/ws',
@@ -1120,15 +1138,15 @@ describe('MIX-2834 (U2): WebSocket poza listą ścieżek albo z adresem gościa 
   ])(
     'r2 (W04): ścieżka z listy bez zapytania, ale adres gościa w ścieżce (%s) = błąd',
     (_, url) => {
-      const e = webSocketEntry(url, WS_BASE);
+      const e = webSocketEntry(url, WS_BASE, WS_T);
       expect(e).toMatchObject({ allowed: true, guestHit: true, query: false });
       expect(webSocketProblems([e])).toEqual([`${e.path} (adres gościa)`]);
     },
   );
   it('r2 (X3): dokładnie JEDEN zły ws daje linię błędu; same dobre = null', () => {
     const one = [
-      webSocketEntry('wss://mixture.example/assets/ok', WS_BASE),
-      webSocketEntry('wss://mixture.example/g/collect', WS_BASE),
+      webSocketEntry('wss://mixture.example/assets/ok', WS_BASE, WS_T),
+      webSocketEntry('wss://mixture.example/g/collect', WS_BASE, WS_T),
     ];
     expect(webSocketFailLine('male-litery', one)).toBe(
       'male-litery: WebSocket poza listą albo z adresem gościa: wss://mixture.example/g/collect (poza listą)',
@@ -1143,14 +1161,17 @@ type Handler = (e: Record<string, unknown>) => void;
 const fakeSession = (fail: Record<string, string> = {}) => {
   const h: Record<string, Handler> = {};
   const sent: string[] = [];
+  const params: [string, unknown][] = [];
   return {
     h,
     sent,
+    params,
     on: (ev: string, f: Handler) => {
       h[ev] = f;
     },
-    send: async (m: string) => {
+    send: async (m: string, p?: unknown) => {
       sent.push(m);
+      params.push([m, p]);
       if (fail[m]) throw new Error(fail[m]);
     },
   };
@@ -1164,8 +1185,8 @@ const fakeBrowser = (sessions: Record<string, ReturnType<typeof fakeSession>>) =
 };
 describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
   it('browserWsFailLines: zły ws i cel bez licznika = osobne linie; czysto = []', () => {
-    const good = webSocketEntry('wss://mixture.example/assets/ok', WS_BASE);
-    const bad = webSocketEntry('wss://mixture.example/g/x', WS_BASE);
+    const good = webSocketEntry('wss://mixture.example/assets/ok', WS_BASE, WS_T);
+    const bad = webSocketEntry('wss://mixture.example/g/x', WS_BASE, WS_T);
     expect(browserWsFailLines({ list: [good], unattached: [], targets: 1 })).toEqual([]);
     expect(browserWsFailLines({ list: [good], unattached: ['iframe: x'], targets: 1 })).toEqual([
       'cel bez licznika WebSocket: iframe: x',
@@ -1185,12 +1206,13 @@ describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
     const page = fakeSession();
     const worker = fakeSession();
     const { root, browser } = fakeBrowser({ p: page, w: worker });
-    const ws = await watchWebSockets(browser, WS_BASE);
+    const ws = await watchWebSockets(browser, WS_BASE, WS_T);
     expect(root.sent).toEqual(['Target.setAutoAttach']);
     root.h['Target.attachedToTarget']({ sessionId: 'p', targetInfo: { type: 'page' } });
     await tick();
     expect(page.sent).toEqual([
       'Network.enable',
+      'Network.setBlockedURLs',
       'Target.setAutoAttach',
       'Runtime.runIfWaitingForDebugger',
     ]);
@@ -1199,6 +1221,7 @@ describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
     await tick();
     expect(worker.sent).toEqual([
       'Network.enable',
+      'Network.setBlockedURLs',
       'Target.setAutoAttach',
       'Runtime.runIfWaitingForDebugger',
     ]);
@@ -1232,7 +1255,7 @@ describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
     const bad = fakeSession({ 'Network.enable': "'Network.enable' wasn't found" });
     const gone = fakeSession({ 'Network.enable': 'Target closed' });
     const { root, browser } = fakeBrowser({ b: bad, g: gone });
-    const ws = await watchWebSockets(browser, WS_BASE);
+    const ws = await watchWebSockets(browser, WS_BASE, WS_T);
     root.h['Target.attachedToTarget']({ sessionId: 'b', targetInfo: { type: 'iframe' } });
     root.h['Target.attachedToTarget']({ sessionId: 'g', targetInfo: { type: 'worker' } });
     root.h['Target.attachedToTarget']({ sessionId: 'brak', targetInfo: { type: 'page' } });
@@ -1244,5 +1267,145 @@ describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
     // cel i tak jest wznawiany (pomiar nie wisi)
     expect(bad.sent).toContain('Runtime.runIfWaitingForDebugger');
     expect(gone.sent).toContain('Runtime.runIfWaitingForDebugger');
+  });
+});
+
+// MIX-2837 (kierunek po 2. NIE w MIX-2834): blokada ws w każdym celu przed wznowieniem, lista ws pusta.
+describe('MIX-2837: blokada WebSocket (Network.setBlockedURLs) i lista ws', () => {
+  it('lista ws na produkcji jest pusta i zamrożona; bez listy każdy ws jest poza listą', () => {
+    expect(WS_ALLOWED).toEqual([]);
+    expect(Object.isFrozen(WS_ALLOWED)).toBe(true);
+    for (const u of WS_T) {
+      const e = webSocketEntry(u, WS_BASE);
+      expect(e.allowed, u).toBe(false);
+      expect(webSocketProblems([e])[0], u).toContain('(poza listą)');
+    }
+    // ta sama lista ws, ale ścieżka spoza listy https = dalej poza listą (dwie listy naraz)
+    expect(webSocketEntry('wss://mixture.example/g/collect', WS_BASE, ['wss://mixture.example/g/collect']).allowed).toBe(false);
+  });
+  it('wsBlockParams: odmowa domyślna ws:// i wss:// (urls i urlPatterns), wyjątek z listy tylko bez zapytania, przed blokadą', () => {
+    expect(wsBlockParams()).toEqual({
+      urls: ['ws://*', 'wss://*'],
+      urlPatterns: [
+        { urlPattern: 'ws://*:*/*', block: true },
+        { urlPattern: 'wss://*:*/*', block: true },
+      ],
+    });
+    expect(wsBlockParams(['wss://mixture.example/assets/ws-ok'])).toEqual({
+      urls: ['ws://*', 'wss://*'],
+      urlPatterns: [
+        { urlPattern: 'wss://mixture.example/assets/ws-ok?', block: false },
+        { urlPattern: 'ws://*:*/*', block: true },
+        { urlPattern: 'wss://*:*/*', block: true },
+      ],
+    });
+    // semantyka wzorców (URLPattern, ta sama składnia co w Chrome), gdy środowisko ją ma
+    const UP = (globalThis as { URLPattern?: new (s: string) => { test: (u: string) => boolean } })
+      .URLPattern;
+    if (UP) {
+      const [allow, wsBlock, wssBlock] = wsBlockParams(['wss://mixture.example/assets/ws-ok'])
+        .urlPatterns.map((p) => new UP(p.urlPattern));
+      expect(allow.test('wss://mixture.example/assets/ws-ok')).toBe(true);
+      expect(allow.test('wss://mixture.example/assets/ws-ok?u=example.com')).toBe(false);
+      expect(allow.test('wss://mixture.example/assets/ws-ok2')).toBe(false);
+      expect(wssBlock.test('wss://ws-out.test:8443/w?u=example.com')).toBe(true);
+      expect(wsBlock.test('ws://mixture.example/assets/ws-ok')).toBe(true);
+    }
+  });
+  it('parseWsAllow: pusto = [], dobre wpisy zamrożone, zły wpis = wyjątek (nigdy ciche pominięcie)', () => {
+    expect(parseWsAllow(undefined, WS_BASE)).toEqual([]);
+    expect(parseWsAllow(' , ', WS_BASE)).toEqual([]);
+    const ok = parseWsAllow(
+      ' wss://mixture.example/assets/ws-ok,wss://cdn.sanity.io/images/frame-ws ',
+      WS_BASE,
+    );
+    expect(ok).toEqual(['wss://mixture.example/assets/ws-ok', 'wss://cdn.sanity.io/images/frame-ws']);
+    expect(Object.isFrozen(ok)).toBe(true);
+    for (const bad of [
+      'ws://mixture.example/assets/ws',
+      'wss://mixture.example/assets/ws?x=1',
+      'wss://mixture.example/assets/ws?',
+      'wss://mixture.example/assets/ws#x',
+      'wss://u:p@mixture.example/assets/ws',
+      'wss://mixture.example:8443/assets/ws',
+      'wss://MIXTURE.example/assets/ws',
+      'wss://mixture.example/g/collect',
+      'wss://mixture.example/assets/example.com',
+      'wss://mixture.example/assets/../g/x',
+      'wss://mixture.example/assets/%2e%2e/g',
+      'wss://mixture.example/assets/*',
+      'wss://mixture.example/assets/:id',
+      'wss://ws-out.test/w',
+      'wss://mixture.example',
+      'nie adres',
+    ])
+      expect(() => parseWsAllow(`wss://mixture.example/assets/ok,${bad}`, WS_BASE), bad).toThrow(
+        /PROBE_WS_ALLOW: zły wpis/,
+      );
+  });
+  it('Y6: auto-attach z waitForDebuggerOnStart i blokada ws z listą w każdym celu (parametry CDP)', async () => {
+    const page = fakeSession();
+    const { root, browser } = fakeBrowser({ p: page });
+    await watchWebSockets(browser, WS_BASE, WS_T);
+    root.h['Target.attachedToTarget']({ sessionId: 'p', targetInfo: { type: 'page' } });
+    await tick();
+    const opts = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
+    expect(root.params).toEqual([
+      [
+        'Target.setAutoAttach',
+        { ...opts, filter: [{ type: 'browser', exclude: true }, { type: 'tab', exclude: true }, {}] },
+      ],
+    ]);
+    expect(page.params).toEqual([
+      ['Network.enable', undefined],
+      ['Network.setBlockedURLs', wsBlockParams(WS_T)],
+      ['Target.setAutoAttach', opts],
+      ['Runtime.runIfWaitingForDebugger', undefined],
+    ]);
+  });
+  it('fail-closed: cel, w którym blokada ws została odrzucona = unattached (rc 1)', async () => {
+    const t = fakeSession({ 'Network.setBlockedURLs': 'Invalid parameters' });
+    const { root, browser } = fakeBrowser({ t });
+    const ws = await watchWebSockets(browser, WS_BASE);
+    root.h['Target.attachedToTarget']({ sessionId: 't', targetInfo: { type: 'service_worker' } });
+    await tick();
+    expect(ws.unattached).toEqual(['service_worker: Invalid parameters']);
+    expect(t.params).toContainEqual(['Network.setBlockedURLs', wsBlockParams()]);
+  });
+  it('karta: druga sesja z tą samą blokadą ws', async () => {
+    const params: [string, unknown][] = [];
+    const page = {
+      setBypassServiceWorker: async () => {},
+      createCDPSession: async () => ({
+        on: () => {},
+        send: async (m: string, p?: unknown) => {
+          params.push([m, p]);
+        },
+      }),
+    };
+    await preparePage(page, WS_BASE);
+    expect(params).toEqual([
+      ['Network.enable', undefined],
+      ['Network.setBlockedURLs', wsBlockParams()],
+    ]);
+  });
+  it('u23: adres gościa liczony też po kanonizacji (tabulator w surowym adresie)', () => {
+    const e = webSocketEntry('wss://mixture.example/assets/exam\tple.com', WS_BASE, WS_T);
+    expect(e.guestHit).toBe(true);
+    expect(webSocketProblems([e])).toEqual(['wss://mixture.example/assets/example.com (adres gościa)']);
+  });
+  it('Y13: settleAndClose czeka 500 ms na ostatnie zdarzenia ws, dopiero potem zamyka przeglądarkę', async () => {
+    vi.useFakeTimers();
+    try {
+      let closed = 0;
+      const done = settleAndClose({ close: async () => void closed++ });
+      await vi.advanceTimersByTimeAsync(499);
+      expect(closed).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await done;
+      expect(closed).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
