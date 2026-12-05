@@ -22,12 +22,15 @@
 export const CHROME_TEST_TITLE =
   'blokuje /cdn-cgi/zaraz/* na tym samym hoście, przepuszcza /cdn-cgi/image i API';
 export const CHROME_TEST_FILE = 'tests/scripts/prodSafe.test.ts';
+/** MIX-2834 (U4 z MIX-2831): e2e narzędzia pomiaru prod-safe (prawdziwy Chrome); pominięcie = czerwono z nazwą. */
+export const E2E_PROBE_FILE = 'tests/scripts/probeMix2831.e2e.test.ts';
 
 /** MIX-2445: pliki testow strazy, ktore musza byc URUCHOMIONE i ZALICZONE w linii vitest pelnej kontroli. */
 export const WYMAGANE_PLIKI = Object.freeze([
   'tests/scripts/testyZawsze.test.ts',
   'tests/scripts/vitestProg.test.ts',
   CHROME_TEST_FILE,
+  E2E_PROBE_FILE,
 ]);
 
 /**
@@ -37,8 +40,9 @@ export const WYMAGANE_PLIKI = Object.freeze([
  */
 export const MIN_TESTOW = Object.freeze({
   'tests/scripts/testyZawsze.test.ts': 33,
-  'tests/scripts/vitestProg.test.ts': 50,
+  'tests/scripts/vitestProg.test.ts': 51,
   [CHROME_TEST_FILE]: 87,
+  [E2E_PROBE_FILE]: 2,
 });
 
 /** MIX-2727: najwiekszy dozwolony nadmiar zaliczonych testow ponad minimum pliku (wiecej = "podnies minimum"). */
