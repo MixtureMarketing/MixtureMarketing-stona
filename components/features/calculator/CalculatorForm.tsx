@@ -4,6 +4,8 @@
 // nagłówku kroku po Dalej/Wstecz, osobny komunikat o niedziałającym zabezpieczeniu.
 // MIX-2832: jeden wygląd (układ A, jasna kolorystyka; CalculatorLayout). Kroki, walidacja,
 // zdarzenia GA4 i wysyłka bez zmian.
+// MIX-2842: podsumowanie błędów NAD treścią kroku; po nieudanej walidacji strona przewija się do
+// niego (na telefonie 390 px był pod pytaniami, poza ekranem), fokus na pierwszym polu z błędem.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import QuestionField from './QuestionField';
@@ -130,6 +132,7 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
 
   // Fokus na polu z błędem PO renderze kroku, na którym to pole istnieje.
   const pendingFocus = useRef<string | null>(null);
+  const errorsRef = useRef<HTMLDivElement>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   useEffect(() => {
     const id = pendingFocus.current;
@@ -149,7 +152,15 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
         ? el
         : (el.querySelector<HTMLElement>('[aria-checked="true"], [aria-pressed="true"]') ??
           el.querySelector<HTMLElement>('button'));
-    target?.focus();
+    // MIX-2842: najpierw podsumowanie błędów na górę widoku (stoi tuż nad pierwszym polem kroku),
+    // potem fokus bez drugiego skoku przewijania. Bez podsumowania: zwykły fokus (przewija sam).
+    const summary = errorsRef.current;
+    if (summary && typeof summary.scrollIntoView === 'function') {
+      summary.scrollIntoView({ block: 'start' });
+      target?.focus({ preventScroll: true });
+    } else {
+      target?.focus();
+    }
   }, [focusRequest, idx]);
 
   const handleSubmit = async () => {
@@ -272,7 +283,8 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
   );
 
   const errorsEl = errorLabels.length > 0 && (
-    <div role="alert" className={ui.alert}>
+    // scroll-mt-24: stały pasek nawigacji ma 80 px (h-20), komunikat nie może pod nim zniknąć.
+    <div ref={errorsRef} role="alert" className={`scroll-mt-24 ${ui.alert}`}>
       Uzupełnij, żeby poznać widełki: {errorLabels.join('; ')}
     </div>
   );
@@ -323,9 +335,9 @@ const CalculatorForm: React.FC<CalculatorFormProps> = ({
       progress={<CalculatorProgress current={idx} labels={steps.map(stepLabel)} />}
       body={
         <>
+          {errorsEl}
           {questionsEl}
           {contactEl}
-          {errorsEl}
         </>
       }
       liveBar={liveBar}
