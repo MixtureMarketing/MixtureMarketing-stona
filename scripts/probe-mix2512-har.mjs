@@ -519,6 +519,8 @@ export async function handleBrowserResponse(session, e, wsAllow, stats) {
     ...(e.responseHeaders || []).filter((h) => !BODY_HEADERS.test(h.name)),
     { name: 'Content-Security-Policy', value: wsCsp(wsAllow) },
   ];
+  // r2: kod bez opisu znanego Chrome (np. 399) bez responsePhrase = „Invalid http status code or phrase” (m2837r2-cel1)
+  const responsePhrase = e.responseStatusText || http.STATUS_CODES[code] || 'Status';
   let body = '';
   try {
     const b = await session.send('Fetch.getResponseBody', { requestId: e.requestId });
@@ -532,6 +534,7 @@ export async function handleBrowserResponse(session, e, wsAllow, stats) {
     .send('Fetch.fulfillRequest', {
       requestId: e.requestId,
       responseCode: code,
+      responsePhrase,
       responseHeaders,
       body,
     })

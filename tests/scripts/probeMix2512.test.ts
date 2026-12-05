@@ -1403,6 +1403,7 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
         {
           requestId: 'r1',
           responseCode: 200,
+          responsePhrase: 'OK',
           responseHeaders: [
             { name: 'Content-Type', value: 'text/html' },
             { name: 'Content-Security-Policy', value: "script-src 'self'" }, // polityka strony zostaje
@@ -1424,6 +1425,7 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       {
         requestId: 'r2',
         responseCode: 304,
+        responsePhrase: 'Not Modified',
         responseHeaders: [
           { name: 'Content-Security-Policy', value: 'connect-src https: data: blob:' },
         ],
@@ -1450,13 +1452,24 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       // przekierowanie: treść bywa niedostępna -> pusta, NIE jest błędem, odpowiedź i tak z CSP i z Location
       const stats = { csp: 0, cspErrors: [] as string[] };
       const s = fakeSession({ 'Fetch.getResponseBody': 'Can only get response body on redirect' });
-      const e = { requestId: 'r', responseStatusCode: code, responseHeaders: [ct, loc] };
+      const e = {
+        requestId: 'r',
+        responseStatusCode: code,
+        responseStatusText: 'unknown',
+        responseHeaders: [ct, loc],
+      };
       await handleBrowserResponse(s, e, [], stats);
       expect(s.params, String(code)).toEqual([
         ['Fetch.getResponseBody', { requestId: 'r' }],
         [
           'Fetch.fulfillRequest',
-          { requestId: 'r', responseCode: code, responseHeaders: [ct, loc, CSP], body: '' },
+          {
+            requestId: 'r',
+            responseCode: code,
+            responsePhrase: 'unknown',
+            responseHeaders: [ct, loc, CSP],
+            body: '',
+          },
         ],
       ]);
       expect(stats, String(code)).toEqual({
@@ -1471,7 +1484,13 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       await handleBrowserResponse(s2, { ...e, responseHeaders: [ct] }, [], st2);
       expect(s2.params[1], String(code)).toEqual([
         'Fetch.fulfillRequest',
-        { requestId: 'r', responseCode: code, responseHeaders: [ct, CSP], body: '' },
+        {
+          requestId: 'r',
+          responseCode: code,
+          responsePhrase: 'unknown',
+          responseHeaders: [ct, CSP],
+          body: '',
+        },
       ]);
       expect(st2, String(code)).toEqual({ csp: 1, cspErrors: ['No data found'] });
     }
@@ -1487,9 +1506,30 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
     );
     expect(s.params[1]).toEqual([
       'Fetch.fulfillRequest',
-      { requestId: 'q', responseCode: 302, responseHeaders: [lower, CSP], body: 'QUJD' },
+      {
+        requestId: 'q',
+        responseCode: 302,
+        responsePhrase: 'Found',
+        responseHeaders: [lower, CSP],
+        body: 'QUJD',
+      },
     ]);
     expect(stats).toEqual({ csp: 1, cspErrors: [], redirects: 1 });
+  });
+  it('r2: opis kodu dla fulfillRequest: z odpowiedzi, potem znany opis, potem „Status” (399 bez opisu)', async () => {
+    const body = { 'Fetch.getResponseBody': { body: '', base64Encoded: true } };
+    const phrase = async (code: number, text?: string) => {
+      const s = fakeSession({}, body);
+      const e = { requestId: 'p', responseStatusCode: code, responseStatusText: text };
+      await handleBrowserResponse(s, e, [], { csp: 0, cspErrors: [] as string[] });
+      return (s.params[1][1] as { responsePhrase: string }).responsePhrase;
+    };
+    expect(await phrase(399)).toBe('Status');
+    expect(await phrase(399, '')).toBe('Status');
+    expect(await phrase(399, 'unknown')).toBe('unknown');
+    expect(await phrase(302)).toBe('Found');
+    expect(await phrase(300)).toBe('Multiple Choices');
+    expect(await phrase(200, 'Fine')).toBe('Fine');
   });
   it('r2: isRedirect = 3xx z niepustym Location; pusty Location, 2xx/4xx z Location i 3xx bez = nie', () => {
     const L = (value: string, name = 'Location') => [{ name, value }];
@@ -1647,6 +1687,7 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
       {
         requestId: 'r',
         responseCode: 200,
+        responsePhrase: 'OK',
         responseHeaders: [
           { name: 'Content-Security-Policy', value: 'connect-src https: data: blob:' },
         ],

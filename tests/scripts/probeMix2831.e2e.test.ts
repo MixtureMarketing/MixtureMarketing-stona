@@ -74,7 +74,8 @@ self.addEventListener('fetch', (e) => {
   if (new URL(e.request.url).pathname.endsWith('/v2pop.html'))
     e.respondWith(new Response(${JSON.stringify(vDoc("VW('v2pop')"))}, { headers: { 'content-type': 'text/html' } }));
 });`;
-// Odpowiedzi form r2: [kod, nagłówki, treść] albo null. „/” i „/audyt-360/” tylko w biegu z formami r2.
+// Odpowiedzi form r2: [kod, nagłówki, treść] albo null. „/” i „/audyt-360/” tylko w biegu z formami r2. Kod 399:
+// Chrome odrzuca fulfillRequest bez opisu kodu (m2837r2-cel1), narzędzie podaje opis z odpowiedzi.
 const vResponse = (
   p: string,
   on: boolean,
@@ -82,8 +83,8 @@ const vResponse = (
 ): [number, Record<string, string>, string] | null => {
   const html = { 'content-type': 'text/html; charset=utf-8' };
   if (on && p === '/') return [300, html, main()]; // V9: dokument główny 3xx bez Location
-  if (on && p === '/audyt-360/') return [302, { location: '/audyt-360/r/' }, '']; // przekierowanie dokumentu
-  if (on && p === '/audyt-360/r/') return [200, html, main()];
+  // przekierowanie dokumentu głównego na adres z listy (cel z ?r302=1, serwer zapisuje „R302 dokument”)
+  if (on && p === '/audyt-360/') return [302, { location: '/marketing/seo/?r302=1' }, ''];
   const m = /^\/assets\/(v1[abc])-(\d{3})\.html$/.exec(p);
   if (m) return [Number(m[2]), html, vDoc(`VW('${m[1]}' + (location.hash ? 'p' : ''))`)];
   if (p === '/assets/v9a-300.html')
@@ -246,6 +247,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
         const h = String(req.headers.host).replace(/:443$/, '');
         const p = String(req.url).split('?')[0];
         reached.push(`${req.method} ${h}${p}`);
+        if (/[?&]r302=1/.test(String(req.url))) reached.push(`R302 dokument ${h}${p}`);
         if (req.headers['cf-access-client-id']) accessSeen.push(`${h}${p}`);
         res.setHeader('access-control-allow-origin', '*');
         if (p === '/assets/sw.js') res.setHeader('service-worker-allowed', '/');
@@ -257,7 +259,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
         }
         if (h === BASE_HOST && docs.has(p)) {
           res.setHeader('content-type', 'text/html; charset=utf-8');
-          return res.end(page(udpPort, a10));
+          return res.end(page(udpPort, a10, vForms));
         }
         res.setHeader('content-type', f ? f[0] : 'image/png');
         res.end(f ? f[1](a10) : '');
@@ -552,7 +554,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       .sort();
     const diag = `rc=${run.rc}\n${run.out
       .split('\n')
-      .filter((l) => /^WYNIK|BŁĘDY|WebSocket|cel bez|service worker|blokada/.test(l))
+      .filter((l) => /^WYNIK|BŁĘDY|WebSocket|cel bez|service worker|blokada|^[a-z-]+: /.test(l))
       .join('\n')}\nRAN: ${ran.join(' ')}\nDOSZŁO: ${u.sort().join(' ')}`;
     // K1: pusta lista ws = żaden ws (V1 ramka/okno, V2pop, V9 ramka/dokument główny, przekierowany dokument) nie doszedł
     expect(
@@ -592,7 +594,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       `GET ${BASE_HOST}/assets/r302-img.png`,
       `GET ${BASE_HOST}/assets/r302-cel.png`,
       `GET ${BASE_HOST}/audyt-360/`,
-      `GET ${BASE_HOST}/audyt-360/r/`,
+      `R302 dokument ${BASE_HOST}/marketing/seo/`,
     ])
       expect(u, `${r}\n${diag}`).toContain(r);
     expect(Number(/przekierowania_z_csp=(\d+)/.exec(run.out)?.[1]), diag).toBeGreaterThan(0);
