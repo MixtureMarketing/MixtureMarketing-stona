@@ -58,7 +58,6 @@ for (const [nazwa, plik, z, na] of M) {
   try {
     const r = spawnSync('npx', ['vitest', 'run', ...CEL], { encoding: 'utf8' });
     const out = (r.stdout || '') + (r.stderr || '');
-    // eslint-disable-next-line no-control-regex
     const clean = out.replace(/\x1b\[[0-9;]*m/g, '');
     const tests = (clean.match(/Tests\s+[^\n]*/) || ['?'])[0].trim();
     const padly = [...clean.matchAll(/FAIL\s+(\S+) > [^>]+> ([^\n]+)/g)]
