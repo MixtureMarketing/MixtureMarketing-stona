@@ -171,4 +171,26 @@ describe('useLivePriceRange: szybkie przejście i limit „Liczę…” (MIX-284
     expect(getCaptchaToken).toHaveBeenCalledTimes(2);
     expect(requestPricePreview.mock.calls.map((c) => c[0].captcha_token)).toEqual(['t2']);
   });
+
+  it('błąd tokenu nie zostaje w pamięci: następna zmiana zamawia nowy token i dostaje cenę', async () => {
+    const getCaptchaToken = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(new Error('TURNSTILE_TIMEOUT'))
+      .mockResolvedValueOnce('t2');
+    const { result, rerender } = renderHook(
+      ({ a }) => useLivePriceRange({ enabled: true, answers: { q: a }, getCaptchaToken }),
+      { initialProps: { a: 'v0' } },
+    );
+    await tick(1000);
+    expect(result.current.status).toBe('captcha');
+    rerender({ a: 'v1' });
+    await tick(2000);
+    expect(result.current.status).toBe('ok');
+    expect(getCaptchaToken).toHaveBeenCalledTimes(2);
+    expect(requestPricePreview.mock.calls.map((c) => c[0].captcha_token)).toEqual(['t2']);
+  });
+
+  it('limit „Liczę…” to 10 s (liczba z kryterium MIX-2843)', () => {
+    expect(LIVE_PRICE_STALL_MS).toBe(10000);
+  });
 });
