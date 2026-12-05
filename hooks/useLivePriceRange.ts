@@ -11,8 +11,12 @@ import type { ScopeItem } from '../services/pricePreviewService';
 import {
   LIVE_PRICE_DEBOUNCE_MS,
   LIVE_PRICE_MIN_GAP_MS,
+  LIVE_PRICE_STALL_MS,
   answersHash,
 } from '../components/features/calculator/livePrice';
+
+/** MIX-2843: niezużyty token Turnstile starszy niż to (ms) nie idzie do serwera (ważny 300 s). */
+const CAPTCHA_MAX_AGE_MS = 240_000;
 
 export type LivePriceStatus = 'idle' | 'loading' | 'ok' | 'rateLimited' | 'error' | 'captcha';
 
@@ -53,6 +57,13 @@ export function useLivePriceRange({ enabled, answers, getCaptchaToken }: Options
   const unavailable = useRef(false);
   // MIX-1495: chwila ostatniego wysłania zapytania (ms epoki); 0 = jeszcze nie pytaliśmy.
   const lastSent = useRef(0);
+  // MIX-2843: token Turnstile zamówiony, a jeszcze niezużyty. Tokeny idą po kolei (tokenChain),
+  // więc zapytanie anulowane zmianą odpowiedzi zostawia swój token następnemu, zamiast dokładać
+  // kolejny do kolejki (n szybkich zmian = n tokenów w kolejce = „Liczę…” do samej wysyłki).
+  const pendingCaptcha = useRef<Promise<{ token: string; at: number }> | null>(null);
+  // MIX-2843: limit ciągłego „Liczę…”, liczony od pierwszego wejścia w liczenie: kolejne zmiany
+  // odpowiedzi go nie przesuwają, zdejmuje go dopiero wynik (cena albo błąd).
+  const stallTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const captchaRef = useRef(getCaptchaToken);
   const answersRef = useRef(answers);
   useEffect(() => {
@@ -60,31 +71,69 @@ export function useLivePriceRange({ enabled, answers, getCaptchaToken }: Options
     answersRef.current = answers;
   });
 
+  useEffect(() => {
+    const stall = stallTimer;
+    return () => clearTimeout(stall.current);
+  }, []);
+
   const hash = answersHash(answers);
   const hasAnswers = hash !== '[]';
 
   useEffect(() => {
     if (!enabled || !hasAnswers) return;
+    /** Wynik (cena albo błąd) kończy „Liczę…”: zdejmuje limit i ustawia stan. */
+    const settle = (next: LivePriceState) => {
+      clearTimeout(stallTimer.current);
+      stallTimer.current = undefined;
+      setState(next);
+    };
     const cached = memo.current.get(hash);
     if (cached) {
-      setState({ status: 'ok', priceRange: cached.priceRange, scope: cached.scope });
+      settle({ status: 'ok', priceRange: cached.priceRange, scope: cached.scope });
       return;
     }
     if (unavailable.current) {
-      setState({ status: 'error', priceRange: null });
+      settle({ status: 'error', priceRange: null });
       return;
     }
 
     let cancelled = false;
     let gapTimer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
+    /** Token Turnstile: niezużyty z kolejki (świeży) albo nowe zamówienie. */
+    const takeCaptcha = async (): Promise<string> => {
+      let p = pendingCaptcha.current;
+      if (!p) {
+        p = captchaRef.current().then((token) => ({ token, at: Date.now() }));
+        pendingCaptcha.current = p;
+      }
+      let got: { token: string; at: number };
+      try {
+        got = await p;
+      } catch (e) {
+        if (pendingCaptcha.current === p) pendingCaptcha.current = null;
+        throw e;
+      }
+      // Anulowane zapytanie nie zużywa tokenu: zostaje dla następnego.
+      if (cancelled) throw new Error('MIX2843_CANCELLED');
+      if (pendingCaptcha.current === p) pendingCaptcha.current = null;
+      // Token leżał za długo (Turnstile ważny 300 s): zamów nowy.
+      if (Date.now() - got.at > CAPTCHA_MAX_AGE_MS) return takeCaptcha();
+      return got.token;
+    };
     const timer = setTimeout(async () => {
+      // Po LIVE_PRICE_STALL_MS bez wyniku: komunikat zamiast „Liczę…”; zapytanie w drodze może
+      // jeszcze przynieść cenę (status ok).
+      stallTimer.current ??= setTimeout(() => {
+        stallTimer.current = undefined;
+        setState((s) => (s.status === 'loading' ? { status: 'error', priceRange: null } : s));
+      }, LIVE_PRICE_STALL_MS);
       setState((s) => ({ status: 'loading', priceRange: s.priceRange, scope: s.scope }));
       const send = async (withCaptcha: boolean) => {
         const gap = lastSent.current + LIVE_PRICE_MIN_GAP_MS - Date.now();
         if (gap > 0) await new Promise<void>((resolve) => (gapTimer = setTimeout(resolve, gap)));
         const payload = withCaptcha
-          ? { answers: answersRef.current, captcha_token: await captchaRef.current() }
+          ? { answers: answersRef.current, captcha_token: await takeCaptcha() }
           : { answers: answersRef.current, preview_token: previewToken.current };
         lastSent.current = Date.now();
         return requestPricePreview(payload, controller.signal);
@@ -102,15 +151,15 @@ export function useLivePriceRange({ enabled, answers, getCaptchaToken }: Options
         if (res.ok) {
           if (res.previewToken) previewToken.current = res.previewToken;
           memo.current.set(hash, { priceRange: res.priceRange, scope: res.scope });
-          setState({ status: 'ok', priceRange: res.priceRange, scope: res.scope });
+          settle({ status: 'ok', priceRange: res.priceRange, scope: res.scope });
         } else {
           if (isPreviewUnavailable(res.status)) unavailable.current = true;
           const status = res.status === 429 ? 'rateLimited' : 'error';
-          setState({ status, priceRange: null });
+          settle({ status, priceRange: null });
         }
       } catch (e) {
         if (!cancelled) {
-          setState({ status: isTurnstileFailure(e) ? 'captcha' : 'error', priceRange: null });
+          settle({ status: isTurnstileFailure(e) ? 'captcha' : 'error', priceRange: null });
         }
       }
     }, LIVE_PRICE_DEBOUNCE_MS);
