@@ -1187,23 +1187,35 @@ const fakeBrowser = (sessions: Record<string, ReturnType<typeof fakeSession>>) =
   const rootFull = { ...root, connection: () => conn };
   return { root, browser: { target: () => ({ createCDPSession: async () => rootFull }) } };
 };
+const CSP_OK = { csp: 1, cspErrors: [] as string[] };
 describe('MIX-2834 r2: watchWebSockets (każdy cel przeglądarki)', () => {
   it('browserWsFailLines: zły ws i cel bez licznika = osobne linie; czysto = []', () => {
     const good = webSocketEntry('wss://mixture.example/assets/ok', WS_BASE, WS_T);
     const bad = webSocketEntry('wss://mixture.example/g/x', WS_BASE, WS_T);
-    expect(browserWsFailLines({ list: [good], unattached: [], targets: 1 })).toEqual([]);
-    expect(browserWsFailLines({ list: [good], unattached: ['iframe: x'], targets: 1 })).toEqual([
+    expect(browserWsFailLines({ list: [good], unattached: [], targets: 1 }, CSP_OK)).toEqual([]);
+    expect(browserWsFailLines({ list: [good], unattached: ["iframe: x"], targets: 1 }, CSP_OK)).toEqual([
       'cel bez licznika WebSocket: iframe: x',
     ]);
     expect(
-      browserWsFailLines({
-        list: [good, { type: 'worker', ...bad }],
-        unattached: ['a', 'b'],
-        targets: 2,
-      }),
+      browserWsFailLines(
+        {
+          list: [good, { type: 'worker', ...bad }],
+          unattached: ['a', 'b'],
+          targets: 2,
+        },
+        CSP_OK,
+      ),
     ).toEqual([
       'cele przeglądarki: WebSocket poza listą albo z adresem gościa: wss://mixture.example/g/x (poza listą)',
       'cel bez licznika WebSocket: a; b',
+    ]);
+    // MIX-2837: blokada ws (CSP) nieaktywna albo niedołożona = linia także przy czystym liczniku ws
+    const clean = { list: [good], unattached: [], targets: 1 };
+    expect(browserWsFailLines(clean, { csp: 0, cspErrors: [] })).toEqual([
+      'blokada WebSocket nieaktywna: 0 odpowiedzi z CSP',
+    ]);
+    expect(browserWsFailLines(clean, { csp: 2, cspErrors: ['x'] })).toEqual([
+      'blokada WebSocket: CSP nie dołożone: x',
     ]);
   });
   it('auto-attach w przeglądarce i w każdym celu; Network.enable przed wznowieniem celu', async () => {

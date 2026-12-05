@@ -526,9 +526,12 @@ export function webSocketFailLine(label, webSockets) {
     : null;
 }
 
-/** Linie do fails z licznika celów przeglądarki: złe ws i cele bez licznika (pusta lista = dobrze). */
-export function browserWsFailLines(ws) {
-  const out = [];
+/**
+ * Linie do fails z licznika celów przeglądarki: złe ws, cele bez licznika i (MIX-2837) blokada ws (CSP) nieaktywna
+ * albo niedołożona (pusta lista = dobrze). Jedno wywołanie w main() obejmuje obie warstwy.
+ */
+export function browserWsFailLines(ws, csp) {
+  const out = [...cspFailLines(csp)];
   const bad = webSocketFailLine('cele przeglądarki', ws.list);
   if (bad) out.push(bad);
   if (ws.unattached.length) out.push(`cel bez licznika WebSocket: ${ws.unattached.join('; ')}`);
@@ -1031,9 +1034,8 @@ async function main() {
   }
   await settleAndClose(browser); // ostatnie zdarzenia ws z celów przeglądarki
   // r2: ws z każdego celu przeglądarki (okna, ramki OOPIF, workery) i cele bez licznika
-  summary.fails.push(...browserWsFailLines(browserWs));
-  // MIX-2837: blokada ws (CSP) nieaktywna albo nie dołożona do odpowiedzi = rc 1 (fail-closed)
-  summary.fails.push(...cspFailLines(browserGuard));
+  // MIX-2837: także blokada ws (CSP) nieaktywna albo nie dołożona do odpowiedzi = rc 1 (fail-closed)
+  summary.fails.push(...browserWsFailLines(browserWs, browserGuard));
   await proxy.close();
   const pv = safe.finish(); // exitCode 1 przy przecieku analityki albo karcie bez blokady
   summary.prodSafe = { blocked: safe.stats.blocked, passed: safe.stats.passed, ok: pv.ok };
