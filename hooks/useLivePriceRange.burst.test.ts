@@ -1,11 +1,7 @@
-// MIX-2868 (runda 2 MIX-1466): pomiar „po” na Preview (dev 1b9599d) dał ≤ 1 s tylko w 3 z 5 zmian
-// każdego lejka. Rozkład: token Turnstile był już gotowy (POST 0–0,1 s po „Liczę…”), serwer
-// odpowiadał w 0,25–0,4 s. Poza 1 s wypadały dwie pierwsze zmiany, bo w kroku 1 trzy odpowiedzi
-// przychodzą co ~0,38 s (w obu tempach): zwłoka 400 ms łączyła je w jedno zapytanie po ostatniej,
-// więc 1. zmiana czekała ~1,5 s, a 2. ~1,1 s. Tu ten sam układ zmian (ms od pierwszej:
-// 0, 380, 750, 1870, 2960, z lejka „szybko 1366”), token z góry, serwer 300 ms (i 400 ms).
-// Metryka jak podsumuj.mjs: zmiana, której cena nie pojawiła się przed następną zmianą, liczy się
-// do ceny po tej następnej. Dodatkowo testy zabijające mutanty V1, V4, V7, V8 weryfikatora r1.
+// MIX-2868 (runda 2 MIX-1466): na Preview 3 pierwsze odpowiedzi lejka przychodzą co ~0,38 s; zwłoka
+// 400 ms łączyła je w jedno zapytanie (1. zmiana ~1,5 s, 2. ~1,1 s). Tu ten sam układ zmian (lejek
+// „szybko 1366”), token z góry; metryka jak podsumuj.mjs (zmiana bez ceny przed następną liczy się
+// do ceny po następnej). Dodatkowo testy zabijające mutanty V1, V4, V7, V8 weryfikatora r1.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useLivePriceRange } from './useLivePriceRange';
