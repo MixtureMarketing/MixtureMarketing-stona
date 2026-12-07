@@ -3,8 +3,8 @@
 // `VITE_MM_*` wstrzykiwana przy budowie; Vite ją inline'uje): domyślnie WYŁĄCZONY, włącza
 // go dopiero `VITE_MM_LIVE_PRICE_BAR=1` w środowisku budowy (Cloudflare Pages albo lokalny plik env).
 
-/** Zwłoka (ms) po ostatniej zmianie odpowiedzi, zanim pójdzie zapytanie. */
-export const LIVE_PRICE_DEBOUNCE_MS = 400;
+/** Zwłoka (ms) po ostatniej zmianie odpowiedzi, zanim pójdzie zapytanie (MIX-2868: 400 → 200 ms). */
+export const LIVE_PRICE_DEBOUNCE_MS = 200;
 
 /**
  * MIX-1495: najmniejszy odstęp (ms) między dwoma zapytaniami o podgląd. Serwer liczy zapytania
@@ -15,7 +15,7 @@ export const LIVE_PRICE_MIN_GAP_MS = 1000;
 /**
  * MIX-2843: najdłuższy czas (ms) ciągłego „Liczę…”, liczony od pierwszego wejścia w liczenie.
  * Po nim pasek pokazuje komunikat błędu zamiast „Liczę…”; odpowiedź, która przyjdzie później,
- * dalej pokazuje cenę. Zwykła droga: 400 ms zwłoki + ≤ 1 s odstępu + token + ≤ 4 s zapytania.
+ * dalej pokazuje cenę. Zwykła droga: 200 ms zwłoki + ≤ 1 s odstępu + token + ≤ 4 s zapytania.
  */
 export const LIVE_PRICE_STALL_MS = 10000;
 

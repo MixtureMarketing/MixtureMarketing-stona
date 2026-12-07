@@ -43,7 +43,10 @@ type Reply = { ok: boolean; status?: number };
  * Serwer: widełki zależne od odpowiedzi (v3 → min 3000), żeby było widać, której zmiany cena
  * jest w pasku. `ms(payload)` = czas odpowiedzi, `reply(payload)` = wynik (domyślnie 200).
  */
-const server = (ms: (p: Record<string, unknown>) => number, reply?: (p: Record<string, unknown>) => Reply) =>
+const server = (
+  ms: (p: Record<string, unknown>) => number,
+  reply?: (p: Record<string, unknown>) => Reply,
+) =>
   requestPricePreview.mockImplementation(
     (payload: Record<string, unknown>, signal?: AbortSignal) =>
       new Promise((resolve, reject) => {
@@ -104,7 +107,12 @@ async function burstTimes(): Promise<(number | null)[]> {
       rerender({ a: `v${next + 1}` });
     }
     const s = result.current;
-    if (cur >= 0 && seen[cur] === null && s.status === 'ok' && s.priceRange?.min === (cur + 1) * 1000) {
+    if (
+      cur >= 0 &&
+      seen[cur] === null &&
+      s.status === 'ok' &&
+      s.priceRange?.min === (cur + 1) * 1000
+    ) {
       seen[cur] = t - BURST[cur];
     }
     await tick(10);
@@ -112,7 +120,8 @@ async function burstTimes(): Promise<(number | null)[]> {
   expect(getCaptchaToken).toHaveBeenCalledTimes(1);
   const L: (number | null)[] = new Array(BURST.length).fill(null);
   for (let i = BURST.length - 1; i >= 0; i--) {
-    if (seen[i] !== null && (i === BURST.length - 1 || seen[i]! <= BURST[i + 1] - BURST[i])) L[i] = seen[i];
+    if (seen[i] !== null && (i === BURST.length - 1 || seen[i]! <= BURST[i + 1] - BURST[i]))
+      L[i] = seen[i];
     else if (i < BURST.length - 1 && L[i + 1] !== null) L[i] = BURST[i + 1] - BURST[i] + L[i + 1]!;
   }
   return L;
@@ -130,14 +139,23 @@ describe('useLivePriceRange: seria szybkich zmian na początku lejka (MIX-2868)'
   it('serwer 300 ms: każda z 5 zmian ma widełki w ≤ 1 s (przed: 1. i 2. ponad 1 s)', async () => {
     server(() => 300);
     const L = await burstTimes();
-    expect(L.every((x) => x !== null && x <= 1000), JSON.stringify(L)).toBe(true);
+    expect(
+      L.every((x) => x !== null && x <= 1000),
+      JSON.stringify(L),
+    ).toBe(true);
   });
 
   it('serwer jak najwolniej na Preview (z Turnstile 400 ms, z tokenem podglądu 330 ms): ≤ 1 s w ≥ 4 z 5, ≤ 2 s w każdej', async () => {
     server((p) => ('captcha_token' in p ? 400 : 330));
     const L = await burstTimes();
-    expect(L.filter((x) => x !== null && x <= 1000).length, JSON.stringify(L)).toBeGreaterThanOrEqual(4);
-    expect(L.every((x) => x !== null && x <= 2000), JSON.stringify(L)).toBe(true);
+    expect(
+      L.filter((x) => x !== null && x <= 1000).length,
+      JSON.stringify(L),
+    ).toBeGreaterThanOrEqual(4);
+    expect(
+      L.every((x) => x !== null && x <= 2000),
+      JSON.stringify(L),
+    ).toBe(true);
   });
 
   it('pierwsze zapytanie bez zwłoki, następne po zwłoce 200 ms i odstępie 1 s', async () => {
@@ -172,7 +190,10 @@ describe('useLivePriceRange: seria szybkich zmian na początku lejka (MIX-2868)'
     await tick(800); // odpowiedź v1 (token podglądu): rusza tylko v3
     await tick(400);
     expect(requestPricePreview).toHaveBeenCalledTimes(2);
-    expect(requestPricePreview.mock.calls[1][0]).toEqual({ answers: { q: 'v3' }, preview_token: 'pt' });
+    expect(requestPricePreview.mock.calls[1][0]).toEqual({
+      answers: { q: 'v3' },
+      preview_token: 'pt',
+    });
     expect((requestPricePreview.mock.calls[1][1] as AbortSignal).aborted).toBe(false);
     expect(result.current.status).toBe('ok');
     expect(result.current.priceRange?.min).toBe(3000);

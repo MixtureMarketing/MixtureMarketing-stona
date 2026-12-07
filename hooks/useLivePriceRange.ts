@@ -1,5 +1,5 @@
-// Widełki na żywo (MIX-1385, Z5 z MIX-1377): po 400 ms ciszy od ostatniej zmiany odpowiedzi pyta
-// serwer o podgląd, pamięta wynik dla tych samych odpowiedzi (0 nowych zapytań przy powrocie do
+// Widełki na żywo (MIX-1385, Z5 z MIX-1377): po 200 ms ciszy od ostatniej zmiany odpowiedzi pyta
+// serwer o podgląd (MIX-2868: pierwsze zapytanie bez zwłoki), pamięta wynik dla tych samych odpowiedzi (0 nowych zapytań przy powrocie do
 // wcześniejszego zestawu) i nie zapamiętuje błędów. Wyłączony przełącznik = zero zapytań.
 // MIX-1495: między zapytaniami co najmniej 1 s (kolejne odpowiedzi w tym czasie łączą się w jedno
 // zapytanie z ostatnim stanem), a jedna odpowiedź 503 (limiter KV) jest ponawiana raz po tym
@@ -121,7 +121,7 @@ export function useLivePriceRange({
   }, []);
 
   // MIX-1466: token Turnstile z góry, od pierwszej interakcji albo od razu przy zmianie odpowiedzi
-  // (nie dopiero po zwłoce 400 ms), gdy nie ma tokenu podglądu ani tokenu w drodze. Zamówienie
+  // (nie dopiero po zwłoce), gdy nie ma tokenu podglądu ani tokenu w drodze. Zamówienie
   // nie wysyła nic do serwera; token idzie z pierwszym zapytaniem, jak dotąd.
   useEffect(() => {
     if (!enabled || !(warm || hasAnswers) || unavailable.current) return;
@@ -167,6 +167,10 @@ export function useLivePriceRange({
       if (Date.now() - got.at > CAPTCHA_MAX_AGE_MS) return takeCaptcha();
       return got.token;
     };
+    // MIX-2868: pierwsze zapytanie (jeszcze nic nie wysłane) idzie bez zwłoki. Na Preview pierwsze
+    // odpowiedzi kroku przychodzą co ~0,4 s, a zwłoka łączyła je w jedno zapytanie po ostatniej:
+    // pierwsza zmiana czekała 1,4–1,7 s. Następne zapytania: zwłoka i odstęp 1 s jak dotąd.
+    const delay = lastSent.current === 0 ? 0 : LIVE_PRICE_DEBOUNCE_MS;
     const timer = setTimeout(async () => {
       // Po LIVE_PRICE_STALL_MS bez wyniku: komunikat zamiast „Liczę…”; zapytanie w drodze może
       // jeszcze przynieść cenę (status ok).
@@ -235,7 +239,7 @@ export function useLivePriceRange({
           settle({ status: isTurnstileFailure(e) ? 'captcha' : 'error', priceRange: null });
         }
       }
-    }, LIVE_PRICE_DEBOUNCE_MS);
+    }, delay);
 
     return () => {
       cancelled = true;
