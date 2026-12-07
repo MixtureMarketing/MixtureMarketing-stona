@@ -9,8 +9,8 @@ import {
 } from './livePrice';
 
 describe('livePrice', () => {
-  it('zwłoka to 400 ms (kryterium MIX-1385)', () => {
-    expect(LIVE_PRICE_DEBOUNCE_MS).toBe(400);
+  it('zwłoka to 200 ms (MIX-1385; MIX-2868: 400 → 200 ms)', () => {
+    expect(LIVE_PRICE_DEBOUNCE_MS).toBe(200);
   });
 
   it.each([
