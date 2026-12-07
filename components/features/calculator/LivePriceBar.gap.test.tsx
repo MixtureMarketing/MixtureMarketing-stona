@@ -106,11 +106,12 @@ describe('pasek widełek na żywo — przełącznik włączony', () => {
     pick('Sklep');
     await wait(400);
     expect(requestPricePreview).toHaveBeenCalledTimes(1);
+    // MIX-2868: pierwsze zapytanie poszło od razu (t=0), odstęp 1 s kończy się w t=1000.
     pick('Portal');
-    await wait(500);
+    await wait(300);
     expect(requestPricePreview).toHaveBeenCalledTimes(1);
     pick('Wizytówka');
-    await wait(499);
+    await wait(299);
     expect(requestPricePreview).toHaveBeenCalledTimes(1);
     await wait(1);
     expect(requestPricePreview).toHaveBeenCalledTimes(2);

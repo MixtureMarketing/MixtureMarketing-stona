@@ -1,4 +1,4 @@
-// MIX-1385 (Z5 z MIX-1377): pasek widełek na żywo — zwłoka 400 ms, pamięć wyników, komunikaty
+// MIX-1385 (Z5 z MIX-1377): pasek widełek na żywo — zwłoka 200 ms (MIX-2868; pierwsze zapytanie od razu), pamięć wyników, komunikaty
 // o błędach, przełącznik. Klient podglądu (Z4) jest atrapą; liczniki czasu są sztuczne.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -111,12 +111,10 @@ describe('pasek widełek na żywo — przełącznik włączony', () => {
     expect(requestPricePreview).not.toHaveBeenCalled();
   });
 
-  it('zapytanie dopiero po 400 ms ciszy; cena pojawia się w pasku', async () => {
+  it('MIX-2868: pierwsze zapytanie od razu (bez zwłoki); cena pojawia się w pasku', async () => {
     await mount();
     pick('Sklep');
-    await wait(399);
-    expect(requestPricePreview).not.toHaveBeenCalled();
-    await wait(1);
+    await wait(0);
     expect(requestPricePreview).toHaveBeenCalledTimes(1);
     expect(requestPricePreview.mock.calls[0][0]).toEqual({
       answers: { project_goal: 'sklep' },
@@ -125,16 +123,19 @@ describe('pasek widełek na żywo — przełącznik włączony', () => {
     expect(screen.getByTestId('live-price-bar')).toHaveTextContent(/27\s?500\s–\s53\s?000\szł/);
   });
 
-  it('kolejna zmiana przed upływem 400 ms przesuwa zapytanie (jedno zapytanie z ostatnim stanem)', async () => {
+  it('kolejna zmiana przed upływem 200 ms przesuwa zapytanie (jedno zapytanie z ostatnim stanem)', async () => {
     await mount();
     pick('Sklep');
-    await wait(300);
-    pick('Wizytówka');
-    await wait(300);
-    expect(requestPricePreview).not.toHaveBeenCalled();
-    await wait(100);
+    await wait(1500); // pierwsze zapytanie poszło od razu (MIX-2868), odstęp 1 s minął
     expect(requestPricePreview).toHaveBeenCalledTimes(1);
-    expect(requestPricePreview.mock.calls[0][0].answers).toEqual({ project_goal: 'wizytowka' });
+    pick('Wizytówka');
+    await wait(150);
+    pick('Portal');
+    await wait(150);
+    expect(requestPricePreview).toHaveBeenCalledTimes(1);
+    await wait(50);
+    expect(requestPricePreview).toHaveBeenCalledTimes(2);
+    expect(requestPricePreview.mock.calls[1][0].answers).toEqual({ project_goal: 'portal' });
   });
 
   it('MIX-1495: dwa kliknięcia w odstępie 0,4 s: 1 zapytanie, potem 1 końcowe z ostatnim stanem, bez błędu', async () => {
@@ -143,13 +144,14 @@ describe('pasek widełek na żywo — przełącznik włączony', () => {
     await wait(400);
     expect(requestPricePreview).toHaveBeenCalledTimes(1);
     pick('Portal');
-    // Zwłoka 400 ms już minęłaby (800 ms), ale od zapytania nie minęła jeszcze 1 s.
+    // Pierwsze zapytanie poszło w t=0 (MIX-2868). Zwłoka 200 ms już minęłaby (600 ms), ale od
+    // zapytania nie minęła jeszcze 1 s.
     await wait(399);
     expect(requestPricePreview).toHaveBeenCalledTimes(1);
-    await wait(500);
+    await wait(200);
     expect(requestPricePreview).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('live-price-bar')).not.toHaveTextContent('Nie udało się');
-    await wait(101);
+    await wait(1);
     expect(requestPricePreview).toHaveBeenCalledTimes(2);
     expect(requestPricePreview.mock.calls[1][0].answers).toEqual({ project_goal: 'portal' });
     expect(screen.getByTestId('live-price-bar')).toHaveTextContent(/40\s?000\s–\s90\s?000\szł/);
@@ -168,13 +170,13 @@ describe('pasek widełek na żywo — przełącznik włączony', () => {
     expect(requestPricePreview.mock.calls[1][0].answers).toEqual({ project_goal: 'wizytowka' });
   });
 
-  it('MIX-1495 bliźniak: kliknięcie po upływie 1 s idzie po samej zwłoce 400 ms', async () => {
+  it('MIX-1495 bliźniak: kliknięcie po upływie 1 s idzie po samej zwłoce 200 ms', async () => {
     await mount();
     pick('Sklep');
     await wait(400);
     await wait(1000);
     pick('Portal');
-    await wait(399);
+    await wait(199);
     expect(requestPricePreview).toHaveBeenCalledTimes(1);
     await wait(1);
     expect(requestPricePreview).toHaveBeenCalledTimes(2);
@@ -187,7 +189,8 @@ describe('pasek widełek na żywo — przełącznik włączony', () => {
     await wait(400);
     expect(requestPricePreview).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('live-price-bar')).not.toHaveTextContent('Nie udało się');
-    await wait(999);
+    // Pierwsze zapytanie poszło w t=0 (MIX-2868): ponowienie w t=1000.
+    await wait(599);
     expect(requestPricePreview).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('live-price-bar')).not.toHaveTextContent('Nie udało się');
     await wait(1);
