@@ -48,17 +48,10 @@ const server = (
       new Promise((resolve, reject) => {
         const v = Number(String((payload.answers as { q: string }).q).slice(1));
         const r = reply?.(payload) ?? { ok: true };
+        const previewToken = 'captcha_token' in payload ? 'pt' : undefined;
+        const body = { ok: true, priceRange: { min: v * 1000, max: v * 2000 }, previewToken };
         const t = setTimeout(
-          () =>
-            resolve(
-              r.ok
-                ? {
-                    ok: true,
-                    priceRange: { min: v * 1000, max: v * 2000 },
-                    previewToken: 'captcha_token' in payload ? 'pt' : undefined,
-                  }
-                : { ok: false, status: r.status ?? 500 },
-            ),
+          () => resolve(r.ok ? body : { ok: false, status: r.status }),
           ms(payload),
         );
         signal?.addEventListener('abort', () => {
@@ -103,14 +96,8 @@ async function burstTimes(): Promise<(number | null)[]> {
       rerender({ a: `v${next + 1}` });
     }
     const s = result.current;
-    if (
-      cur >= 0 &&
-      seen[cur] === null &&
-      s.status === 'ok' &&
-      s.priceRange?.min === (cur + 1) * 1000
-    ) {
-      seen[cur] = t - BURST[cur];
-    }
+    const mine = s.status === 'ok' && s.priceRange?.min === (cur + 1) * 1000;
+    if (cur >= 0 && seen[cur] === null && mine) seen[cur] = t - BURST[cur];
     await tick(10);
   }
   expect(getCaptchaToken).toHaveBeenCalledTimes(1);
