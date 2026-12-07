@@ -218,12 +218,16 @@ describe('pasek widełek na żywo (MIX-1412) — układ i wyścigi', () => {
     await wait(400);
     pick('Wizytówka');
     await wait(1000); // MIX-1495: odstęp 1 s między zapytaniami
-    expect(requestPricePreview).toHaveBeenCalledTimes(2);
-    expect((requestPricePreview.mock.calls[0][1] as AbortSignal).aborted).toBe(true);
+    // MIX-1466: zapytanie z Turnstile nie jest przerywane zmianą odpowiedzi; drugie czeka na nie.
+    expect(requestPricePreview).toHaveBeenCalledTimes(1);
+    expect((requestPricePreview.mock.calls[0][1] as AbortSignal).aborted).toBe(false);
     await act(async () => {
       pending[0]({ ok: true, priceRange: PRICES.sklep });
     });
     expect(screen.getByTestId('live-price-bar')).not.toHaveTextContent(/27\s?500/);
+    await wait(1000);
+    expect(requestPricePreview).toHaveBeenCalledTimes(2);
+    expect(requestPricePreview.mock.calls[1][0].answers).toEqual({ project_goal: 'wizytowka' });
     await act(async () => {
       pending[1]({ ok: true, priceRange: PRICES.wizytowka });
     });

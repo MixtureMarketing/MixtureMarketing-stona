@@ -63,10 +63,11 @@ describe('useLivePriceRange: szybkie przejście i limit „Liczę…” (MIX-284
     expect(result.current.status).toBe('ok');
     expect(getCaptchaToken).toHaveBeenCalledTimes(1);
     // Jedyny token Turnstile idzie w pierwszym zapytaniu, które doszło do serwera; dalej token
-    // podglądu z odpowiedzi, a ostatnie zapytanie niesie ostatnie odpowiedzi.
+    // podglądu z odpowiedzi, a ostatnie zapytanie niesie ostatnie odpowiedzi. MIX-1466: token
+    // zamawiany od razu przy zmianie (nie po zwłoce), więc gotowy przy v2 (2000 ms), nie v3.
     const payloads = requestPricePreview.mock.calls.map((c) => c[0]);
     expect(payloads.filter((p) => 'captcha_token' in p)).toEqual([
-      { answers: { q: 'v3' }, captcha_token: 't1' },
+      { answers: { q: 'v2' }, captcha_token: 't1' },
     ]);
     expect(payloads.at(-1)).toEqual({ answers: { q: 'v5' }, preview_token: 'pt' });
   });

@@ -1,7 +1,7 @@
 // Orkiestrator publicznego kalkulatora — spina hook (stan/fetch/submit) z widgetem Turnstile
 // (invisible-execute, reużyty z fixa lead-capture) i renderem stanów: loading / błąd ładowania /
 // formularz / wynik. Zero logiki liczenia po stronie UI (silnik żyje na serwerze).
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useHideCookieOver, FORM_CONTROLS } from './useHideCookieOver';
 import { usePublicCalculator } from '../../../hooks/usePublicCalculator';
 import { useLivePriceRange } from '../../../hooks/useLivePriceRange';
@@ -37,7 +37,13 @@ const PublicCalculator: React.FC = () => {
   const c = usePublicCalculator(turnstileRef);
   // Turnstile (api.js ~85 kB) dopiero przy pierwszej interakcji z kalkulatorem, nie przy
   // wejściu na stronę; submit i tak poczeka na skrypt (getToken w trybie defer).
-  const prepareCaptcha = () => turnstileRef.current?.prepare?.();
+  // MIX-1466: ta sama pierwsza interakcja zamawia z góry token Turnstile dla podglądu ceny (warm),
+  // żeby pierwsza zmiana odpowiedzi nie czekała na Turnstile (~1,5 s na Preview).
+  const [touched, setTouched] = useState(false);
+  const prepareCaptcha = () => {
+    turnstileRef.current?.prepare?.();
+    setTouched(true);
+  };
   // MIX-2832: jeden wygląd (układ A, jasna karta). Prawa kolumna „Twój projekt” tylko, gdy podgląd
   // ceny liczy (calcUi.isProjectAsideEnabled); stany ładowania i błędu w tej samej siatce i karcie
   // co krok pytań (bez skoku układu po załadowaniu pytań).
@@ -60,6 +66,7 @@ const PublicCalculator: React.FC = () => {
     answers: pickAnswers(c.questions, c.answers),
     // Token po kolei z wysyłką; w trakcie wysyłki odmowa (wyścig Turnstile, MIX-1412).
     getCaptchaToken: c.getPreviewToken,
+    warm: touched,
   });
 
   // Link do konfiguracji (MIX-1791): za przełącznikiem VITE_MM_CONFIG_LINK. Wyłączony = parametr

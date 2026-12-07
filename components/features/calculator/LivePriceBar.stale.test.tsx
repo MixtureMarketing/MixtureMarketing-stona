@@ -98,10 +98,45 @@ describe('pasek widełek na żywo — spóźniona odpowiedź', () => {
     vi.unstubAllEnvs();
   });
 
-  it('MIX-1495 N1: first response deferred, click, second settles first, first settles late: bar keeps the new price', async () => {
+  it('MIX-1466: pierwsza interakcja zamawia token Turnstile z góry, bez zapytania do serwera', async () => {
+    await mount();
+    requestPricePreview.mockImplementation(async (p: { answers: Record<string, string> }) =>
+      ok(p.answers, { previewToken: 'pt' }),
+    );
+    fireEvent.pointerDown(screen.getByRole('radio', { name: 'Sklep' }));
+    await wait(0);
+    expect(getToken).toHaveBeenCalledTimes(1);
+    await wait(3000);
+    expect(requestPricePreview).not.toHaveBeenCalled();
+    pick('Sklep');
+    await wait(400);
+    // Pierwsze zapytanie niesie token zamówiony przy interakcji; drugiego Turnstile nie ma.
+    expect(requestPricePreview).toHaveBeenCalledTimes(1);
+    expect(requestPricePreview.mock.calls[0][0]).toEqual({
+      answers: { project_goal: 'sklep' },
+      captcha_token: 'captcha-1',
+    });
+    expect(getToken).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('live-price-bar')).toHaveTextContent(/27\s?500/);
+  });
+
+  it('MIX-1466: bez przełącznika interakcja nie zamawia tokenu', async () => {
+    vi.stubEnv('VITE_MM_LIVE_PRICE_BAR', '');
+    await mount();
+    fireEvent.pointerDown(screen.getByRole('radio', { name: 'Sklep' }));
+    pick('Sklep');
+    await wait(3000);
+    expect(getToken).not.toHaveBeenCalled();
+    expect(requestPricePreview).not.toHaveBeenCalled();
+  });
+
+  // MIX-1466: zapytanie z tokenem Turnstile nie jest przerywane zmianą odpowiedzi (token jest
+  // jednorazowy); następne zapytanie czeka na jego wynik. Spóźniona odpowiedź na stare odpowiedzi
+  // dalej nie trafia ani do paska, ani do pamięci (MIX-1412).
+  it('MIX-1495 N1 + MIX-1466: first response deferred, click, first settles late: bar shows only the new price', async () => {
     await mount();
     const late: Array<() => void> = [];
-    // 1. zapytanie (Sklep) wisi do ręcznego rozstrzygnięcia, mimo przerwania sygnału.
+    // 1. zapytanie (Sklep) wisi do ręcznego rozstrzygnięcia.
     requestPricePreview.mockImplementationOnce(
       (p: { answers: Record<string, string> }) =>
         new Promise((resolve) => late.push(() => resolve(ok(p.answers)))),
@@ -115,26 +150,35 @@ describe('pasek widełek na żywo — spóźniona odpowiedź', () => {
     expect(requestPricePreview.mock.calls[0][0].answers).toEqual({ project_goal: 'sklep' });
     pick('Portal');
     await wait(1000);
-    expect(requestPricePreview).toHaveBeenCalledTimes(2);
-    expect(requestPricePreview.mock.calls[1][0].answers).toEqual({ project_goal: 'portal' });
+    // Zmiana odpowiedzi nie przerywa zapytania z Turnstile; drugie czeka na jego wynik.
+    expect((requestPricePreview.mock.calls[0][1] as AbortSignal).aborted).toBe(false);
+    expect(requestPricePreview).toHaveBeenCalledTimes(1);
     const bar = screen.getByTestId('live-price-bar');
-    expect(bar).toHaveTextContent(/40\s?000/);
-    const signals = requestPricePreview.mock.calls.map((c) => c[1] as AbortSignal);
-    expect(signals.map((s) => s.aborted)).toEqual([true, false]);
-    // Teraz spóźnia się odpowiedź na Sklep.
+    // Teraz spóźnia się odpowiedź na Sklep: nie trafia do paska.
     expect(late).toHaveLength(1);
     await act(async () => {
       late[0]();
       await vi.advanceTimersByTimeAsync(0);
     });
-    await wait(5000);
+    expect(bar).not.toHaveTextContent(/27\s?500/);
+    await wait(1000);
     expect(requestPricePreview).toHaveBeenCalledTimes(2);
+    expect(requestPricePreview.mock.calls[1][0].answers).toEqual({ project_goal: 'portal' });
     expect(bar).toHaveTextContent(/40\s?000/);
     expect(bar).not.toHaveTextContent(/27\s?500/);
-    expect(bar).not.toHaveTextContent(/53\s?000/);
+    await wait(5000);
+    expect(bar).toHaveTextContent(/40\s?000/);
+    // Spóźnionej ceny nie ma w pamięci: powrót do Sklepu pyta serwer jeszcze raz.
+    requestPricePreview.mockImplementationOnce(async (p: { answers: Record<string, string> }) =>
+      ok(p.answers),
+    );
+    pick('Sklep');
+    await wait(2000);
+    expect(requestPricePreview).toHaveBeenCalledTimes(3);
+    expect(bar).toHaveTextContent(/27\s?500/);
   });
 
-  it('MIX-1495 N1: late rejection of the stale request does not turn the new price into an error', async () => {
+  it('MIX-1495 N1 + MIX-1466: late rejection of the earlier request does not turn the new price into an error', async () => {
     await mount();
     const fail: Array<() => void> = [];
     requestPricePreview.mockImplementationOnce(
@@ -148,11 +192,13 @@ describe('pasek widełek na żywo — spóźniona odpowiedź', () => {
     pick('Portal');
     await wait(1000);
     const bar = screen.getByTestId('live-price-bar');
-    expect(bar).toHaveTextContent(/40\s?000/);
     await act(async () => {
       fail[0]();
       await vi.advanceTimersByTimeAsync(0);
     });
+    await wait(1000);
+    expect(requestPricePreview).toHaveBeenCalledTimes(2);
+    expect(bar).toHaveTextContent(/40\s?000/);
     await wait(5000);
     expect(bar).toHaveTextContent(/40\s?000/);
     expect(bar).not.toHaveTextContent('Nie udało się');

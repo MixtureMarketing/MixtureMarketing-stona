@@ -105,7 +105,7 @@ describe('useLivePriceRange: czas widełek po zmianie odpowiedzi (MIX-1466)', ()
     expect(getCaptchaToken).toHaveBeenCalledTimes(1);
   });
 
-  it('zmiana w trakcie zapytania z Turnstile: bez drugiego Turnstile, widełki w ≤ 2 s, pamięć', async () => {
+  it('zmiana w trakcie zapytania z Turnstile: bez drugiego Turnstile, widełki w ≤ 2 s', async () => {
     const getCaptchaToken = serialTokens();
     const { result, rerender } = setup(getCaptchaToken, { a: 'v1' });
     // Bez interakcji wcześniej: token zamówiony od razu przy zmianie, gotowy po 1500 ms,
@@ -121,12 +121,17 @@ describe('useLivePriceRange: czas widełek po zmianie odpowiedzi (MIX-1466)', ()
       { answers: { q: 'v1' }, captcha_token: 't1' },
       { answers: { q: 'v2' }, preview_token: 'pt' },
     ]);
-    // Zapytanie v1 nie zostało przerwane: jego widełki są w pamięci (0 nowych zapytań).
+    // Zapytanie v1 nie zostało przerwane (sygnał), ale jego spóźniona cena nie trafia do pamięci
+    // (MIX-1412): powrót do v1 pyta serwer z tokenem podglądu, bez Turnstile.
+    expect((requestPricePreview.mock.calls[0][1] as AbortSignal).aborted).toBe(false);
     rerender({ a: 'v1' });
-    await tick(0);
-    expect(result.current.status).toBe('ok');
     await tick(2000);
-    expect(requestPricePreview).toHaveBeenCalledTimes(2);
+    expect(requestPricePreview).toHaveBeenCalledTimes(3);
+    expect(requestPricePreview.mock.calls[2][0]).toEqual({
+      answers: { q: 'v1' },
+      preview_token: 'pt',
+    });
+    expect(getCaptchaToken).toHaveBeenCalledTimes(1);
   });
 
   it('bez interakcji: token zamawiany przy zmianie, nie po zwłoce (≤ 1,9 s zamiast 2,2 s)', async () => {
@@ -158,6 +163,16 @@ describe('useLivePriceRange: czas widełek po zmianie odpowiedzi (MIX-1466)', ()
     rerender({ warm: true, a: 'v1' });
     expect(await msToPrice(result)).toBeLessThanOrEqual(TOKEN_MS + SERVER_MS + 100);
     expect(getCaptchaToken).toHaveBeenCalledTimes(2);
+  });
+
+  it('wyłączenie paska (ekran wyniku) przerywa zapytanie z Turnstile w drodze', async () => {
+    const getCaptchaToken = serialTokens();
+    const { rerender } = setup(getCaptchaToken, { a: 'v1' });
+    await tick(1600); // zapytanie v1 z Turnstile w drodze
+    const signal = requestPricePreview.mock.calls[0][1] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    rerender({ a: 'v1', enabled: false });
+    expect(signal.aborted).toBe(true);
   });
 
   it('wyłączony przełącznik: interakcja i odpowiedzi nie zamawiają tokenu ani zapytań', async () => {
