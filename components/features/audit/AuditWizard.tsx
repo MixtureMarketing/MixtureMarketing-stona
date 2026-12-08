@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
-import { Zap } from 'lucide-react';
 import {
   auditService,
   AuditResult,
@@ -25,6 +24,7 @@ import { reportError } from '../../../utils/errorReporter';
 import { trackEvent } from '../../../utils/analytics';
 import { trackAuditEvent } from '../../../utils/auditEvents';
 import AuditPdfNotice from './AuditPdfNotice';
+import AuditLadowanie from './AuditLadowanie';
 import {
   auditUrlFromNavState,
   releaseAuditDeepLink,
@@ -61,13 +61,6 @@ export function komunikatE4(status: number): string {
   return deliveryFailureReason(status);
 }
 
-const Ladowanie: React.FC = () => (
-  <div className="flex flex-col items-center justify-center p-20 bg-white rounded-[3rem] shadow-xl h-[600px]">
-    <Zap className="animate-spin text-blue-500 mb-4" size={48} />
-    <p className="text-gray-500 font-bold">Generowanie raportu...</p>
-  </div>
-);
-
 interface AuditWizardInnerProps {
   /** Adres z zajawki (stan nawigacji react-routera); pusty, gdy wejście inne. */
   navAuditUrl: string;
@@ -82,11 +75,7 @@ interface AuditWizardInnerProps {
   osadzony?: boolean;
 }
 
-const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({
-  navAuditUrl,
-  consumeNavState,
-  osadzony = false,
-}) => {
+const AuditWizardInner = ({ navAuditUrl, consumeNavState, osadzony }: AuditWizardInnerProps) => {
   const naZywo = isAudytNaZywoEnabled();
   // MIX-2532 (Z13): „Gdzie jesteś w Google” tylko razem z audytem na żywo (E3a i audit_id).
   const places = naZywo && isAudytPlacesEnabled();
@@ -453,11 +442,11 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({
           )}
 
           {step === 'RESULT' && result && (
-            <Suspense fallback={<Ladowanie />}>
+            <Suspense fallback={<AuditLadowanie />}>
               {pelnyWynik ? (
                 <AuditDashboard data={pelnyWynik} onReset={reset} />
               ) : pdfDelivery.state === 'failed' ? null : (
-                <Ladowanie />
+                <AuditLadowanie />
               )}
             </Suspense>
           )}
@@ -468,7 +457,7 @@ const AuditWizardInner: React.FC<AuditWizardInnerProps> = ({
 };
 
 /** Wejście z routerem: adres z zajawki jest w stanie nawigacji (nie w adresie strony). */
-const AuditWizardWithRouter: React.FC<{ osadzony: boolean }> = ({ osadzony }) => {
+const AuditWizardWithRouter: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const consumeNavState = React.useCallback(() => {
@@ -480,22 +469,19 @@ const AuditWizardWithRouter: React.FC<{ osadzony: boolean }> = ({ osadzony }) =>
     <AuditWizardInner
       navAuditUrl={auditUrlFromNavState(location.state)}
       consumeNavState={consumeNavState}
-      osadzony={osadzony}
     />
   );
 };
 
 const noop = () => undefined;
 
-/** Kreator działa też bez routera (testy, osadzenie): wtedy brak stanu nawigacji. */
-interface AuditWizardProps {
-  /** MIX-1335: kreator osadzony w innej stronie (/zmien-agencje/), opis w AuditWizardInnerProps. */
-  osadzony?: boolean;
-}
-
-const AuditWizard: React.FC<AuditWizardProps> = ({ osadzony = false }) =>
-  useInRouterContext() ? (
-    <AuditWizardWithRouter osadzony={osadzony} />
+/**
+ * Kreator działa też bez routera (testy, osadzenie): wtedy brak stanu nawigacji.
+ * MIX-1335: osadzony (/zmien-agencje/) nie czyta stanu nawigacji, więc idzie bez wejścia z routerem.
+ */
+const AuditWizard: React.FC<{ osadzony?: boolean }> = ({ osadzony = false }) =>
+  useInRouterContext() && !osadzony ? (
+    <AuditWizardWithRouter />
   ) : (
     <AuditWizardInner navAuditUrl="" consumeNavState={noop} osadzony={osadzony} />
   );
