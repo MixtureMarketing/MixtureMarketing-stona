@@ -15,6 +15,8 @@ import { routes, prerenderOnlyRoutes } from '../../routes.js';
 import { checkPrerenderedPage } from '../../scripts/prerender-gate.js';
 import { auditService, AuditError, type AuditOgolny } from '../../services/auditService';
 import AuditInputStep from '../../components/features/audit/AuditInputStep';
+import AuditStartNaZywo from '../../components/features/audit/AuditStartNaZywo';
+import { E1 } from '../../components/features/audit/audytTeksty';
 import { CONSENT_STORAGE_KEY } from '../../utils/consentValue';
 import {
   ZMIEN_AGENCJE_CONTENT as CONTENT,
@@ -54,7 +56,9 @@ const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
 const SITE = 'https://sklep-testowy.pl/';
 const OGOLNY: AuditOgolny = { client: { url: SITE, total_score: 72 }, audit_id: 'ab'.repeat(32) };
 
-async function renderPage(entry = ZMIEN_AGENCJE_PATH) {
+async function renderPage(
+  entry: string | { pathname: string; state?: unknown } = ZMIEN_AGENCJE_PATH,
+) {
   const { default: ZmienAgencje } = await import('../../components/pages/ZmienAgencje');
   return render(
     <HelmetProvider>
@@ -272,6 +276,53 @@ describe('/zmien-agencje/: audyt z MIX-1315 bez drugiej implementacji (K2, K4, K
     expect((osadzony.container.firstElementChild as HTMLElement).className).not.toMatch(
       /min-h-screen/,
     );
+  });
+
+  it('r2: audyt na żywo (E1 AuditStartNaZywo) na tej stronie: dokładnie jeden H1, nagłówek E1 jako H2', async () => {
+    vi.stubEnv('VITE_MM_AUDYT_NA_ZYWO', '1');
+    const { container } = await renderPage();
+    const e1 = container.querySelector('#pomiar [data-testid="ekran-e1"]') as HTMLElement;
+    expect(e1).toBeTruthy();
+    expect(e1.querySelector('h1')).toBeNull();
+    expect(e1.querySelector('h2')?.textContent).toBe(E1.naglowek);
+    const h1 = screen.getAllByRole('heading', { level: 1 });
+    expect(h1).toHaveLength(1);
+    expect(h1[0].textContent).toBe(CONTENT.hero.title);
+  });
+
+  it('r2: /audyt-360/ z audytem na żywo dalej ma H1 w E1 (kreator samodzielny)', async () => {
+    vi.stubEnv('VITE_MM_AUDYT_NA_ZYWO', '1');
+    const { default: AuditWizard } = await import('../../components/features/audit/AuditWizard');
+    const { container } = render(
+      <MemoryRouter initialEntries={['/audyt-360/']}>
+        <AuditWizard />
+      </MemoryRouter>,
+    );
+    expect(container.querySelector('[data-testid="ekran-e1"] h1')?.textContent).toBe(E1.naglowek);
+  });
+
+  it('r2: osadzony kreator nie startuje audytu z adresu w stanie nawigacji (zajawka MIX-2507)', async () => {
+    vi.stubEnv('VITE_MM_AUDYT_NA_ZYWO', '1');
+    const run = vi.spyOn(auditService, 'runAudit').mockResolvedValue(OGOLNY);
+    await renderPage({ pathname: ZMIEN_AGENCJE_PATH, state: { auditUrl: SITE } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(run).not.toHaveBeenCalled();
+    expect(track.mock.calls.some((c) => c[0] === 'audit_start')).toBe(false);
+  });
+
+  it('r2: ekran E1 audytu na żywo bez propsa poziomu nagłówka zostaje H1', () => {
+    const { container } = render(
+      <AuditStartNaZywo
+        url=""
+        setUrl={() => {}}
+        companyName=""
+        setCompanyName={() => {}}
+        onSubmit={() => {}}
+        error={null}
+      />,
+    );
+    expect(container.querySelector('h1')?.textContent).toBe(E1.naglowek);
+    expect(container.querySelector('h2')).toBeNull();
   });
 
   it('krok E1 bez propsa poziomu nagłówka zostaje H1 (domyślny jak przed MIX-1335)', () => {
