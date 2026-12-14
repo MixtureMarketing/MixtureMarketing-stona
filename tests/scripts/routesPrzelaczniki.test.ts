@@ -16,6 +16,7 @@ const PRZELACZNIKI: Array<[string, string[]]> = [
     ],
   ],
   ['VITE_MM_REALIZACJA_AIQP', ['/portfolio/ai-q-plast/']],
+  ['VITE_MM_PORTFOLIO_NP_PSYCHON', ['/portfolio/psychon/']],
 ];
 
 const wczytajTrasy = async (): Promise<string[]> => {
