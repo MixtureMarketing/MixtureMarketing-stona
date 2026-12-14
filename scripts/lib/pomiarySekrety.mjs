@@ -1,31 +1,75 @@
 /**
  * MIX-2554 r3: żadne dane Cloudflare Access w plikach pomiarów (tests/__pomiary__/).
- *  - znajdzSekrety(tekst)      → nazwy trafionych wzorców (ciasteczko Access, nagłówek cf-access-*, JWT)
+ *  - znajdzSekrety(tekst)      → nazwy trafionych wzorców (ciasteczko Access, nagłówek cf-access-*, JWT, 64-hex)
  *  - skanujKatalog(katalog)    → [{ plik, wzorce }] dla każdego pliku z trafieniem (rekurencyjnie)
  *  - oczyscLighthouse(lhr)     → kopia raportu Lighthouse bez nagłówków/ciasteczek i bez napisów-sekretów
  * Moduł niczego nie wypisuje; zwraca tylko nazwy wzorców, nigdy trafionej treści.
+ * MIX-3369: separator `-` albo `_` (CF_ACCESS_CLIENT_SECRET), kodowania JSON (\uXXXX, \xXX) i URL (%XX,
+ * także wielokrotne), sam 64-znakowy hex (kształt sekretu usługi Access), fail-closed w skanie
+ * (dowiązanie, wpis specjalny, plik albo katalog nieczytelny = trafienie NIECZYTELNY).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
 export const WZORCE = [
-  { nazwa: 'CF_Authorization', re: /CF_Authorization/i },
-  { nazwa: 'cf-access-', re: /cf-access-/i },
+  { nazwa: 'CF_Authorization', re: /CF[-_]?Authorization/i },
+  { nazwa: 'cf-access-', re: /cf[-_]access[-_]/i },
   { nazwa: 'JWT', re: /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/ },
+  { nazwa: 'HEX64', re: /(?<![A-Za-z0-9])[0-9A-Fa-f]{64}(?![A-Za-z0-9])/ },
 ];
+export const NIECZYTELNY = 'NIECZYTELNY';
+
+// Jeden krok dekodowania ucieczek JSON/JS i URL; powtarzany, aż tekst przestanie się zmieniać.
+const ODKODUJ = /\\u([0-9A-Fa-f]{4})|\\x([0-9A-Fa-f]{2})|%([0-9A-Fa-f]{2})/g;
+const MAKS_KROKOW = 5;
+
+export function warianty(tekst) {
+  const w = [tekst];
+  let t = tekst;
+  for (let i = 0; i < MAKS_KROKOW; i++) {
+    const n = t.replace(ODKODUJ, (_, u, x, p) => String.fromCharCode(parseInt(u ?? x ?? p, 16)));
+    if (n === t) break;
+    w.push(n);
+    t = n;
+  }
+  return w;
+}
 
 export function znajdzSekrety(tekst) {
-  return WZORCE.filter((w) => w.re.test(tekst)).map((w) => w.nazwa);
+  const w = warianty(String(tekst));
+  return WZORCE.filter((wz) => w.some((t) => wz.re.test(t))).map((wz) => wz.nazwa);
+}
+
+export function czytajBezDowiazan(p) {
+  const fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    return fs.readFileSync(fd, 'latin1');
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 export function skanujKatalog(katalog) {
   const wynik = [];
   const idz = (k) => {
-    for (const e of fs.readdirSync(k, { withFileTypes: true })) {
+    let wpisy;
+    try {
+      wpisy = fs.readdirSync(k, { withFileTypes: true });
+    } catch {
+      wynik.push({ plik: k, wzorce: [NIECZYTELNY] });
+      return;
+    }
+    for (const e of wpisy) {
       const p = path.join(k, e.name);
       if (e.isDirectory()) idz(p);
-      else if (e.isFile()) {
-        const wzorce = znajdzSekrety(fs.readFileSync(p, 'latin1'));
+      else if (!e.isFile()) wynik.push({ plik: p, wzorce: [NIECZYTELNY] });
+      else {
+        let wzorce;
+        try {
+          wzorce = znajdzSekrety(czytajBezDowiazan(p));
+        } catch {
+          wzorce = [NIECZYTELNY];
+        }
         if (wzorce.length) wynik.push({ plik: p, wzorce });
       }
     }
