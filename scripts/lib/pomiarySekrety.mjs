@@ -1,23 +1,102 @@
 /**
  * MIX-2554 r3: żadne dane Cloudflare Access w plikach pomiarów (tests/__pomiary__/).
- *  - znajdzSekrety(tekst)      → nazwy trafionych wzorców (ciasteczko Access, nagłówek cf-access-*, JWT, 64-hex)
+ *  - znajdzSekrety(tekst)      → nazwy trafionych wzorców (ciasteczka Access, nagłówek cf-access-*, JWT, 64-hex)
  *  - skanujKatalog(katalog)    → [{ plik, wzorce }] dla każdego pliku z trafieniem (rekurencyjnie)
  *  - oczyscLighthouse(lhr)     → kopia raportu Lighthouse bez nagłówków/ciasteczek i bez napisów-sekretów
  * Moduł niczego nie wypisuje; zwraca tylko nazwy wzorców, nigdy trafionej treści.
  * MIX-3369: separator `-` albo `_` (CF_ACCESS_CLIENT_SECRET), kodowania JSON (\uXXXX, \xXX) i URL (%XX,
  * także wielokrotne), sam 64-znakowy hex (kształt sekretu usługi Access), fail-closed w skanie
  * (dowiązanie, wpis specjalny, plik albo katalog nieczytelny = trafienie NIECZYTELNY).
+ * MIX-3377: odczyt nie blokuje się na FIFO ani urządzeniu (O_NONBLOCK + fstat); archiwum (rozszerzenie
+ * albo sygnatura) = ARCHIWUM; plik inny niż tekst UTF-8 (także z bajtem NUL) = NIE_UTF8, chyba że ma
+ * rozszerzenie i sygnaturę z jawnej listy DOZWOLONE_BINARNE (treść takiego pliku i tak jest skanowana);
+ * ciasteczka Access CF_AppSession i CF_Binding jak CF_Authorization.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
 export const WZORCE = [
   { nazwa: 'CF_Authorization', re: /CF[-_]?Authorization/i },
+  { nazwa: 'CF_AppSession', re: /CF[-_]?AppSession/i },
+  { nazwa: 'CF_Binding', re: /CF[-_]?Binding/i },
   { nazwa: 'cf-access-', re: /cf[-_]access[-_]/i },
   { nazwa: 'JWT', re: /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/ },
   { nazwa: 'HEX64', re: /(?<![A-Za-z0-9])[0-9A-Fa-f]{64}(?![A-Za-z0-9])/ },
 ];
 export const NIECZYTELNY = 'NIECZYTELNY';
+export const ARCHIWUM = 'ARCHIWUM';
+export const NIE_UTF8 = 'NIE_UTF8';
+
+// PNG z listy dozwolonej: po sygnaturze tylko chunki z jawnej listy (bez skompresowanych tekstów
+// zTXt/iTXt/iCCP i chunków nieznanych), pierwszy IHDR, a plik kończy się dokładnie na IEND
+// (nic doklejonego, np. zip albo gzip). Treść chunków i tak skanuje znajdzSekrety.
+const CHUNKI_PNG = new Set(
+  'IHDR PLTE IDAT IEND tRNS gAMA cHRM sRGB sBIT bKGD pHYs tIME tEXt'.split(' '),
+);
+export function pngBezDoklejen(buf) {
+  let o = 8;
+  let pierwszy = true;
+  while (o + 12 <= buf.length) {
+    const dl = buf.readUInt32BE(o);
+    const typ = buf.toString('latin1', o + 4, o + 8);
+    if (!CHUNKI_PNG.has(typ) || (pierwszy && typ !== 'IHDR')) return false;
+    pierwszy = false;
+    o += 12 + dl;
+    if (typ === 'IEND') return dl === 0 && o === buf.length;
+  }
+  return false;
+}
+
+// Jawna lista plików binarnych dozwolonych w pomiarach: rozszerzenie → sygnatura na początku
+// i kontrola budowy całego pliku.
+export const DOZWOLONE_BINARNE = Object.freeze({
+  '.png': Object.freeze({
+    sygnatura: Object.freeze([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    budowa: pngBezDoklejen,
+  }),
+});
+
+const ROZSZERZENIA_ARCHIWOW = new Set(
+  ['zip', 'gz', 'tgz', 'tar', 'bz2', 'tbz2', 'xz', 'txz', 'zst', 'br', '7z', 'rar', 'jar'].map(
+    (r) => `.${r}`,
+  ),
+);
+// [przesunięcie, bajty] sygnatur archiwów i strumieni skompresowanych.
+const SYGNATURY_ARCHIWOW = [
+  [0, [0x50, 0x4b, 0x03, 0x04]], // zip (np. Playwright trace.zip)
+  [0, [0x50, 0x4b, 0x05, 0x06]], // pusty zip
+  [0, [0x50, 0x4b, 0x07, 0x08]], // zip dzielony
+  [0, [0x1f, 0x8b]], // gzip
+  [0, [0x42, 0x5a, 0x68]], // bzip2
+  [0, [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]], // xz
+  [0, [0x28, 0xb5, 0x2f, 0xfd]], // zstd
+  [0, [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]], // 7z
+  [0, [0x52, 0x61, 0x72, 0x21, 0x1a, 0x07]], // rar
+  [257, [0x75, 0x73, 0x74, 0x61, 0x72]], // tar (ustar)
+];
+const zaczynaSie = (buf, od, bajty) =>
+  buf.length >= od + bajty.length && bajty.every((b, i) => buf[od + i] === b);
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
+
+// Trafienia z samego rodzaju pliku (nazwa i bajty), bez wzorców treści.
+export function rodzajPliku(nazwa, buf) {
+  const ext = path.extname(String(nazwa)).toLowerCase();
+  if (
+    ROZSZERZENIA_ARCHIWOW.has(ext) ||
+    SYGNATURY_ARCHIWOW.some(([o, b]) => zaczynaSie(buf, o, b))
+  ) {
+    return [ARCHIWUM];
+  }
+  const dozw = Object.hasOwn(DOZWOLONE_BINARNE, ext) ? DOZWOLONE_BINARNE[ext] : null;
+  if (dozw && zaczynaSie(buf, 0, dozw.sygnatura)) return dozw.budowa(buf) ? [] : [NIE_UTF8];
+  if (buf.includes(0)) return [NIE_UTF8];
+  try {
+    UTF8.decode(buf);
+  } catch {
+    return [NIE_UTF8];
+  }
+  return [];
+}
 
 // Jeden krok dekodowania ucieczek JSON/JS i URL; powtarzany, aż tekst przestanie się zmieniać.
 const ODKODUJ = /\\u([0-9A-Fa-f]{4})|\\x([0-9A-Fa-f]{2})|%([0-9A-Fa-f]{2})/g;
@@ -40,13 +119,31 @@ export function znajdzSekrety(tekst) {
   return WZORCE.filter((wz) => w.some((t) => wz.re.test(t))).map((wz) => wz.nazwa);
 }
 
-export function czytajBezDowiazan(p) {
-  const fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+// Odczyt bez dowiązań i bez blokowania na FIFO/urządzeniu: O_NONBLOCK, potem fstat musi dać zwykły plik.
+export function czytajBajtyBezDowiazan(p) {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  const fd = fs.openSync(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
   try {
-    return fs.readFileSync(fd, 'latin1');
+    if (!fs.fstatSync(fd).isFile()) throw new Error('pomiarySekrety: to nie jest zwykły plik');
+    return fs.readFileSync(fd);
   } finally {
     fs.closeSync(fd);
   }
+}
+
+export function czytajBezDowiazan(p) {
+  return czytajBajtyBezDowiazan(p).toString('latin1');
+}
+
+// Trafienia dla jednego pliku: rodzaj (archiwum, nie-UTF-8) i wzorce treści; błąd odczytu = NIECZYTELNY.
+export function sprawdzPlik(p) {
+  let buf;
+  try {
+    buf = czytajBajtyBezDowiazan(p);
+  } catch {
+    return [NIECZYTELNY];
+  }
+  return [...rodzajPliku(p, buf), ...znajdzSekrety(buf.toString('latin1'))];
 }
 
 export function skanujKatalog(katalog) {
@@ -64,12 +161,7 @@ export function skanujKatalog(katalog) {
       if (e.isDirectory()) idz(p);
       else if (!e.isFile()) wynik.push({ plik: p, wzorce: [NIECZYTELNY] });
       else {
-        let wzorce;
-        try {
-          wzorce = znajdzSekrety(czytajBezDowiazan(p));
-        } catch {
-          wzorce = [NIECZYTELNY];
-        }
+        const wzorce = sprawdzPlik(p);
         if (wzorce.length) wynik.push({ plik: p, wzorce });
       }
     }
