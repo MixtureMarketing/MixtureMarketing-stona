@@ -80,17 +80,70 @@ export function normalizuj(tekst) {
 
 /**
  * Trafienia: lista `{ plik, flaga }` dla każdego szkicu z wyłączonym przełącznikiem (tylko '1'
- * włącza) i pliku, którego treść pasuje do wzorca. Pusta lista = dist czysty. Pusty dist
- * (zero plików, także binarnych) = wyjątek niezależnie od przełącznika.
+ * włącza) i pliku, którego treść albo ścieżka względna (MIX-3368: także binaria, np. zdjęcie
+ * z public/ pod portfolio/ai-q-plast/) pasuje do wzorca. Plik najwyżej raz na szkic. Pusta lista =
+ * dist czysty. Pusty dist (zero plików, także binarnych) = wyjątek niezależnie od przełącznika.
  */
 export function znajdzSzkice(dir, env) {
-  if (wszystkiePliki(dir).length === 0) throw new Error(`pusty katalog dist (0 plikow): ${dir}`);
+  const pliki = wszystkiePliki(dir);
+  if (pliki.length === 0) throw new Error(`pusty katalog dist (0 plikow): ${dir}`);
   const aktywne = SZKICE.filter((s) => env[s.flaga] !== '1');
   if (aktywne.length === 0) return [];
+  const tekstowe = new Set(plikiTekstowe(dir));
   const trafienia = [];
-  for (const plik of plikiTekstowe(dir)) {
-    const tekst = normalizuj(dekoduj(fs.readFileSync(path.join(dir, plik))));
-    for (const s of aktywne) if (s.wzorzec.test(tekst)) trafienia.push({ plik, flaga: s.flaga });
+  for (const plik of pliki) {
+    const tekst = tekstowe.has(plik)
+      ? normalizuj(dekoduj(fs.readFileSync(path.join(dir, plik))))
+      : '';
+    for (const s of aktywne) {
+      if (s.wzorzec.test(sciezkaPosix(plik)) || s.wzorzec.test(tekst)) {
+        trafienia.push({ plik, flaga: s.flaga });
+      }
+    }
   }
   return trafienia;
+}
+
+const sciezkaPosix = (plik) => plik.split(path.sep).join('/');
+
+/**
+ * MIX-3368: Vite kopiuje public/ do dist w całości, więc zdjęcie szkicu
+ * (public/portfolio/ai-q-plast/terminal-928.webp) trafiało do produkcji. Usuwa z dist każdy plik
+ * szkicu z wyłączonym przełącznikiem, którego ścieżka względna pasuje do wzorca, i katalogi, które
+ * po tym zostały puste. Zwraca posortowaną listę usuniętych plików (ścieżki względne, `/`).
+ */
+export function usunSzkiceZDist(dir, env) {
+  const aktywne = SZKICE.filter((s) => env[s.flaga] !== '1');
+  if (aktywne.length === 0) return [];
+  const usuniete = [];
+  for (const plik of wszystkiePliki(dir)) {
+    if (!aktywne.some((s) => s.wzorzec.test(sciezkaPosix(plik)))) continue;
+    fs.rmSync(path.join(dir, plik));
+    usuniete.push(sciezkaPosix(plik));
+    let d = path.dirname(path.join(dir, plik));
+    while (path.relative(dir, d) !== '' && fs.readdirSync(d).length === 0) {
+      fs.rmdirSync(d);
+      d = path.dirname(d);
+    }
+  }
+  return usuniete.sort();
+}
+
+/**
+ * MIX-3368: wtyczka Vite (vite.config.ts): po zapisaniu buildu usuwa pliki szkiców z outDir.
+ * @param {Record<string, string | undefined>} env
+ * @returns {import('vite').Plugin}
+ */
+export function szkiceDistPlugin(env) {
+  let outDir;
+  return {
+    name: 'szkice-dist',
+    apply: 'build',
+    configResolved(cfg) {
+      outDir = path.resolve(cfg.root, cfg.build.outDir);
+    },
+    closeBundle() {
+      for (const p of usunSzkiceZDist(outDir, env)) console.log(`szkice: usuniety z dist ${p}`);
+    },
+  };
 }

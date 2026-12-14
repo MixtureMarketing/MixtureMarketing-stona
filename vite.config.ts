@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { visualizer } from 'rollup-plugin-visualizer';
 import { checkBuildKey } from './scripts/lib/turnstileKeyGuard.mjs';
+import { szkiceDistPlugin } from './scripts/lib/szkiceDist.mjs';
 
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -33,6 +34,9 @@ export default defineConfig(({ mode, command }) => {
     plugins: [
       react(),
       tailwindcss(), // Tailwind v4 plugin
+      // MIX-3368: public/ idzie do dist w całości; pliki szkiców za wyłączonym przełącznikiem
+      // (public/portfolio/ai-q-plast/) wtyczka usuwa z dist po buildzie (scripts/lib/szkiceDist.mjs).
+      szkiceDistPlugin(env),
       // vite-plugin-svgo usuniety: dzialal tylko na `import x from './x.svg'`
       // w JS, a takich importow nie ma (SVG leza w public/ i ida jako pliki).
       // Obrazy: optymalizowane offline (scripts/convert-images.js -> webp/avif
