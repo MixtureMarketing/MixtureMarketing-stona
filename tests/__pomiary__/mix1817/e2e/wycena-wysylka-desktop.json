@@ -4,12 +4,12 @@
   "trace": "trace-wycena-desktop.json",
   "status": 200,
   "testHeader": "1",
-  "frameMs": 2927,
+  "frameMs": 2084,
   "longTasks": 0,
   "longTasksMs": 0,
   "blockingMs": 0,
   "maxTaskMs": 0,
   "noObserver": false,
-  "heading": "Twój projekt: 30 000 – 60 000 zł netto",
+  "heading": "TWÓJ PROJEKT\n:\n30 000 – 60 000 zł",
   "quotePosts": 1
 }

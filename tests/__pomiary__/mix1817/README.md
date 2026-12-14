@@ -20,3 +20,18 @@ bieg L-SYS `bash scripts/measure-mix1817.sh` przez `ciezki-bieg` (etykieta mix-2
   tego katalogu trafiają kopie oczyszczone `lighthouse-{1,2,3}.json` (`scripts/measure-mix1817-clean.mjs`).
 - Strażnik: `tests/scripts/pomiarySekrety.test.ts` — każdy plik w `tests/__pomiary__/` bez ciasteczka i nagłówków
   Access oraz bez napisu w kształcie JWT.
+
+## MIX-1817 — odbiór całości (14.12 r2, nadpisuje liczby z 3.12)
+
+Pomiar na Preview `https://dev.mixturemarketing-stona.pages.dev` 14.12 ok. 01:47 (kod Preview = `origin/dev` bdd4b41, wgrany 01:21:15;
+dowód: Lighthouse i ślady e2e ładują `index-CU7j3gza.js` i `WycenaCalculator-CEl1k54e.js`, te same nazwy co w logu CI tego wgrania),
+bieg `bash scripts/measure-mix1817.sh` przez `bieg_testow.py` (etykieta mix1817-pomiar-r2, serwer: dane Access tylko tam), rc 0.
+
+- `e2e/` — lejek `wycena` (komputer + telefon): 18 sprawdzeń OK, 0 błędów, 0 ostrzeżeń; POST public-quote 200,
+  `testHeader` 1; `frameMs` 2084 / 2052 ms, `longTasksMs` 0 / 0.
+- `lighthouse.tsv` + oczyszczone `lighthouse-{1,2,3}.json` — wynik 100/100/100, TBT 91/77/19 ms, LCP 959/949/1045 ms.
+- `bundle.jsonl` — `base-*` = 4183c52, `int-*` = bdd4b41 (`scripts/measure-mix1817-bundle.sh`, chmura). Para
+  int-on vs base-on: `total_gzip` 1294366 − 1290616 = +3750 B; `page_load_gzip` 173376 − 173252 = +124 B; najgorsza para int-off vs base-on: `total_gzip` +3758 B,
+  `page_load_gzip` +141 B (próg ≤ 10 kB).
+- Poza repo: ślady `trace-wycena-*.json` i surowe raporty Lighthouse w `/dane/mixture/karta-tmp/p7/` (mix1817/e2e-slady-r2,
+  mix1817-surowe).

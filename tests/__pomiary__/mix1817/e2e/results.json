@@ -92,7 +92,7 @@
       "name": "07 stan wyniku (podziękowanie) wyrenderowany",
       "status": "pass",
       "expected": "[data-testid=calc-result] widoczny; klatka ≤ 3 s; długie zadania ≤ 200 ms łącznie",
-      "actual": "klatka 2927 ms; długie zadania 0 szt., 0 ms (blokujące 0 ms, max 0 ms); „Twój projekt: 30 000 – 60 000 zł netto”"
+      "actual": "klatka 2084 ms; długie zadania 0 szt., 0 ms (blokujące 0 ms, max 0 ms); „TWÓJ PROJEKT\n:\n30 000 – 60 000 zł”"
     },
     {
       "kind": "funnel",
@@ -135,11 +135,9 @@
       "page": "wycena",
       "viewport": "mobile",
       "name": "03 „Poznaj widełki” bez odpowiedzi → walidacja (bez żądania)",
-      "status": "warn",
+      "status": "pass",
       "expected": "błąd + powrót do kroku z pierwszym błędem + fokus",
-      "actual": "komunikat walidacji poza viewportem (top=868) bez przewinięcia; Uzupełnij, żeby poznać widełki: Co ma robić projekt?; adres  | Krok 1 z 4 | fokus: button.group.flex.min-h-12 \"Sklep internetowy\"",
-      "screenshot": "/home/mixture/kod/p7-mix-2554/tests/__pomiary__/mix1817/e2e/shots/0001-F_wycena_mobile_Poznaj_wide_ki_bez_odpowiedzi_walidacja_bez_dania_.png",
-      "url": "https://dev.mixturemarketing-stona.pages.dev/wycena/"
+      "actual": "Uzupełnij, żeby poznać widełki: Co ma robić projekt?; adres  | Krok 1 z 4 | fokus: button.group.flex.min-h-12 \"Sklep internetowy\""
     },
     {
       "kind": "funnel",
@@ -175,7 +173,7 @@
       "name": "07 stan wyniku (podziękowanie) wyrenderowany",
       "status": "pass",
       "expected": "[data-testid=calc-result] widoczny; klatka ≤ 3 s; długie zadania ≤ 200 ms łącznie",
-      "actual": "klatka 2634 ms; długie zadania 0 szt., 0 ms (blokujące 0 ms, max 0 ms); „Twój projekt: 30 000 – 60 000 zł netto”"
+      "actual": "klatka 2052 ms; długie zadania 0 szt., 0 ms (blokujące 0 ms, max 0 ms); „TWÓJ PROJEKT\n:\n30 000 – 60 000 zł”"
     },
     {
       "kind": "funnel",

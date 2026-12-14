@@ -1,8 +1,8 @@
 # E2E CTA + lejki — https://dev.mixturemarketing-stona.pages.dev
 
-Data: 2026-12-03T15:12:30.609Z · Chrome 156 · viewporty: desktop, mobile
+Data: 2026-12-14T00:47:49.776Z · Chrome 156 · viewporty: desktop, mobile
 
-Wyniki: ✓ 17 · ✗ 0 · ! 1
+Wyniki: ✓ 18 · ✗ 0 · ! 0
 
 Bezpieczeństwo: zablokowano 6 żądań (w tym 6 nie-GET), zamockowano 0 POST /api/contact-submit (nie wyszły w sieć).
 
@@ -34,4 +34,3 @@ Bezpieczeństwo: zablokowano 6 żądań (w tym 6 nie-GET), zamockowano 0 POST /a
 
 | status | viewport | strona / lejek | CTA / krok | oczekiwane | faktyczne | zrzut |
 |---|---|---|---|---|---|---|
-| warn | mobile | wycena | 03 „Poznaj widełki” bez odpowiedzi → walidacja (bez żądania) | błąd + powrót do kroku z pierwszym błędem + fokus | komunikat walidacji poza viewportem (top=868) bez przewinięcia; Uzupełnij, żeby poznać widełki: Co ma robić projekt?; adres  \| Krok 1 z 4 \| fokus: button.group.flex.min-h-12 "Sklep internetowy" | shots/0001-F_wycena_mobile_Poznaj_wide_ki_bez_odpowiedzi_walidacja_bez_dania_.png |

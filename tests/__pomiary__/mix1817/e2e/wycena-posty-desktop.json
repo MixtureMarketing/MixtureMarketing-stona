@@ -8,6 +8,21 @@
     },
     {
       "method": "POST",
+      "url": "https://dev.mixturemarketing-stona.pages.dev/api/estimation/public-preview",
+      "verdict": "allow-post"
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.mixturemarketing-stona.pages.dev/api/estimation/public-preview",
+      "verdict": "allow-post"
+    },
+    {
+      "method": "POST",
+      "url": "https://dev.mixturemarketing-stona.pages.dev/api/estimation/public-preview",
+      "verdict": "allow-post"
+    },
+    {
+      "method": "POST",
       "url": "https://dev.mixturemarketing-stona.pages.dev/api/estimation/public-quote",
       "verdict": "allow-post",
       "status": 200,
