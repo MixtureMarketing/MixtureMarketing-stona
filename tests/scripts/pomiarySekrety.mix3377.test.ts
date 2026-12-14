@@ -65,6 +65,10 @@ describe('MIX-3377 uzupełnienie: rodzaj pliku', () => {
     expect(rodzajPliku('d.png', Buffer.concat([SYG_PNG, IHDR, nieznany, IEND]))).toEqual([
       'NIE_UTF8',
     ]);
+    expect(rodzajPliku('ucięty.png', Buffer.concat([SYG_PNG, IHDR, IDAT]))).toEqual(['NIE_UTF8']);
+    const zaDlugi = Buffer.concat([SYG_PNG, IHDR, chunk('IDAT', Buffer.from([1, 2, 3]))]);
+    zaDlugi.writeUInt32BE(1000, SYG_PNG.length + IHDR.length);
+    expect(rodzajPliku('zadlugi.png', zaDlugi)).toEqual(['NIE_UTF8']);
     const tekst = chunk('tEXt', Buffer.from('Comment\0ok'));
     expect(rodzajPliku('e.png', Buffer.concat([SYG_PNG, IHDR, tekst, IDAT, IEND]))).toEqual([]);
   });
