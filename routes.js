@@ -25,6 +25,14 @@ export const cennikRoutes = (flag) => (flag === '1' ? ['/cennik/'] : []);
 export const realizacjaAiqpRoutes = (flag) => (flag === '1' ? ['/portfolio/ai-q-plast/'] : []);
 
 /**
+ * MIX-2787: realizacja PsychON (wpis z repo, nie z Sanity) za przelacznikiem VITE_MM_PORTFOLIO_NP_PSYCHON
+ * (tylko '1'; config/flags.ts). Wylaczony = ani prerenderu, ani wpisu w sitemap.xml (lista jak przed karta).
+ * @param {unknown} flag wartosc zmiennej srodowiska
+ * @returns {string[]}
+ */
+export const portfolioPsychonRoutes = (flag) => (flag === '1' ? ['/portfolio/psychon/'] : []);
+
+/**
  * MIX-1856: dwa artykuly sprzedazowe o SEO za przelacznikiem VITE_MM_ARTYKULY_SPRZEDAZ (tylko '1'
  * wlacza; config/flags.ts). Wylaczony = ani prerenderu, ani wpisow w sitemap.xml.
  * @param {unknown} flag wartosc zmiennej srodowiska
@@ -113,6 +121,7 @@ export const routes = [
   // Portfolio
   '/portfolio/',
   ...realizacjaAiqpRoutes(globalThis.process?.env?.VITE_MM_REALIZACJA_AIQP),
+  ...portfolioPsychonRoutes(globalThis.process?.env?.VITE_MM_PORTFOLIO_NP_PSYCHON),
 
   // Hub branż (lista z Sanity; same strony /branza/<slug>/ dokłada generator z CMS)
   '/branza/',

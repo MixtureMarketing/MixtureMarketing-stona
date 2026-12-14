@@ -53,6 +53,13 @@ export default defineConfig(({ mode, command }) => {
     build: {
       emptyOutDir: true,
       rollupOptions: {
+        // MIX-2787: realizacje z repo (data/realizacje/*.ts) to same dane bez efektów ubocznych.
+        // Bez tej deklaracji Rollup zostawiał treść szkicu AI Q-PLAST w bundlu produkcji, choć
+        // przełącznik był wyłączony (wywołania pomocników na górze modułu liczył jako efekty).
+        // Strażnik: scripts/check-szkice-dist.mjs w `npm run build`.
+        treeshake: {
+          moduleSideEffects: (id: string) => !/[\\/]data[\\/]realizacje[\\/]/.test(id),
+        },
         output: {
           // Bezpieczne manualChunks: tylko biblioteki ladowane EAGERLY przez
           // 100% stron (react/router/helmet). Vite juz aktywnie splituje

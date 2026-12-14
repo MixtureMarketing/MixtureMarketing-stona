@@ -31,6 +31,8 @@ const SHARED_SHELLS = ['components/articles/ArticleShell.tsx'];
  */
 export const EXTRA_ROUTE_SOURCES = {
   '/portfolio/ai-q-plast/': 'data/realizacje/aiQPlast.ts',
+  // MIX-2787: realizacja PsychON (za VITE_MM_PORTFOLIO_NP_PSYCHON).
+  '/portfolio/psychon/': 'data/realizacje/psychon.ts',
 };
 
 const EXTS = ['.tsx', '.ts', '.jsx', '.js', '/index.tsx', '/index.ts'];

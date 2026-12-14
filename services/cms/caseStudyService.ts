@@ -1,15 +1,34 @@
 import { SanityTeamMember, SanityCaseStudy } from '@/types';
 import { SanityImage } from '@/types/sanity';
 import { fetchWithCache, CmsUnavailableError } from './client';
-import { isRealizacjaAiqpEnabled } from '@/config/flags';
+import { isPortfolioNpPsychonEnabled, isRealizacjaAiqpEnabled } from '@/config/flags';
 import { AIQP_CASE_STUDY } from '@/data/realizacje/aiQPlast';
+import {
+  NIEPODZIELNI_KARTA,
+  NIEPODZIELNI_SLUG,
+  PSYCHON_CASE_STUDY,
+} from '@/data/realizacje/psychon';
 
 /**
- * MIX-1275: realizacje z repo (nie z Sanity), dziś tylko AI Q-PLAST za VITE_MM_REALIZACJA_AIQP.
- * Wyłączony przełącznik = pusta lista, więc listy i strony realizacji są takie jak z CMS.
+ * Realizacje z repo (nie z Sanity): AI Q-PLAST za VITE_MM_REALIZACJA_AIQP (MIX-1275) i PsychON
+ * za VITE_MM_PORTFOLIO_NP_PSYCHON (MIX-2787). Wyłączone przełączniki = pusta lista, więc listy
+ * i strony realizacji są takie jak z CMS.
  */
 export const repoCaseStudies = (): SanityCaseStudy[] =>
-  (isRealizacjaAiqpEnabled() ? [AIQP_CASE_STUDY] : []).map(gateClientConsent);
+  [
+    ...(isRealizacjaAiqpEnabled() ? [AIQP_CASE_STUDY] : []),
+    ...(isPortfolioNpPsychonEnabled() ? [PSYCHON_CASE_STUDY] : []),
+  ].map(gateClientConsent);
+
+/**
+ * MIX-2787: poprawka z repo dla dokumentu z CMS: karta Fundacji Niepodzielni dostaje tytuł i opis
+ * obejmujące cały zakres prac (NIEPODZIELNI_KARTA). Reszta dokumentu (treść, zdjęcia, nazwa
+ * klienta po bramce zgody) zostaje z CMS. Wyłączony przełącznik albo inny slug = ten sam obiekt.
+ */
+export const withRepoOverride = <T extends SanityCaseStudy | null | undefined>(p: T): T =>
+  isPortfolioNpPsychonEnabled() && p?.slug === NIEPODZIELNI_SLUG
+    ? ({ ...p, ...NIEPODZIELNI_KARTA } as T)
+    : p;
 
 /**
  * MIX-2398: jedna bramka zgody dla wszystkich realizacji. Ta sama reguła co projekcja GROQ
@@ -23,15 +42,17 @@ export const gateClientConsent = (p: SanityCaseStudy): SanityCaseStudy =>
 /**
  * Lista z CMS plus realizacje z repo na początku (najnowsze). Wpis z CMS o tym samym slugu
  * wypada, bo strona realizacji (`getCaseStudyBySlug`) też pokazuje wersję z repo.
+ * MIX-2787: przy VITE_MM_PORTFOLIO_NP_PSYCHON wpisy z CMS przechodzą przez `withRepoOverride`.
  */
 export const withRepoCaseStudies = (
   rows: SanityCaseStudy[],
   category?: string,
 ): SanityCaseStudy[] => {
   const extra = repoCaseStudies().filter((p) => !category || p.category === category);
-  if (extra.length === 0) return rows;
+  const base = isPortfolioNpPsychonEnabled() ? rows.map(withRepoOverride) : rows;
+  if (extra.length === 0) return base;
   const slugs = new Set(extra.map((p) => p.slug));
-  return [...extra, ...rows.filter((p) => !slugs.has(p?.slug))];
+  return [...extra, ...base.filter((p) => !slugs.has(p?.slug))];
 };
 
 /** Limit oczekiwania na listę realizacji; po nim traktujemy pobranie jak błąd. */
@@ -113,7 +134,7 @@ export const caseStudyService = {
           linkedin
         }
       }`;
-      return await fetchWithCache(query, { slug });
+      return withRepoOverride(await fetchWithCache<SanityCaseStudy | null>(query, { slug }));
     } catch (error) {
       console.warn(`Sanity fetch error (getCaseStudyBySlug: ${slug}):`, error);
       // Błąd pobrania ≠ brak dokumentu — patrz CmsUnavailableError.

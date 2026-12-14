@@ -132,3 +132,14 @@ export const isAudytNaZywoEnabled = (): boolean => import.meta.env.VITE_MM_AUDYT
  * serwer ma osobny przełącznik `AUDIT_PLACES` (bez niego endpoint = 404).
  */
 export const isAudytPlacesEnabled = (): boolean => import.meta.env.VITE_MM_AUDYT_PLACES === '1';
+
+/**
+ * Portfolio MIX-2787 (polecenie Jakuba 4.12): nowy tytuł i opis karty Fundacji Niepodzielni (cały
+ * zakres prac, nie „platforma rezerwacji wizyt”) i realizacja PsychON z repo
+ * (`data/realizacje/psychon.ts`, strona /portfolio/psychon/ w prerenderze i sitemap.xml). Tekst do
+ * akceptacji: docs/tresci/MIX-2787.md. Wyłączony (domyślnie) = lista portfolio, strony realizacji
+ * i sitemap bez zmian. Preview buduje się z `VITE_MM_PORTFOLIO_NP_PSYCHON=1` (ci.yml); produkcja
+ * i PR puste do `TAK <SHA>`.
+ */
+export const isPortfolioNpPsychonEnabled = (): boolean =>
+  import.meta.env.VITE_MM_PORTFOLIO_NP_PSYCHON === '1';
