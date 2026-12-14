@@ -36,13 +36,18 @@ describe('ścieżka szkicu: formy ataku (K1)', () => {
     expect(fs.existsSync(path.join(dir, 'portfolio'))).toBe(false);
   });
 
-  it('K1: plik za dowiązaniem do katalogu usunięty, dowiązanie i inne pliki zostają', () => {
-    zapisz('zrodlo/ai-q-plast/t.webp');
-    zapisz('zrodlo/inne.webp');
-    fs.symlinkSync(path.join(dir, 'zrodlo'), path.join(dir, 'neutralny'));
-    expect(znajdzSzkice(dir, {}).map((t) => t.plik)).toHaveLength(1);
-    expect(usunSzkiceZDist(dir, {})).toHaveLength(1);
-    expect(fs.readdirSync(path.join(dir, 'zrodlo'))).toEqual(['inne.webp']);
-    expect(fs.lstatSync(path.join(dir, 'neutralny')).isSymbolicLink()).toBe(true);
+  it('K1: plik za dowiązaniem do katalogu usunięty, dowiązanie zostaje (bez wyjątku)', () => {
+    const zew = fs.mkdtempSync(path.join(os.tmpdir(), 'szkice-zew-'));
+    try {
+      fs.mkdirSync(path.join(zew, 'ai-q-plast'));
+      fs.writeFileSync(path.join(zew, 'ai-q-plast/t.webp'), 'x');
+      fs.symlinkSync(zew, path.join(dir, 'neutralny'));
+      expect(znajdzSzkice(dir, {}).map((t) => t.plik)).toEqual(['neutralny/ai-q-plast/t.webp']);
+      expect(usunSzkiceZDist(dir, {})).toEqual(['neutralny/ai-q-plast/t.webp']);
+      expect(fs.lstatSync(path.join(dir, 'neutralny')).isSymbolicLink()).toBe(true);
+      expect(fs.readdirSync(zew)).toEqual([]);
+    } finally {
+      fs.rmSync(zew, { recursive: true, force: true });
+    }
   });
 });
