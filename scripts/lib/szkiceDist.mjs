@@ -96,7 +96,7 @@ export function znajdzSzkice(dir, env) {
       ? normalizuj(dekoduj(fs.readFileSync(path.join(dir, plik))))
       : '';
     for (const s of aktywne) {
-      if (s.wzorzec.test(sciezkaPosix(plik)) || s.wzorzec.test(tekst)) {
+      if (s.wzorzec.test(sciezkaDoWzorca(plik)) || s.wzorzec.test(tekst)) {
         trafienia.push({ plik, flaga: s.flaga });
       }
     }
@@ -105,6 +105,8 @@ export function znajdzSzkice(dir, env) {
 }
 
 const sciezkaPosix = (plik) => plik.split(path.sep).join('/');
+// Ścieżka przed wzorcem jak treść: %XX, encje, NFKC (formy ataku MIX-3368: pełna szerokość, %2D).
+const sciezkaDoWzorca = (plik) => normalizuj(sciezkaPosix(plik));
 
 /**
  * MIX-3368: Vite kopiuje public/ do dist w całości, więc zdjęcie szkicu
@@ -117,11 +119,13 @@ export function usunSzkiceZDist(dir, env) {
   if (aktywne.length === 0) return [];
   const usuniete = [];
   for (const plik of wszystkiePliki(dir)) {
-    if (!aktywne.some((s) => s.wzorzec.test(sciezkaPosix(plik)))) continue;
+    if (!aktywne.some((s) => s.wzorzec.test(sciezkaDoWzorca(plik)))) continue;
     fs.rmSync(path.join(dir, plik));
     usuniete.push(sciezkaPosix(plik));
+    // Puste katalogi w górę do dist; dowiązanie (pliki zebrane za nim) zostaje nietknięte.
     let d = path.dirname(path.join(dir, plik));
-    while (path.relative(dir, d) !== '' && fs.readdirSync(d).length === 0) {
+    while (path.relative(dir, d) !== '' && !fs.lstatSync(d).isSymbolicLink()) {
+      if (fs.readdirSync(d).length > 0) break;
       fs.rmdirSync(d);
       d = path.dirname(d);
     }
