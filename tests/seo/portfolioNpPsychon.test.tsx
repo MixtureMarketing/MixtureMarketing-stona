@@ -232,7 +232,9 @@ describe('lista portfolio (PortfolioGrid)', () => {
       `a[href="${PSYCHON_PATH}"], a[href="/portfolio/${PSYCHON_SLUG}"]`,
     );
     expect(a).not.toBeNull();
-    expect(container.querySelector('img')?.getAttribute('src')).toBe(PSYCHON_IMAGE_SRC);
+    expect(container.querySelector('img')?.getAttribute('src')?.split('?')[0]).toBe(
+      PSYCHON_IMAGE_SRC,
+    );
   });
 });
 

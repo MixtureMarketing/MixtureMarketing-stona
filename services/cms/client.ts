@@ -50,10 +50,30 @@ export const client: SanityClient = isCmsConfigured
 const builder = imageUrlBuilder(client);
 type UrlBuilder = ReturnType<typeof builder.image>;
 
-/** Atrapa łańcucha buildera: każda metoda zwraca ją samą, `url()` daje ścieżkę lokalną. */
-const localBuilder = (src: string): UrlBuilder => {
+type LocalCrop = { w?: number; h?: number; fit?: string };
+
+/**
+ * Atrapa łańcucha buildera dla zdjęcia z repo: `url()` daje ścieżkę lokalną.
+ * MIX-3373: przy width+height (kadr karty i hero) ścieżka dostaje `?w=&h=&fit=` jak adres z Sanity,
+ * bo bramka 16:9 (scripts/lib/proportions.mjs, `cropBox`) czyta kadr z adresu. Serwer plików
+ * statycznych ignoruje zapytanie, a kadr na ekranie robi `object-cover`. Sama szerokość (galeria)
+ * = sama ścieżka. Pozostałe metody (auto, quality…) nic nie zmieniają.
+ */
+const localBuilder = (src: string, crop: LocalCrop = {}): UrlBuilder => {
+  const url = () => {
+    if (!crop.w || !crop.h) return src;
+    const q = new URLSearchParams({ w: String(crop.w), h: String(crop.h) });
+    if (crop.fit) q.set('fit', crop.fit);
+    return `${src}?${q}`;
+  };
   const chain: UrlBuilder = new Proxy({} as UrlBuilder, {
-    get: (_t, prop) => (prop === 'url' || prop === 'toString' ? () => src : () => chain),
+    get: (_t, prop) => {
+      if (prop === 'url' || prop === 'toString') return url;
+      if (prop === 'width') return (v: number) => localBuilder(src, { ...crop, w: v });
+      if (prop === 'height') return (v: number) => localBuilder(src, { ...crop, h: v });
+      if (prop === 'fit') return (v: string) => localBuilder(src, { ...crop, fit: v });
+      return () => chain;
+    },
   });
   return chain;
 };

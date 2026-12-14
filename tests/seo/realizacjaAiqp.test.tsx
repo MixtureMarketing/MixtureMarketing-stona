@@ -154,11 +154,12 @@ describe('caseStudyService: lista i strona realizacji', () => {
 });
 
 describe('urlFor: zdjęcie z repo (localImage)', () => {
-  it('ścieżka lokalna niezależnie od łańcucha width/height/fit/auto', () => {
+  it('ścieżka lokalna; przy width+height kadr w zapytaniu (MIX-3373), auto bez wpływu', () => {
     const img = localImage(AIQP_IMAGE_SRC);
     expect(urlFor(img).width(1600).height(900).fit('crop').auto('format').url()).toBe(
-      AIQP_IMAGE_SRC,
+      `${AIQP_IMAGE_SRC}?w=1600&h=900&fit=crop`,
     );
+    expect(urlFor(img).width(1920).auto('format').url()).toBe(AIQP_IMAGE_SRC);
     expect(localImageSrc(img)).toBe(AIQP_IMAGE_SRC);
   });
   it.each([
@@ -272,7 +273,7 @@ describe('strona realizacji (szablon CaseStudyTemplate)', () => {
     const h1 = await screen.findByRole('heading', { level: 1 });
     expect(h1.textContent).toBe(AIQP_CASE_STUDY.title);
     const hero = container.querySelector('img[fetchpriority="high"]');
-    expect(hero?.getAttribute('src')).toBe(AIQP_IMAGE_SRC);
+    expect(hero?.getAttribute('src')).toBe(`${AIQP_IMAGE_SRC}?w=1600&h=900&fit=crop`);
     expect(hero?.getAttribute('width')).toBe('1600');
     expect(hero?.getAttribute('height')).toBe('900');
     const hrefs = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'));
@@ -309,7 +310,7 @@ describe('lista portfolio (PortfolioGrid)', () => {
     );
     const a = container.querySelector(`a[href="${AIQP_PATH}"], a[href="/portfolio/${AIQP_SLUG}"]`);
     expect(a).not.toBeNull();
-    expect(container.querySelector('img')?.getAttribute('src')).toBe(AIQP_IMAGE_SRC);
+    expect(container.querySelector('img')?.getAttribute('src')?.split('?')[0]).toBe(AIQP_IMAGE_SRC);
   });
 });
 
