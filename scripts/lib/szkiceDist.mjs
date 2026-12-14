@@ -132,7 +132,9 @@ export function usunSzkiceZDist(dir, env) {
 /**
  * MIX-3368: wtyczka Vite (vite.config.ts): po zapisaniu buildu usuwa pliki szkiców z outDir.
  * @param {Record<string, string | undefined>} env
- * @returns {import('vite').Plugin}
+ * @returns {{ name: string, apply: 'build',
+ *   configResolved(cfg: { root: string, build: { outDir: string } }): void,
+ *   closeBundle(): void }}
  */
 export function szkiceDistPlugin(env) {
   let outDir;
