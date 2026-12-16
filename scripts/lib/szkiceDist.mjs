@@ -4,6 +4,11 @@
 // media), także .svg, .webmanifest, .cjs, pliki bez rozszerzenia i nieznane; tekst normalizujemy
 // (UTF-16, NUL, ucieczki JS/URL, encje HTML, NFKC) i szukamy nazwy z dowolnym separatorem
 // (`q[\W_]{0,3}plast`); pusty dist (zero plików) = błąd (fail-closed).
+// MIX-3376: znaki niewidoczne (Cf: miękki łącznik, ZWSP, łącznik słów; `&shy;`, `<wbr>`) usuwane
+// także WEWNĄTRZ słowa; encje i ucieczki dekodowane w pętli (`&amp;#45;`); osobne warianty tekstu
+// z rozkodowanymi ucieczkami CSS (`\2d `, `\51 `) i ze sklejonymi literałami JS (`"Q"+"-PLAST"`);
+// granica słowa przed `q`/`proto`, po nazwie nie `plastik`/`plastyk`/`plastic` (bez fałszywych
+// alarmów na `FAQ: plastik`, `?q=plastik`, `protoplasta`).
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -11,7 +16,11 @@ import path from 'node:path';
 export const SZKICE = Object.freeze([
   Object.freeze({
     flaga: 'VITE_MM_REALIZACJA_AIQP',
-    wzorzec: /q[\W_]{0,3}plast|proto[\W_]{0,3}plast|repo[\W_]{0,3}mix[\W_]{0,3}1275/i,
+    // `ai` + q (identyfikator `aiQPlast`) albo samodzielne q (nie `FAQ`, `Iraq`, `faq_`); po `plast`
+    // nie `ik`/`yk`/`ic`/`yc`/`yz` (plastik, plastyka, plastics, plastyczny). Proto-Plast: z
+    // separatorem albo łącznie jako całe słowo (nie `protoplasta`, `protoplasty`).
+    wzorzec:
+      /(?:ai[\W_]{0,3}q|(?<![\p{L}\p{N}])q)[\W_]{0,3}plast(?![iy][kcz])|(?<![\p{L}\p{N}])proto(?:[\W_]{1,3}plast|plast(?![\p{L}\p{N}]))|repo[\W_]{0,3}mix[\W_]{0,3}1275/iu,
   }),
 ]);
 
@@ -62,26 +71,60 @@ export function dekoduj(buf) {
   return tekst.replace(/\0/g, '');
 }
 
-/**
- * Normalizacja przed wzorcem: ucieczki JS (\uXXXX, \u{X}, \xXX), URL (%XX), encje HTML numeryczne
- * (dekodowane) i nazwane (zamieniane na spację), NFKC (pełna szerokość → ASCII).
- */
-export function normalizuj(tekst) {
-  return tekst
+/** Encje nazwane bez szerokości (usuwane); pozostałe encje nazwane zamieniane na spację. */
+const ENCJE_ZEROWE = new Set(['shy', 'zerowidthspace', 'zwsp', 'zwnj', 'zwj', 'nobreak', 'wbr']);
+
+/** Jedna runda: ucieczki JS (\uXXXX, \u{X}, \xXX), URL (%XX), encje numeryczne, `&amp;` → `&`. */
+const rundaDekodowania = (t) =>
+  t
     .replace(/\\u\{([0-9a-f]{1,6})\}/gi, (_, h) => znak(parseInt(h, 16)))
     .replace(/\\u([0-9a-f]{4})/gi, (_, h) => znak(parseInt(h, 16)))
     .replace(/\\x([0-9a-f]{2})/gi, (_, h) => znak(parseInt(h, 16)))
     .replace(/%([0-9a-f]{2})/gi, (_, h) => znak(parseInt(h, 16)))
     .replace(/&#x([0-9a-f]{1,6});?/gi, (_, h) => znak(parseInt(h, 16)))
     .replace(/&#([0-9]{1,7});?/g, (_, d) => znak(parseInt(d, 10)))
-    .replace(/&[a-z][a-z0-9]*;/gi, ' ')
-    .normalize('NFKC');
+    .replace(/&amp;/gi, '&');
+
+/**
+ * Normalizacja przed wzorcem: dekodowanie w pętli (do 4 rund: podwójne kodowanie `&amp;#45;`,
+ * `%252D`), encje nazwane (bez szerokości → nic, reszta → spacja), `<wbr>` → nic, NFKC (pełna
+ * szerokość → ASCII), na końcu usunięcie znaków formatu Cf (miękki łącznik, ZWSP, łącznik słów, BOM).
+ */
+export function normalizuj(tekst) {
+  let t = tekst;
+  for (let i = 0; i < 4; i++) {
+    const nast = rundaDekodowania(t);
+    if (nast === t) break;
+    t = nast;
+  }
+  return t
+    .replace(/&([a-z][a-z0-9]*);/gi, (_, n) => (ENCJE_ZEROWE.has(n.toLowerCase()) ? '' : ' '))
+    .replace(/<wbr\s*\/?>/gi, '')
+    .normalize('NFKC')
+    .replace(/\p{Cf}/gu, '');
+}
+
+/** Ucieczki CSS: `\` + 1-6 cyfr szesnastkowych + opcjonalnie jeden biały znak (`\2d `, `\51 `). */
+export const dekodujCss = (t) =>
+  t.replace(/\\([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?/gi, (_, h) => znak(parseInt(h, 16)));
+
+/** Sklejanie literałów JS: `"Q"+"-PLAST"`, `'Q-' + 'PLAST'`, `` `Q-PL`+`AST` `` → jeden literał. */
+export const sklejLiteraly = (t) => t.replace(/["'`]\s*\+\s*["'`]/g, '');
+
+/**
+ * Warianty tekstu (trafienie, gdy pasuje KTÓRYKOLWIEK): sam tekst, z rozkodowanymi ucieczkami CSS,
+ * ze sklejonymi literałami i z obiema zmianami; każdy znormalizowany. Osobne warianty, bo dekodowanie
+ * CSS w kodzie JS (np. `\b`, `\d` w wyrażeniach regularnych) mogłoby zasłonić nazwę.
+ */
+export function warianty(tekst) {
+  const css = dekodujCss(tekst);
+  return [...new Set([tekst, css, sklejLiteraly(tekst), sklejLiteraly(css)].map(normalizuj))];
 }
 
 /**
  * Trafienia: lista `{ plik, flaga }` dla każdego szkicu z wyłączonym przełącznikiem (tylko '1'
- * włącza) i pliku, którego treść pasuje do wzorca. Pusta lista = dist czysty. Pusty dist
- * (zero plików, także binarnych) = wyjątek niezależnie od przełącznika.
+ * włącza) i pliku, którego treść (w którymkolwiek wariancie) pasuje do wzorca. Pusta lista = dist
+ * czysty. Pusty dist (zero plików, także binarnych) = wyjątek niezależnie od przełącznika.
  */
 export function znajdzSzkice(dir, env) {
   if (wszystkiePliki(dir).length === 0) throw new Error(`pusty katalog dist (0 plikow): ${dir}`);
@@ -89,8 +132,9 @@ export function znajdzSzkice(dir, env) {
   if (aktywne.length === 0) return [];
   const trafienia = [];
   for (const plik of plikiTekstowe(dir)) {
-    const tekst = normalizuj(dekoduj(fs.readFileSync(path.join(dir, plik))));
-    for (const s of aktywne) if (s.wzorzec.test(tekst)) trafienia.push({ plik, flaga: s.flaga });
+    const teksty = warianty(dekoduj(fs.readFileSync(path.join(dir, plik))));
+    for (const s of aktywne)
+      if (teksty.some((t) => s.wzorzec.test(t))) trafienia.push({ plik, flaga: s.flaga });
   }
   return trafienia;
 }
