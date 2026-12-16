@@ -96,3 +96,21 @@ describe('K3: urlFor dla zdjęcia lokalnego', () => {
     expect(urlFor(localImage('/x/y.webp')).width(1920).url()).toBe('/x/y.webp');
   });
 });
+
+// MIX-3375: testy na 2 mutanty, które przeżyły w weryfikacji MIX-3373 (V2 i V4 w werdykcie).
+describe('MIX-3375: localBuilder — kolejność wywołań i toString', () => {
+  it('V2: height przed width zachowuje oba wymiary (w=800, h=450)', () => {
+    const url = urlFor(localImage('/x/y.webp')).height(450).width(800).fit('crop').url();
+    const q = new URL(url, 'http://x').searchParams;
+    expect(q.get('w')).toBe('800');
+    expect(q.get('h')).toBe('450');
+    expect(q.get('fit')).toBe('crop');
+  });
+
+  // Jawne toString(): String(b) i `${b}` idą przez Symbol.toPrimitive, którego Proxy nie obsługuje.
+  it('V4: toString() buildera daje ten sam adres co url()', () => {
+    const b = urlFor(localImage('/x/y.webp')).width(800).height(450).fit('crop');
+    expect(b.toString()).toBe('/x/y.webp?w=800&h=450&fit=crop');
+    expect(b.toString()).toBe(b.url());
+  });
+});
