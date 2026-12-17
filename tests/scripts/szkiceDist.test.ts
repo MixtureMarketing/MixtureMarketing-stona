@@ -63,7 +63,7 @@ describe('znajdzSzkice', () => {
   });
 
   it('pliki binarne (zdjęcia, fonty) nie są czytane', () => {
-    zapisz('portfolio/ai-q-plast/terminal-928.webp', Buffer.from('AI Q-PLAST'));
+    zapisz('assets/foto.webp', Buffer.from('AI Q-PLAST'));
     expect(plikiTekstowe(dir)).toEqual(['assets/app-1.js', 'index.html']);
     expect(znajdzSzkice(dir, {})).toEqual([]);
   });
