@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import { rodzajPliku, skanujKatalog, znajdzSekrety } from '../../scripts/lib/pomiarySekrety.mjs';
@@ -71,6 +72,20 @@ describe('MIX-3377 uzupełnienie: rodzaj pliku', () => {
     expect(rodzajPliku('zadlugi.png', zaDlugi)).toEqual(['NIE_UTF8']);
     const tekst = chunk('tEXt', Buffer.from('Comment\0ok'));
     expect(rodzajPliku('e.png', Buffer.concat([SYG_PNG, IHDR, tekst, IDAT, IEND]))).toEqual([]);
+  });
+
+  it('budowa PNG: iTXt i iCCP (skompresowana treść) poza listą chunków (W17, W18)', () => {
+    const ciastko = zlib.deflateSync(Buffer.from('Cookie: CF_AppSession=abc123def456'));
+    expect(znajdzSekrety(ciastko.toString('latin1'))).toEqual([]);
+    const naglowekITXt = Buffer.from([...Buffer.from('Comment'), 0, 1, 0, 0x70, 0x6c, 0, 0]);
+    const iTXt = chunk('iTXt', Buffer.concat([naglowekITXt, ciastko]));
+    expect(rodzajPliku('f.png', Buffer.concat([SYG_PNG, IHDR, iTXt, IDAT, IEND]))).toEqual([
+      'NIE_UTF8',
+    ]);
+    const iCCP = chunk('iCCP', Buffer.concat([Buffer.from([0x49, 0x43, 0x43, 0, 0]), ciastko]));
+    expect(rodzajPliku('g.png', Buffer.concat([SYG_PNG, IHDR, iCCP, IDAT, IEND]))).toEqual([
+      'NIE_UTF8',
+    ]);
   });
 });
 
