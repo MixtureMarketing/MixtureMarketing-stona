@@ -73,7 +73,7 @@ const TTL_OCENY_W_KV_S = 90 * 86400;
 export type Fabryki = Partial<
   Record<
     NazwaModulu,
-    (env: SrodowiskoAsystenta) => Narzedzie<any, unknown> | Promise<Narzedzie<any, unknown>>
+    (env: SrodowiskoAsystenta) => Narzedzie<unknown, unknown> | Promise<Narzedzie<unknown, unknown>>
   >
 >;
 
@@ -83,7 +83,7 @@ export const FABRYKI: Fabryki = {
     return {
       definicja: szukaj.definicja,
       waliduj: (a) => JSON.stringify(a),
-      wykonaj: async (json: string) => ({ dlaModelu: await szukaj.wykonaj(json) }),
+      wykonaj: async (json) => ({ dlaModelu: await szukaj.wykonaj(String(json)) }),
     };
   },
   policz_widelki: (env) => utworzPoliczWidelki({ db: env.DB }),
