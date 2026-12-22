@@ -109,14 +109,45 @@ describe('przycisk czatu a dół ekranu', () => {
   });
 
   it('bez miejsca przycisk się chowa; po zmianie rozmiaru okna wraca', async () => {
-    wysokosci.baner = 497; // 497 + 8 + 56 + 80 = 641 > 640
-    baner();
+    // Sam pasek: przy banerze wcześniej działa ostrzejszy próg okna (MIX-3842 K1).
+    wysokosci.pasek = 497; // 497 + 8 + 56 + 80 = 641 > 640
+    pasek();
+    document.body.dataset.stickyMobileBar = 'true';
     czat = uruchomCzat();
     expect(widok()).toBe('hidden');
     vi.stubGlobal('innerHeight', 641);
     window.dispatchEvent(new Event('resize'));
     await vi.waitFor(() => expect(widok()).toBe('visible'));
     expect(dol()).toBe('505px');
+  });
+
+  it.each([
+    [392, 'visible'],
+    [393, 'hidden'],
+    [497, 'hidden'],
+  ])('baner %i px na ekranie 640: przycisk %s, tak jak okno', (wysokosc, oczekiwane) => {
+    wysokosci.baner = wysokosc;
+    baner();
+    czat = uruchomCzat();
+    expect([widok(), kontener().style.getPropertyValue('--mm-czat-okno-widok')]).toEqual([
+      oczekiwane,
+      oczekiwane,
+    ]);
+  });
+
+  it('przycisk schowany przez baner wraca po jego zamknięciu albo powiększeniu ekranu', async () => {
+    wysokosci.baner = 500;
+    const b = baner();
+    czat = uruchomCzat();
+    expect(widok()).toBe('hidden');
+    vi.stubGlobal('innerHeight', 748);
+    window.dispatchEvent(new Event('resize'));
+    await vi.waitFor(() => expect(widok()).toBe('visible'));
+    vi.stubGlobal('innerHeight', 640);
+    window.dispatchEvent(new Event('resize'));
+    await vi.waitFor(() => expect(widok()).toBe('hidden'));
+    b.remove();
+    await vi.waitFor(() => expect([widok(), dol()]).toEqual(['visible', '16px']));
   });
 
   it('po zniszcz() nie mierzy dalej; kontener bez widżetu to pusta funkcja', async () => {

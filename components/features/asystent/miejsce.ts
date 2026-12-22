@@ -1,7 +1,8 @@
 // MIX-3274: czat nie zasłania banera zgód, dolnego paska ani menu na telefonie. Rdzeń ma stały styl
 // (16 px od dołu), więc dokładamy reguły do otwartego Shadow DOM i podajemy wartości zmiennymi CSS.
 // Przycisk staje nad banerem albo paskiem; otwarte okno kończy się nad banerem (MIX-3842), a gdy nie ma
-// na to miejsca, chowa się do zamknięcia banera. Przy otwartym menu chowa się całość. Rozmowa zostaje.
+// na to miejsca, chowa się razem z przyciskiem do zamknięcia banera. Przy otwartym menu chowa się całość.
+// Rozmowa zostaje.
 const BANER = '[role="region"][aria-label="Baner plików cookies"]';
 const PASEK = '[data-sticky-bar-panel]';
 const OTWARTE_MENU = '#mobile-menu[aria-hidden="false"]';
@@ -45,10 +46,11 @@ export function pilnujMiejsca(kontener: HTMLElement): () => void {
     const dol = zajete > 0 ? zajete + 8 : 16;
     const miesciSie = zajete === 0 || dol + WYSOKOSC_PRZYCISKU + NAGLOWEK <= window.innerHeight;
     kontener.style.setProperty('--mm-czat-dol', `${miesciSie ? dol : 16}px`);
-    kontener.style.setProperty('--mm-czat-widok', miesciSie && !menu ? 'visible' : 'hidden');
-
     const oknoMax = window.innerHeight - baner - 8;
     const oknoMiesciSie = baner === 0 || oknoMax >= NAJMNIEJSZE_OKNO;
+    // Bez miejsca na okno nie ma też przycisku: stuknięcie nic by nie otworzyło.
+    const przycisk = miesciSie && oknoMiesciSie && !menu;
+    kontener.style.setProperty('--mm-czat-widok', przycisk ? 'visible' : 'hidden');
     kontener.style.setProperty(
       '--mm-czat-okno-widok',
       oknoMiesciSie && !menu ? 'visible' : 'hidden',
