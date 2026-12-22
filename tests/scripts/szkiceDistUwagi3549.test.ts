@@ -280,3 +280,36 @@ describe('K2: dowiązania', () => {
     expect(jestDowiazaniem('portfolio/neutralny')).toBe(true);
   });
 });
+
+describe('K1: outDir wtyczki z samymi plikami szkicu', () => {
+  it.each([
+    ['jeden szkic w korzeniu outDir', ['ai-q-plast.webp']],
+    [
+      'szkice w korzeniu i w podkatalogu',
+      ['ai-q-plast.webp', 'portfolio/ai-q-plast/terminal-1856.webp', FOTO],
+    ],
+  ])('K1: %s: wszystkie znikają, bez wyjątku, outDir zostaje pusty', (_opis, szkice) => {
+    const root = path.join(tmp, 'projekt');
+    const cel = path.join(root, 'wynik');
+    for (const rel of szkice) zapisz(rel, BAJTY, cel);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const w = szkiceDistPlugin({});
+    w.configResolved({ root, build: { outDir: 'wynik' } });
+    expect(() => w.closeBundle()).not.toThrow();
+    expect(log.mock.calls).toEqual(szkice.map((rel) => [`szkice: usuniety z dist ${rel}`]));
+    expect(fs.readdirSync(cel)).toEqual([]);
+  });
+});
+
+// Zapis dzisiejszego zachowania, nie ochrona: wzorzec nie zna liter cyrylicy podobnych do łacińskich.
+describe('K2: litery cyrylicy w ścieżce', () => {
+  it.each([
+    ['U+0430 zamiast a w "plast"', 'portfolio/ai-q-plаst/x.webp'],
+    ['U+051B zamiast q', 'portfolio/ai-ԛ-plast/x.webp'],
+  ])('K2: ryzyko przyjęte (MIX-2883): %s = brak trafienia, plik zostaje w dist', (_opis, rel) => {
+    zapisz(rel);
+    expect(znajdzSzkice(dir, {})).toEqual([]);
+    expect(usunSzkiceZDist(dir, {})).toEqual([]);
+    expect(istnieje(rel)).toBe(true);
+  });
+});
