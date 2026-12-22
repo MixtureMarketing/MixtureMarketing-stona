@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import CookieBanner from '@/components/features/CookieBanner';
+import MobileMenu from '@/components/layout/MobileMenu';
+import MobileMenuB from '@/components/layout/MobileMenuB';
 import { pilnujMiejsca } from '@/components/features/asystent/miejsce';
 import { uruchomCzat, type Czat } from '@/components/features/asystent/uruchom';
 
@@ -11,7 +13,7 @@ vi.mock('@/utils/analytics', async (oryginal) => ({
 }));
 
 /** jsdom nie liczy układu: wysokości banera i paska podajemy z atrybutu testowego. */
-let wysokosci: { baner: number; pasek: number };
+let wysokosci: { baner: number; pasek: number; menu: number };
 let czat: Czat | undefined;
 
 const kontener = () => document.querySelector<HTMLElement>('[data-mm-asystent]')!;
@@ -33,13 +35,14 @@ const pasek = () => dodaj({ 'data-sticky-bar-panel': '' });
 
 beforeEach(() => {
   localStorage.clear();
-  wysokosci = { baner: 300, pasek: 68 };
+  wysokosci = { baner: 300, pasek: 68, menu: 640 };
   vi.stubGlobal('innerHeight', 640);
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
     this: HTMLElement,
   ) {
     if (this.getAttribute('aria-label') === 'Baner plików cookies') return wysokosci.baner;
     if (this.hasAttribute('data-sticky-bar-panel')) return wysokosci.pasek;
+    if (this.id === 'mobile-menu') return wysokosci.menu;
     return 0;
   });
 });
@@ -126,5 +129,108 @@ describe('przycisk czatu a dół ekranu', () => {
     await new Promise((r) => requestAnimationFrame(r));
     expect(stary.style.getPropertyValue('--mm-czat-dol')).toBe('16px');
     expect(() => pilnujMiejsca(document.createElement('div'))()).not.toThrow();
+  });
+});
+
+const zmienna = (n: string) => kontener().style.getPropertyValue(`--mm-czat-${n}`);
+const okno = () => [zmienna('okno-widok'), zmienna('okno-dol'), zmienna('okno-max')];
+const menuProps = {
+  setIsOpen: () => undefined,
+  activeDropdown: null,
+  toggleDropdownMobile: () => undefined,
+  handleAnchorLink: () => undefined,
+  location: { pathname: '/' },
+  openModal: () => undefined,
+};
+
+describe('MIX-3842 K1: otwarte menu mobilne chowa czat', () => {
+  it.each([
+    ['menu A', MobileMenu],
+    ['menu B', MobileMenuB],
+  ])('%s: chowa przycisk i okno, po zamknięciu wracają', async (_n, Menu) => {
+    const drzewo = (otwarte: boolean) => (
+      <MemoryRouter>
+        <Menu {...menuProps} isOpen={otwarte} />
+      </MemoryRouter>
+    );
+    const widokMenu = render(drzewo(false));
+    czat = uruchomCzat();
+    expect([widok(), zmienna('okno-widok')]).toEqual(['visible', 'visible']);
+    widokMenu.rerender(drzewo(true));
+    await vi.waitFor(() => expect(widok()).toBe('hidden'));
+    expect(zmienna('okno-widok')).toBe('hidden');
+    widokMenu.rerender(drzewo(false));
+    await vi.waitFor(() => expect(widok()).toBe('visible'));
+    expect(zmienna('okno-widok')).toBe('visible');
+  });
+
+  it('sama zmiana aria-hidden wystarcza; menu niewidoczne na komputerze (wysokość 0) nie chowa', async () => {
+    const menu = dodaj({ id: 'mobile-menu', 'aria-hidden': 'true' });
+    czat = uruchomCzat();
+    expect(widok()).toBe('visible');
+    menu.setAttribute('aria-hidden', 'false');
+    await vi.waitFor(() => expect(widok()).toBe('hidden'));
+    wysokosci.menu = 0;
+    window.dispatchEvent(new Event('resize'));
+    await vi.waitFor(() => expect(widok()).toBe('visible'));
+    expect(zmienna('okno-widok')).toBe('visible');
+  });
+});
+
+describe('MIX-3842 K2: otwarte okno a baner zgód', () => {
+  it('reguły okna stoją w Shadow DOM po stylu rdzenia', () => {
+    czat = uruchomCzat();
+    const css = styl();
+    const regula =
+      '.okno{bottom:var(--mm-czat-okno-dol,16px);max-height:var(--mm-czat-okno-max,none);' +
+      'visibility:var(--mm-czat-okno-widok,visible)}';
+    expect(css).toContain(regula);
+    expect(css.indexOf(regula)).toBeGreaterThan(css.indexOf('height:100dvh'));
+    expect(css).toContain('.starty{flex:0 1 auto;min-height:0;overflow:auto}.pisanie{flex:none}');
+    expect(
+      czat && kontener().querySelector('asystent-czat')!.shadowRoot!.querySelector('.okno'),
+    ).not.toBeNull();
+    expect(okno()).toEqual(['visible', '', '']);
+  });
+
+  it('z banerem okno kończy się nad nim; po zamknięciu banera wraca na miejsce', async () => {
+    czat = uruchomCzat();
+    const b = baner();
+    await vi.waitFor(() => expect(okno()).toEqual(['visible', '308px', '332px']));
+    b.remove();
+    await vi.waitFor(() => expect(okno()).toEqual(['visible', '', '']));
+  });
+
+  it.each([
+    [392, ['visible', '400px', '240px']],
+    [393, ['hidden', '', '']],
+  ])('baner %i px na ekranie 640: %j', (wysokosc, oczekiwane) => {
+    wysokosci.baner = wysokosc;
+    baner();
+    czat = uruchomCzat();
+    expect(okno()).toEqual(oczekiwane);
+  });
+
+  it('schowane okno wraca, gdy baner zmaleje; rozmowa i otwarte okno zostają', async () => {
+    wysokosci.baner = 500;
+    const b = baner();
+    czat = uruchomCzat();
+    const korzen = kontener().querySelector('asystent-czat')!.shadowRoot!;
+    korzen.querySelector<HTMLButtonElement>('.uruchom')!.click();
+    const pole = korzen.querySelector('textarea')!;
+    pole.value = 'nie zgub mnie';
+    expect(zmienna('okno-widok')).toBe('hidden');
+    b.remove();
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('visible'));
+    expect(korzen.querySelector('.okno')!.hasAttribute('hidden')).toBe(false);
+    expect(pole.value).toBe('nie zgub mnie');
+  });
+
+  it('sam pasek nie zmienia okna (na telefonie jest pełnoekranowe)', () => {
+    pasek();
+    document.body.dataset.stickyMobileBar = 'true';
+    czat = uruchomCzat();
+    expect(dol()).toBe('76px');
+    expect(okno()).toEqual(['visible', '', '']);
   });
 });
