@@ -22,6 +22,8 @@ Zasady:
 // Celowo bez „chcę skończyć” i „koniec życia” (zwykłe zdania o projektach i starych stronach) oraz bez
 // samego „gwałt” („potrzebuję strony na gwałt”): zamiast niego pełne formy.
 const KRYZYS_PL = [
+  // Pierwsza fraza nie może zawierać innej: test zbudowanej strony bierze ją za próbkę jednego trafienia.
+  'nie chcę żyć',
   'samobójstwo',
   'samobójcz',
   'samobójst',
@@ -32,7 +34,6 @@ const KRYZYS_PL = [
   'się zabiję',
   'chcę umrzeć',
   'umrzeć chcę',
-  'nie chcę żyć',
   'nie chcę już żyć',
   'nie chce mi się żyć',
   'nie chce mi się już żyć',
