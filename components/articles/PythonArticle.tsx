@@ -2,6 +2,7 @@ import React from 'react';
 import { ShieldCheck, Zap, Server, Key, Database, Layout, Bot, Cpu, Lock } from 'lucide-react';
 
 import AnimateOnScroll from '../common/AnimateOnScroll';
+import ScrollRegion from '../common/ScrollRegion';
 import SectionHeader from '../common/SectionHeader';
 import ArticleShell from './ArticleShell';
 import { LEGACY_ARTICLES as ARTICLES } from '../../services/cms/legacyArticles';
@@ -157,7 +158,10 @@ const PythonArticle = () => {
           subtitle={CONTENT.comparison.subtitle}
           align="center"
         />
-        <div className="overflow-x-auto rounded-3xl border border-gray-200 shadow-2xl mt-12 not-prose bg-white">
+        <ScrollRegion
+          label={`Tabela porównawcza: ${CONTENT.comparison.title}`}
+          className="overflow-x-auto rounded-3xl border border-gray-200 shadow-2xl mt-12 not-prose bg-white"
+        >
           <table className="w-full text-left">
             <thead className="bg-[#092e20] text-white">
               <tr>
@@ -182,7 +186,7 @@ const PythonArticle = () => {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       </div>
 
       <BaseCta

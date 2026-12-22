@@ -141,7 +141,7 @@ export const PipelineVisual = () => {
             <div className="font-black text-white uppercase text-xxs tracking-widest mb-1">
               4. Prod (CD)
             </div>
-            <div className="text-xxs text-white bg-emerald-600 px-3 py-1 rounded-full font-black uppercase tracking-tighter animate-pulse shadow-lg">
+            <div className="text-xxs text-white bg-emerald-700 px-3 py-1 rounded-full font-black uppercase tracking-tighter animate-pulse shadow-lg">
               System Live
             </div>
           </div>

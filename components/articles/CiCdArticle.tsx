@@ -2,6 +2,7 @@ import React from 'react';
 import { Rocket, Clock, ShieldCheck, Bot, Workflow, Zap, Check, Truck } from 'lucide-react';
 
 import AnimateOnScroll from '../common/AnimateOnScroll';
+import ScrollRegion from '../common/ScrollRegion';
 import SectionHeader from '../common/SectionHeader';
 import { LEGACY_ARTICLES as ARTICLES } from '../../services/cms/legacyArticles';
 import { CICD_ARTICLE_CONTENT as CONTENT } from '../../data/content/articles/cicd';
@@ -141,7 +142,10 @@ const CiCdArticle = () => {
         />
 
         <div className="my-12 p-4 not-prose overflow-visible">
-          <div className="overflow-x-auto rounded-[2rem] border border-gray-100 shadow-2xl">
+          <ScrollRegion
+            label={`Tabela porównawcza: ${CONTENT.comparison.title}`}
+            className="overflow-x-auto rounded-[2rem] border border-gray-100 shadow-2xl"
+          >
             <table className="w-full text-left border-collapse bg-white">
               <thead>
                 <tr className="bg-dark text-white">
@@ -172,7 +176,7 @@ const CiCdArticle = () => {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollRegion>
         </div>
       </div>
 

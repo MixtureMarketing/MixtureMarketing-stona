@@ -23,6 +23,7 @@ import {
 import ArticleShell from './ArticleShell';
 import AnimateOnScroll from '../common/AnimateOnScroll';
 import SectionHeader from '../common/SectionHeader';
+import TextLink from '../common/TextLink';
 
 const SLUG = '/baza-wiedzy/ile-kosztuje-strona-internetowa-rzeszow-2026';
 
@@ -489,9 +490,9 @@ const IleKosztujeStronaRzeszowArticle: React.FC = () => {
                   szybciej, taniej. Next.js wymaga developmentu od podstaw, ale w długim okresie
                   jest tańszy w utrzymaniu (mniej aktualizacji bezpieczeństwa, lepsza wydajność).
                   Wybór zależy od skali. Patrz:{' '}
-                  <Link to="/web-development/rzeszow/" className="text-accent-dark hover:underline">
+                  <TextLink to="/web-development/rzeszow/" className="text-accent-dark">
                     tworzenie stron Rzeszów
-                  </Link>
+                  </TextLink>
                   .
                 </>
               ),
@@ -510,9 +511,9 @@ const IleKosztujeStronaRzeszowArticle: React.FC = () => {
                 <>
                   Tylko jeśli zadbasz o widoczność w Google. Sama strona to dopiero początek —
                   kluczowe jest{' '}
-                  <Link to="/agencja-seo-rzeszow/" className="text-accent-dark hover:underline">
+                  <TextLink to="/agencja-seo-rzeszow/" className="text-accent-dark">
                     pozycjonowanie w Rzeszowie
-                  </Link>{' '}
+                  </TextLink>{' '}
                   i kampanie Ads. Bez ruchu strona stoi i nie generuje przychodu.
                 </>
               ),
