@@ -369,3 +369,32 @@ describe('K8: adapter nie jest trasą ani narzędziem modelu', () => {
       expect(Object.keys(m).filter((k) => k.startsWith('onRequest'))).toEqual([]);
   });
 });
+
+describe('zły telefon do opisu (opcja zlyTelefonDoOpisu)', () => {
+  const zOpcja = (env: SrodowiskoZgloszenia, telefon: unknown, zlyTelefonDoOpisu = true) =>
+    zapiszZgloszenie(env, waitUntil, { ...DANE, telefon }, PROD, { zlyTelefonDoOpisu });
+
+  it.each<[string, unknown, string]>([
+    ['znaki sterujące', '12\n3', 'Podaj poprawny numer telefonu albo zostaw puste.'],
+    ['ponad 40 znaków', '1'.repeat(41), 'Pole „Telefon” może mieć maks. 40 znaków.'],
+    ['nie tekst', 123, 'Pole „Telefon” ma nieprawidłowy format.'],
+  ])('dalej odmowa: %s', async (_n, telefon, komunikat) => {
+    const { env, zapisy } = makeEnv();
+    expect(await zOpcja(env, telefon)).toEqual({ ok: false, blad: 'dane', komunikat });
+    expect(zapisy).toEqual([]);
+  });
+
+  it('bez opcji zły numer jest odmową, z opcją trafia do opisu', async () => {
+    const { env, zapisy } = makeEnv();
+    expect(await zOpcja(env, '123', false)).toMatchObject({
+      ok: false,
+      komunikat: 'Podaj poprawny numer telefonu albo zostaw puste.',
+    });
+    expect(zapisy).toEqual([]);
+    expect(await zOpcja(env, '123')).toMatchObject({ ok: true });
+    expect(zapisy[0]!.args[3]).toBeNull();
+    expect(zapisy[0]!.args[5]).toBe(
+      `${DANE.streszczenie}\n\nTelefon wpisany w formularzu (niepoprawny numer): 123`,
+    );
+  });
+});
