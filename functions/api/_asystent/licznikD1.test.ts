@@ -1,10 +1,12 @@
 // MIX-3274: licznik czatu na prawdziwym SQLite (node:sqlite, migracja 0010, ten sam SQL co w D1).
 import { describe, it, expect, vi } from 'vitest';
 import { d1Sqlite } from '../../../tests/helpers/d1Sqlite';
-import { PURGE_SQL, purgeCounters, type CounterDb } from '../_shared/gateCounter';
+import { hmacHex, PURGE_SQL, purgeCounters, type CounterDb } from '../_shared/gateCounter';
 import { sha256Hex } from '../_shared/security';
 import { MAX_DLUGOSC_KLUCZA, MAX_TTL_S, utworzLicznikD1, type LicznikAtomowy } from './licznikD1';
 
+// Niska entropia celowo: to nie jest prawdziwy sekret. Dokładnie 32 znaki = najkrótszy przyjmowany.
+const SEKRET = 's'.repeat(32);
 const T0 = Date.UTC(2026, 11, 22, 10, 0, 0);
 const S0 = T0 / 1000;
 
@@ -38,7 +40,7 @@ function baza() {
 
 function licznik(d1: CounterDb) {
   const zegar = { ms: T0 };
-  return { l: utworzLicznikD1({ db: d1, teraz: () => zegar.ms }), zegar };
+  return { l: utworzLicznikD1({ db: d1, sekret: SEKRET, teraz: () => zegar.ms }), zegar };
 }
 
 const zwraca = (wynik: unknown): CounterDb => ({
@@ -98,7 +100,7 @@ const SCENARIUSZ: Krok[] = [
 describe('K1: znaczenie jak licznikWPamieci', () => {
   it.each([
     ['pamięć', (z: () => number) => licznikWPamieci(z)],
-    ['D1', (z: () => number) => utworzLicznikD1({ db: baza().d1, teraz: z })],
+    ['D1', (z: () => number) => utworzLicznikD1({ db: baza().d1, sekret: SEKRET, teraz: z })],
   ])('wspólna tabela scenariuszy: %s', async (_, utworz) => {
     let ms = T0;
     const l = utworz(() => ms);
@@ -123,7 +125,7 @@ describe('K1: znaczenie jak licznikWPamieci', () => {
   it('bez `teraz` liczy czasem systemowym', async () => {
     const { d1, wiersze } = baza();
     const przed = Math.floor(Date.now() / 1000);
-    expect(await utworzLicznikD1({ db: d1 }).zwieksz('a', 60)).toBe(1);
+    expect(await utworzLicznikD1({ db: d1, sekret: SEKRET }).zwieksz('a', 60)).toBe(1);
     const po = Math.ceil(Date.now() / 1000);
     expect(wiersze()[0].win).toBeGreaterThanOrEqual(przed);
     expect(wiersze()[0].win).toBeLessThanOrEqual(po);
@@ -287,7 +289,7 @@ describe('K3: fail-closed', () => {
 });
 
 describe('K4: prefiks, granice i retencja', () => {
-  it('w tabeli tylko czat:<SHA-256>; licznik strony o tej samej nazwie nietknięty', async () => {
+  it('w tabeli tylko czat:<HMAC>; licznik strony o tej samej nazwie nietknięty', async () => {
     const { db, d1, wiersze } = baza();
     db.prepare('INSERT INTO rate_counters VALUES (?,?,?,?)').run('q:day', 7, S0, S0 + 100);
     const { l } = licznik(d1);
@@ -295,10 +297,51 @@ describe('K4: prefiks, granice i retencja', () => {
     expect(await l.zwieksz('q:day', 60)).toBe(1);
     await l.zwieksz('limity:ip:203.0.113.7:1', 60);
     const k = wiersze().map((w) => w.k);
-    expect(k).toContain(`czat:${await sha256Hex('q:day')}`);
+    expect(k).toContain(`czat:${await hmacHex(SEKRET, 'czat-licznik', 'q:day')}`);
     expect(k.filter((x) => /^czat:[0-9a-f]{64}$/.test(x))).toHaveLength(2);
     expect(wiersze().find((w) => w.k === 'q:day')?.n).toBe(7);
     expect(JSON.stringify(wiersze())).not.toContain('203.0.113.7');
+  });
+
+  it('klucz w tabeli to nie zwykły skrót, nie adres i nie zakres strony', async () => {
+    const { d1, wiersze } = baza();
+    const klucz = 'limity:ip:203.0.113.7:1';
+    await licznik(d1).l.zwieksz(klucz, 60);
+    const k = wiersze()[0].k;
+    expect(k).toBe(`czat:${await hmacHex(SEKRET, 'czat-licznik', klucz)}`);
+    for (const zly of [
+      klucz,
+      '203.0.113.7',
+      await sha256Hex(klucz),
+      await sha256Hex('203.0.113.7'),
+      await hmacHex(SEKRET, 'ip', klucz),
+    ]) {
+      expect(k).not.toContain(zly);
+    }
+  });
+
+  it('inny sekret daje inny klucz i osobny licznik', async () => {
+    const { d1, wiersze } = baza();
+    const inny = utworzLicznikD1({ db: d1, sekret: 't'.repeat(32), teraz: () => T0 });
+    const { l } = licznik(d1);
+    await l.zwieksz('a', 60);
+    expect(await inny.odczytaj('a')).toBe(0);
+    expect(await inny.zwieksz('a', 60)).toBe(1);
+    expect(new Set(wiersze().map((w) => w.k)).size).toBe(2);
+  });
+
+  it.each([
+    ['brak', undefined],
+    ['pusty', ''],
+    ['31 znaków', 's'.repeat(31)],
+    ['nie-tekst', 12345 as unknown as string],
+    ['tablica 32 elementów', Array(32).fill('s') as unknown as string],
+  ])('sekret %s → wyjątek przy tworzeniu, bez zapytania', (_, sekret) => {
+    const { d1, zapytania } = baza();
+    expect(() => utworzLicznikD1({ db: d1, sekret })).toThrow(
+      /^licznik: brak albo za krótki sekret$/,
+    );
+    expect(zapytania).toHaveLength(0);
   });
 
   it.each([

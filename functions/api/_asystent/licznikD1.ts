@@ -3,20 +3,24 @@
 // (migracja 0010, ta sama co w gateCounter.ts). TTL jest osobny dla każdego klucza: win = chwila
 // pierwszego zwiększenia, exp = koniec życia (sekundy epoki), później bez przedłużania.
 // Fail-closed: wyjątek, timeout i wynik spoza kształtu rzucają wyjątek, nigdy „0” ani „przepuść”.
-// Klucze rdzenia zawierają adres IP, więc w tabeli leży tylko `czat:<SHA-256 klucza>`; komunikaty
-// błędów nie zawierają klucza ani wartości.
+// Klucze rdzenia zawierają adres IP, więc w tabeli leży tylko `czat:<HMAC-SHA256 klucza>` (warunek 2
+// recenzji L-SYS, jak w gateCounter.ts). Brak albo za krótki sekret = wyjątek, bez wersji zapasowej.
+// Komunikaty błędów nie zawierają klucza, sekretu ani wartości.
 // Retencja: purgeCounters strony usuwa wiersze z exp < teraz; TTL ≤ 48 h (jak RETENTION_SEC).
 // Bez handlerów → nie tworzy trasy.
 
 import {
   COUNTER_TIMEOUT_MS,
   CounterError,
+  hmacHex,
+  hmacSecret,
   RETENTION_SEC,
   type CounterDb,
 } from '../_shared/gateCounter';
-import { sha256Hex } from '../_shared/security';
 
 export const PREFIKS_CZATU = 'czat:';
+/** Zakres HMAC czatu; strona używa 'ip', 'em' i 'tok'. */
+export const ZAKRES_HMAC = 'czat-licznik';
 export const MAX_DLUGOSC_KLUCZA = 256;
 /** Najdłuższy przyjmowany TTL: 48 h. Tyle wynosi też najdłuższy TTL rdzenia (2 doby). */
 export const MAX_TTL_S = RETENTION_SEC;
@@ -44,14 +48,20 @@ export const ODCZYTAJ_SQL = 'SELECT n, exp FROM rate_counters WHERE k = ?';
 
 const calkowita = (v: unknown): v is number => Number.isSafeInteger(v);
 
-async function kluczWiersza(klucz: string): Promise<string> {
+async function kluczWiersza(sekret: string, klucz: string): Promise<string> {
   if (typeof klucz !== 'string' || klucz === '' || klucz.length > MAX_DLUGOSC_KLUCZA) {
     throw new RangeError('licznik: klucz niedozwolony');
   }
-  return PREFIKS_CZATU + (await sha256Hex(klucz));
+  return PREFIKS_CZATU + (await hmacHex(sekret, ZAKRES_HMAC, klucz));
 }
 
-export function utworzLicznikD1(o: { db: CounterDb; teraz?: () => number }): LicznikAtomowy {
+export function utworzLicznikD1(o: {
+  db: CounterDb;
+  sekret: string | undefined;
+  teraz?: () => number;
+}): LicznikAtomowy {
+  const sekret = hmacSecret(o.sekret);
+  if (sekret === null) throw new RangeError('licznik: brak albo za krótki sekret');
   const teraz = o.teraz ?? (() => Date.now());
 
   async function wiersz(
@@ -83,7 +93,7 @@ export function utworzLicznikD1(o: { db: CounterDb; teraz?: () => number }): Lic
       if (!calkowita(ttlS) || ttlS < 1 || ttlS > MAX_TTL_S) {
         throw new RangeError('licznik: ttlS niedozwolone');
       }
-      const k = await kluczWiersza(klucz);
+      const k = await kluczWiersza(sekret, klucz);
       const ms = teraz();
       const terazS = Math.floor(ms / 1000);
       // exp w górę: klucz nigdy nie żyje krócej niż ttlS (purge porównuje pełne sekundy).
@@ -97,7 +107,7 @@ export function utworzLicznikD1(o: { db: CounterDb; teraz?: () => number }): Lic
     },
 
     async odczytaj(klucz) {
-      const w = await wiersz(ODCZYTAJ_SQL, await kluczWiersza(klucz));
+      const w = await wiersz(ODCZYTAJ_SQL, await kluczWiersza(sekret, klucz));
       if (w === null) return 0;
       const exp = w?.exp;
       if (!calkowita(exp)) throw new CounterError('uszkodzony');
