@@ -36,7 +36,7 @@ const STRONY: ReadonlyArray<readonly [string, string, string]> = [
   [
     '/marketing/google-ads/',
     'Kampanie Google Ads',
-    'Reklamy w Google: Search, Display, Shopping i YouTube.',
+    'Reklamy w Google: Search, Display i Shopping.',
   ],
   [
     '/marketing/meta-ads/',
