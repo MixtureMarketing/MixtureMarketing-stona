@@ -74,24 +74,29 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
+          # Bez pamięci podręcznej npm i node_modules: pull request (także z forka) odczytuje cache
+          # gałęzi bazowej, a byłby w nim kod prywatnego pakietu asystent-rdzen.
+          package-manager-cache: false
 
       - name: ⚙️ Configure NPM
         run: echo "legacy-peer-deps=true" > .npmrc
 
-      - name: 📦 Cache node_modules + puppeteer
-        id: cache-deps
+      - name: 📦 Cache puppeteer
         uses: actions/cache@v6
         with:
-          path: |
-            node_modules
-            ~/.cache/puppeteer
-          key: deps-${{ runner.os }}-node${{ env.NODE_VERSION }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: deps-${{ runner.os }}-node${{ env.NODE_VERSION }}-
+          path: ~/.cache/puppeteer
+          key: puppeteer-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: puppeteer-${{ runner.os }}-
 
+      # Jedyne miejsce z kluczem do prywatnego pakietu (klucz wdrożeniowy, tylko odczyt).
+      # Skrypty pakietów są tu wyłączone; biegną w następnym kroku, już bez klucza.
       - name: 📦 Install Dependencies
-        if: steps.cache-deps.outputs.cache-hit != 'true'
-        run: npm ci --prefer-offline --no-audit --no-fund
+        env:
+          ASYSTENT_RDZEN_DEPLOY_KEY: ${{ secrets.ASYSTENT_RDZEN_DEPLOY_KEY }}
+        run: bash scripts/ci-npm-ci.sh
+
+      - name: 🔧 Skrypty instalacyjne pakietów (bez klucza)
+        run: npm rebuild --no-audit --no-fund
 
       - name: 🎨 Linting & Formatting
         run: npm run lint

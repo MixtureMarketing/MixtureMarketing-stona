@@ -154,6 +154,7 @@ const SRODOWISKO_SEKRETU: Record<string, string> = {
 /** Allowlista sekretów per job (nazwy wielkimi literami; nieznany job = pusta lista). */
 const SEKRETY_JOBU: Record<string, string[]> = {
   ci: [
+    'ASYSTENT_RDZEN_DEPLOY_KEY',
     'GITHUB_TOKEN',
     'VITE_MM_PREONBOARD_KEY',
     'VITE_SANITY_PROJECT_ID',
@@ -2817,5 +2818,99 @@ describe('ci.yml: pięć funkcji włączonych na produkcji 22.12 i lista nadal w
     const w = kopia();
     zmienneBuildu(w)[f] = WYRAZENIE_PREVIEW_I_PROD;
     expect(naruszenia(w)).toEqual([`${f}: zła wartość na produkcji ("1")`]);
+  });
+});
+
+const KLUCZ = 'ASYSTENT_RDZEN_DEPLOY_KEY';
+const KROK_KLUCZA = {
+  env: { [KLUCZ]: `\${{ secrets.${KLUCZ} }}` },
+  run: 'bash scripts/ci-npm-ci.sh',
+};
+/** Początek joba ci do instalacji włącznie z `npm rebuild`: dokładna treść (bez `name`). */
+const POCZATEK_CI = [
+  { uses: 'actions/checkout@v7', with: { 'fetch-depth': 0 } },
+  { id: 'target', run: RUN_TARGET },
+  {
+    uses: 'gitleaks/gitleaks-action@v3',
+    env: { GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}' },
+    'continue-on-error': true,
+  },
+  {
+    uses: 'actions/setup-node@v7',
+    with: { 'node-version': '${{ env.NODE_VERSION }}', 'package-manager-cache': false },
+  },
+  { run: 'echo "legacy-peer-deps=true" > .npmrc' },
+  {
+    uses: 'actions/cache@v6',
+    with: {
+      path: '~/.cache/puppeteer',
+      key: "puppeteer-${{ runner.os }}-${{ hashFiles('package-lock.json') }}",
+      'restore-keys': 'puppeteer-${{ runner.os }}-',
+    },
+  },
+  KROK_KLUCZA,
+  { run: 'npm rebuild --no-audit --no-fund' },
+];
+const bezNazwy = (k: Krok) => JSON.stringify({ ...k, name: undefined });
+
+/** Allowlista (fail-closed): klucz tylko w env jednego kroku, który woła skrypt instalacji. */
+function naruszeniaKlucza(w: Workflow): string[] {
+  const bledy: string[] = [];
+  const zdarzenia = Object.keys(w.on).join(',');
+  if (zdarzenia !== 'workflow_dispatch,push,pull_request') bledy.push(`zdarzenia: ${zdarzenia}`);
+  const wystapienia = JSON.stringify(w).match(new RegExp(KLUCZ, 'gi'))?.length ?? 0;
+  if (wystapienia !== 2) bledy.push(`klucz poza krokiem instalacji: wystąpień ${wystapienia}`);
+  const poczatek = w.jobs.ci.steps.slice(0, POCZATEK_CI.length);
+  POCZATEK_CI.forEach((wzor, i) => {
+    if (!poczatek[i] || bezNazwy(poczatek[i]) !== bezNazwy(wzor as unknown as Krok))
+      bledy.push(`krok ${i} joba ci inny niż na liście`);
+  });
+  const reszta = Object.entries(w.jobs).flatMap(([id, z]) =>
+    (z.steps ?? []).slice(id === 'ci' ? POCZATEK_CI.length : 0),
+  );
+  for (const k of reszta) {
+    if (/\bnpm\s+(ci|i|install|add|rebuild)\b/.test(k.run ?? '') || /ci-npm-ci/.test(k.run ?? ''))
+      bledy.push(`druga instalacja: ${k.run}`);
+    if ((k.uses ?? '').startsWith('actions/cache')) bledy.push('druga pamięć podręczna');
+    if (k.with?.cache !== undefined) bledy.push('pamięć podręczna w setup');
+  }
+  return bledy;
+}
+
+describe('ci.yml: klucz do prywatnego pakietu tylko w kroku instalacji', () => {
+  const ciKroki = (w: Workflow) => w.jobs.ci.steps;
+  const krokKlucza = (w: Workflow) => ciKroki(w).find((k) => k.env?.[KLUCZ] !== undefined)!;
+  const setup = (w: Workflow) => ciKroki(w).find((k) => k.uses === 'actions/setup-node@v7')!;
+  const pamiec = (w: Workflow) => ciKroki(w).find((k) => k.uses === 'actions/cache@v6')!;
+  const wyr = `\${{ secrets.${KLUCZ} }}`;
+
+  it('prawdziwy ci.yml: zero naruszeń', () => {
+    expect(naruszeniaKlucza(wczytaj())).toEqual([]);
+    expect(naruszeniaSekretow(wczytaj())).toEqual([]);
+  });
+
+  it.each<[string, (w: Workflow) => unknown, RegExp]>([
+    ['pull_request_target', (w) => Object.assign(w.on, { pull_request_target: {} }), /zdarzenia/],
+    ['env workflow', (w) => (w.env = { ...w.env, [KLUCZ]: wyr }), /poza krokiem/],
+    ['env joba', (w) => (w.jobs.ci.env = { X: wyr }), /poza krokiem/],
+    ['inny krok', (w) => ciKroki(w).push({ run: 'x', env: { X: wyr } }), /poza krokiem/],
+    ['job wdrożenia', (w) => (w.jobs[JOB_PROD].env = { X: wyr }), /poza krokiem/],
+    ['akcja z kluczem', (w) => ciKroki(w).push({ uses: 'a/b@v1', with: { k: wyr } }), /poza/],
+    ['set -x w kroku', (w) => (krokKlucza(w).run = 'set -x; bash scripts/ci-npm-ci.sh'), /krok 6/],
+    ['dopisek w kroku', (w) => (krokKlucza(w).run += '; env > dist/x'), /krok 6/],
+    ['continue-on-error', (w) => (krokKlucza(w)['continue-on-error'] = true), /krok 6/],
+    ['warunek na instalacji', (w) => (krokKlucza(w).if = 'false'), /krok 6/],
+    ['akcja przed instalacją', (w) => ciKroki(w).splice(6, 0, { uses: 'a/b@v1' }), /krok 6/],
+    ['cache npm w setup-node', (w) => (setup(w).with!.cache = 'npm'), /krok 3/],
+    ['node_modules w cache', (w) => (pamiec(w).with!.path = 'node_modules'), /krok 5/],
+    ['~/.ssh w cache', (w) => (pamiec(w).with!.path = '~/.ssh'), /krok 5/],
+    ['drugi cache', (w) => ciKroki(w).push({ uses: 'actions/cache@v6' }), /druga pamięć/],
+    ['cache w setup później', (w) => ciKroki(w).push({ with: { cache: 'npm' } }), /w setup/],
+    ['drugie npm ci', (w) => ciKroki(w).push({ run: 'npm ci' }), /druga instalacja/],
+    ['npm i w innym jobie', (w) => w.jobs[JOB_PROD].steps.push({ run: 'npm i x' }), /druga/],
+  ])('psute: %s', (_n, zepsuj, komunikat) => {
+    const w = wczytaj();
+    zepsuj(w);
+    expect(naruszeniaKlucza(w).join('\n')).toMatch(komunikat);
   });
 });
