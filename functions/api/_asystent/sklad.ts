@@ -1,0 +1,330 @@
+// MIX-3274: skład czatu strony z rdzenia asystent-rdzen. Kolejność w turze: limity -> wejście ->
+// strażnicy (z Prompt Shields) -> model -> SSE. Do logów idą wyłącznie nazwy, kody i liczby.
+// Bez handlerów → nie tworzy trasy.
+import {
+  AKCJA_TURNSTILE,
+  AKCJA_TURNSTILE_ZGLOSZENIA,
+  Dziennik,
+  NAZWY_MODULOW,
+  URL_TURNSTILE,
+  instrukcjaJezyka,
+  modelZNarzedziami,
+  narzedzieFormularza,
+  uruchomZUstawien,
+  utworzAzure,
+  utworzLimity,
+  utworzNarzedzieSzukaj,
+  utworzObsluge,
+  utworzOcene,
+  utworzPrzekazanie,
+  utworzRejestr,
+  utworzStraze,
+  utworzTarcze,
+  utworzWejscie,
+  utworzWiedzeStatyczna,
+  type NazwaModulu,
+  type Narzedzie,
+  type UstawieniaKlienta,
+  type ZadanieObslugi,
+  type ZdarzenieModelu,
+  type Zgloszenie,
+} from 'asystent-rdzen';
+import { purgeCounters, hmacSecret } from '../_shared/gateCounter';
+import {
+  TURNSTILE_TEST_HOSTNAME,
+  markTestMode,
+  testModeRefusal,
+  turnstileMode,
+} from '../_shared/turnstileMode';
+import { utworzKosztD1 } from './licznikKosztuD1';
+import { utworzLicznikD1, type LicznikAtomowy } from './licznikD1';
+import { utworzPoliczWidelki } from './policzWidelki';
+import USTAWIENIA from './ustawienia';
+import { DOKUMENTY_WIEDZY } from './wiedza';
+import { zapiszZgloszenie, type SrodowiskoZgloszenia } from './zapiszZgloszenie';
+
+export interface SrodowiskoAsystenta extends SrodowiskoZgloszenia {
+  /** Przełącznik: tylko dokładnie "1" włącza czat. */
+  ASYSTENT_WLACZONY?: string;
+  /** Podpis tokenu sesji i HMAC kluczy licznika, co najmniej 32 znaki. */
+  ASYSTENT_SEKRET?: string;
+  AZURE_OPENAI_KEY?: string;
+  AZURE_OPENAI_ENDPOINT?: string;
+  AZURE_OPENAI_DEPLOYMENT?: string;
+  AZURE_CONTENT_SAFETY_KEY?: string;
+  AZURE_CONTENT_SAFETY_ENDPOINT?: string;
+  CACHE?: KVNamespace;
+}
+
+export const WERSJA_API_AZURE = '2025-04-01-preview';
+export const BAZA = '/api/asystent';
+const TRASY = ['start', 'czat', 'zgloszenie', 'ocena'].map((t) => `${BAZA}/${t}`);
+const TEKSTY = [
+  'TURNSTILE_SECRET',
+  'AZURE_OPENAI_KEY',
+  'AZURE_OPENAI_ENDPOINT',
+  'AZURE_OPENAI_DEPLOYMENT',
+  'AZURE_CONTENT_SAFETY_KEY',
+  'AZURE_CONTENT_SAFETY_ENDPOINT',
+] as const;
+const TTL_ZAPISU_S = 86400;
+const TTL_OCENY_W_KV_S = 90 * 86400;
+
+export type Fabryki = Partial<
+  Record<
+    NazwaModulu,
+    (env: SrodowiskoAsystenta) => Narzedzie<any, unknown> | Promise<Narzedzie<any, unknown>>
+  >
+>;
+
+export const FABRYKI: Fabryki = {
+  szukaj_w_ofercie: () => {
+    const szukaj = utworzNarzedzieSzukaj(utworzWiedzeStatyczna(DOKUMENTY_WIEDZY));
+    return {
+      definicja: szukaj.definicja,
+      waliduj: (a) => JSON.stringify(a),
+      wykonaj: async (json: string) => ({ dlaModelu: await szukaj.wykonaj(json) }),
+    };
+  },
+  policz_widelki: (env) => utworzPoliczWidelki({ db: env.DB }),
+  pokaz_formularz: () => narzedzieFormularza(),
+};
+
+/** Nazwy brakujących sekretów i wiązań (bez wartości). */
+export function braki(env: SrodowiskoAsystenta): string[] {
+  const lista: string[] = TEKSTY.filter((n) => {
+    const v: unknown = env[n];
+    return typeof v !== 'string' || v.trim() === '';
+  });
+  if (hmacSecret(env.ASYSTENT_SEKRET) === null) lista.push('ASYSTENT_SEKRET');
+  if (!env.DB) lista.push('DB');
+  if (!env.CACHE) lista.push('CACHE');
+  return lista;
+}
+
+function odmowa(status: number, blad: string, komunikat: string): Response {
+  return new Response(JSON.stringify({ blad, komunikat }), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
+const niedostepny = () =>
+  odmowa(
+    503,
+    'blad',
+    'Asystent jest chwilowo niedostępny. Spróbuj później albo napisz do nas przez formularz.',
+  );
+
+/**
+ * Tylko tryb testowy Turnstile (sekret testowy na hoście Preview z turnstileMode): siteverify zwraca stałe
+ * `example.com` bez naszej akcji, więc tę jedną odpowiedź przepisujemy na host żądania i oczekiwaną akcję.
+ * Odmowa, inny host i każdy inny adres przechodzą bez zmian. Przy prawdziwym sekrecie tej funkcji nie ma.
+ */
+function fetchTestowy(host: string, akcja: string): typeof fetch {
+  return (async (wejscie: RequestInfo | URL, init?: RequestInit) => {
+    const odp = await fetch(wejscie, init);
+    if (String(wejscie) !== URL_TURNSTILE || odp.status !== 200) return odp;
+    const d = (await odp.json()) as Record<string, unknown> | null;
+    const testowa = d?.success === true && d.hostname === TURNSTILE_TEST_HOSTNAME;
+    return new Response(JSON.stringify(testowa ? { ...d, hostname: host, action: akcja } : d));
+  }) as typeof fetch;
+}
+
+async function skrot(czesci: unknown[]): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(czesci)));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Jeden lead na treść zgłoszenia w rozmowie przez dobę, także gdy zapis trwa dłużej niż limit rdzenia (10 s)
+ * albo jego okno powtórki (600 s): o drugim wywołaniu `zapisz` decyduje własny licznik w D1.
+ */
+export function zapisRaz(
+  licznik: LicznikAtomowy,
+  zapisz: (z: Zgloszenie) => Promise<boolean>,
+  waitUntil: (p: Promise<unknown>) => void,
+): (z: Zgloszenie) => Promise<{ ok: boolean }> {
+  return async (z) => {
+    const klucz = `zapis:${await skrot([z.rozmowa, z.email, z.streszczenie, z.imie, z.telefon])}`;
+    const porazki = await licznik.odczytaj(`${klucz}:porazki`);
+    if ((await licznik.zwieksz(`${klucz}:proba:${porazki}`, TTL_ZAPISU_S)) !== 1) {
+      return { ok: (await licznik.odczytaj(`${klucz}:ok`)) >= 1 };
+    }
+    const praca = (async () => {
+      let ok = false;
+      try {
+        ok = await zapisz(z);
+      } catch {
+        ok = false;
+      }
+      await licznik.zwieksz(`${klucz}:${ok ? 'ok' : 'porazki'}`, TTL_ZAPISU_S).catch(() => {
+        console.error('[asystent] zgloszenie: znacznik niezapisany');
+      });
+      return { ok };
+    })();
+    // Zapis kończy się także po tym, jak rdzeń przestał czekać.
+    waitUntil(praca);
+    return praca;
+  };
+}
+
+interface Zadanie {
+  request: Request;
+  env: SrodowiskoAsystenta;
+  waitUntil: (p: Promise<unknown>) => void;
+}
+
+function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boolean) {
+  const { env, request, waitUntil } = ctx;
+  const db = env.DB;
+  const moduly = NAZWY_MODULOW.filter((n) => u.moduly[n]);
+  const brakNarzedzia = moduly.find((n) => !fabryki[n]);
+  if (brakNarzedzia) throw new Error(`moduł bez narzędzia: ${brakNarzedzia}`);
+
+  const host = new URL(request.url).hostname;
+  const originy = testowy ? [`https://${host}`] : u.originy;
+  const hostnames = testowy ? [host] : u.hostnameTurnstile;
+  const sekret = env.ASYSTENT_SEKRET as string;
+  const licznik = utworzLicznikD1({ db, sekret });
+  const koszt = utworzKosztD1({ db, limitUsd: u.limity.kosztDziennyUsd });
+  const limity = utworzLimity({
+    licznik,
+    licznikKosztu: koszt,
+    sekretTokenu: sekret,
+    sekretTurnstile: env.TURNSTILE_SECRET as string,
+    dozwoloneOriginy: originy,
+    hostnameTurnstile: hostnames,
+    limitRozmowDziennie: u.limity.rozmowDziennie,
+    limitIp: u.limity.ip,
+    maxTur: u.limity.maxTur,
+    fetch: testowy ? fetchTestowy(host, AKCJA_TURNSTILE) : undefined,
+  });
+
+  const model = utworzAzure({
+    endpoint: env.AZURE_OPENAI_ENDPOINT as string,
+    deployment: env.AZURE_OPENAI_DEPLOYMENT as string,
+    apiVersion: WERSJA_API_AZURE,
+    apiKey: env.AZURE_OPENAI_KEY as string,
+    maxCompletionTokens: u.limity.maxDlugoscOdpowiedzi,
+  });
+  const straze = utworzStraze(u.straze, {
+    tarcza: utworzTarcze({
+      endpoint: env.AZURE_CONTENT_SAFETY_ENDPOINT as string,
+      apiKey: env.AZURE_CONTENT_SAFETY_KEY as string,
+    }),
+  });
+
+  async function* czat(z: ZadanieObslugi): AsyncGenerator<ZdarzenieModelu> {
+    const ostatnia = z.messages[z.messages.length - 1];
+    const wynik = await straze.sprawdzWejscie(ostatnia?.role === 'user' ? ostatnia.content : '');
+    if (wynik.blokada) {
+      yield { type: 'tekst', delta: wynik.odpowiedz };
+      // Modelu nie wołano: bez tego zużycia rdzeń policzyłby górny szacunek i same zablokowane
+      // wiadomości wyczerpałyby budżet dnia.
+      yield {
+        type: 'koniec',
+        powod: `straz:${wynik.rodzaj}`,
+        usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
+      };
+      return;
+    }
+    const rejestr = utworzRejestr(await Promise.all(moduly.map(async (n) => fabryki[n]!(env))));
+    const petla = modelZNarzedziami({
+      model,
+      rejestr,
+      kontekst: undefined,
+      dozwoloneDomeny: u.wyglad.dozwoloneDomeny,
+      onNarzedzie: z.onNarzedzie,
+    });
+    yield* straze.strazWyjscia(petla.strumien({ messages: z.messages, signal: z.signal }));
+  }
+
+  const obsluga = utworzObsluge({
+    limity,
+    wejscie: utworzWejscie({
+      kv: env.CACHE as KVNamespace,
+      promptSystemowy: `${u.prompt}\n\n${instrukcjaJezyka()}`,
+      prefiks: 'czat:',
+    }),
+    czat,
+    dziennik: new Dziennik({ ujscie: (z) => console.log(JSON.stringify(z)), narzedzia: moduly }),
+    licznikKosztu: koszt,
+    waitUntil,
+  });
+
+  const przekazanie = () =>
+    utworzPrzekazanie({
+      limity,
+      licznik,
+      turnstile: {
+        sekret: env.TURNSTILE_SECRET as string,
+        hostnames,
+        fetch: testowy ? fetchTestowy(host, AKCJA_TURNSTILE_ZGLOSZENIA) : undefined,
+      },
+      zapisz: zapisRaz(
+        licznik,
+        async ({ email, streszczenie, imie, telefon, zgoda }) => {
+          const adresStrony = request.headers.get('origin') ?? undefined;
+          const pola = { email, streszczenie, imie, telefon, zgoda, adresStrony };
+          return (await zapiszZgloszenie(env, waitUntil, pola, request.url)).ok;
+        },
+        waitUntil,
+      ),
+      dziennik: (z) => console.log(JSON.stringify(z)),
+    });
+
+  const ocena = () =>
+    utworzOcene({
+      limity,
+      licznik,
+      zapisz: (o) =>
+        (env.CACHE as KVNamespace).put(
+          `czat:ocena:${o.dzien}:${crypto.randomUUID()}`,
+          JSON.stringify(o),
+          { expirationTtl: TTL_OCENY_W_KV_S },
+        ),
+    });
+
+  return async (): Promise<Response> => {
+    const sciezka = new URL(request.url).pathname;
+    if (sciezka === `${BAZA}/start` || sciezka === `${BAZA}/czat`) return obsluga(request);
+    if (request.method === 'OPTIONS') return limity.preflight(request);
+    if (sciezka === `${BAZA}/zgloszenie`) return przekazanie().obsluzZgloszenie(request);
+    return ocena().obsluz(request);
+  };
+}
+
+export async function obsluzAsystenta(
+  ctx: { request: Request; env: SrodowiskoAsystenta; waitUntil: (p: Promise<unknown>) => void },
+  opcje: { fabryki?: Fabryki; ustawienia?: unknown } = {},
+): Promise<Response> {
+  const { request, env } = ctx;
+  // Wyłączony = nic nie jest czytane ani wołane.
+  if (env.ASYSTENT_WLACZONY !== '1' || !TRASY.includes(new URL(request.url).pathname)) {
+    return odmowa(404, 'nieznany_adres', 'Nie ma takiego adresu.');
+  }
+  const brak = braki(env);
+  if (brak.length > 0) {
+    console.error(`[asystent] brak konfiguracji: ${brak.join(', ')}`);
+    return niedostepny();
+  }
+  const tryb = turnstileMode(env.TURNSTILE_SECRET, request.url);
+  if (tryb.kind === 'refuse') return testModeRefusal('asystent', tryb.reason);
+  const waitUntil = (p: Promise<unknown>) => ctx.waitUntil(p);
+  try {
+    const obsluz = uruchomZUstawien(opcje.ustawienia ?? USTAWIENIA, (u) =>
+      zloz(u, opcje.fabryki ?? FABRYKI, { request, env, waitUntil }, tryb.kind === 'test'),
+    );
+    waitUntil(
+      purgeCounters(env.DB, Date.now()).catch(() =>
+        console.error('[asystent] sprzątanie liczników: błąd'),
+      ),
+    );
+    const odp = await obsluz();
+    return tryb.kind === 'test' ? markTestMode(odp) : odp;
+  } catch (e) {
+    console.error(`[asystent] błąd: ${e instanceof Error ? e.name : 'nieznany'}`);
+    return niedostepny();
+  }
+}
