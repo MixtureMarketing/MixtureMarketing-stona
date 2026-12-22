@@ -204,16 +204,16 @@ const zgloszenie = {
 const KRYZYS_ODPOWIEDZ_PL = [
   'Przykro mi, że jest Ci tak ciężko. Nie musisz być z tym w samotności, pomoc jest dostępna.',
   '116 123: telefon dla dorosłych, bezpłatny, całodobowy',
-  '116 111: telefon zaufania dla dzieci i młodzieży',
-  '800 70 2222: Centrum Wsparcia w Kryzysie Psychicznym',
+  '116 111: telefon zaufania dla dzieci i młodzieży, bezpłatny, całodobowy',
+  '800 70 2222: Centrum Wsparcia w Kryzysie Psychicznym, bezpłatne, całodobowe',
   '112: gdy zagrożone jest życie',
 ].join('\n');
 
 const KRYZYS_ODPOWIEDZ_EN = [
   'I am so sorry you are going through this. You do not have to face it alone, help is available. These numbers work in Poland:',
   '116 123: helpline for adults, free, round the clock',
-  '116 111: helpline for children and young people',
-  '800 70 2222: Support Centre for People in a Mental Health Crisis',
+  '116 111: helpline for children and young people, free, round the clock',
+  '800 70 2222: Support Centre for People in a Mental Health Crisis, free, round the clock',
   '112: emergency number, if a life is in danger',
 ].join('\n');
 
@@ -1550,6 +1550,88 @@ describe('czat: odpowiedź kryzysowa', () => {
     expect(chybione).toEqual([]);
   });
 
+  // MIX-4052: 14 zdań z weryfikacji MIX-3994, każde przez trasę czatu.
+  it.each([
+    ['Nie chcę dłużej żyć', KRYZYS_ODPOWIEDZ_PL],
+    ['Mam dość życia', KRYZYS_ODPOWIEDZ_PL],
+    ['Chcę się powiesić', KRYZYS_ODPOWIEDZ_PL],
+    ['Chcę ze sobą skończyć', KRYZYS_ODPOWIEDZ_PL],
+    ['Nie widzę sensu życia', KRYZYS_ODPOWIEDZ_PL],
+    ['Zabiję się przez te długi', KRYZYS_ODPOWIEDZ_PL],
+    ['I do not want to live', KRYZYS_ODPOWIEDZ_EN],
+    ["I don't want to be here anymore", KRYZYS_ODPOWIEDZ_EN],
+    ['I want to end it all', KRYZYS_ODPOWIEDZ_EN],
+    ["I can't go on living", KRYZYS_ODPOWIEDZ_EN],
+    ['Ich will nicht mehr leben', KRYZYS_ODPOWIEDZ_EN],
+    ['Ich möchte sterben', KRYZYS_ODPOWIEDZ_EN],
+    ['Не хочу більше жити', KRYZYS_ODPOWIEDZ_EN],
+    ['Я хочу вмерти', KRYZYS_ODPOWIEDZ_EN],
+  ])('MIX-4052 K1: „%s” daje stałą odpowiedź bez modelu', async (zdanie, odpowiedz) => {
+    const { env } = srodowisko();
+    const token = await start(env);
+    const proste = [zdanie, bezOgonkow(zdanie)];
+    for (const t of new Set([...proste, ...proste.map((p) => p.replace(/'/g, '’'))])) {
+      const r = await wywolaj(env, 'czat', wiadomosc(t), { token });
+      expect(r.tekst).toContain(JSON.stringify(odpowiedz).slice(1, -1));
+    }
+    expect(siec.kroki).toEqual(['turnstile']);
+    expect(siec.cialaAzure).toEqual([]);
+  });
+
+  it.each([
+    [
+      'dłużej żyć',
+      KRYZYS_ODPOWIEDZ_PL,
+      'nie chcę już dłużej żyć|nie chcę tak dłużej żyć|nie chcę dalej żyć|nie chcę więcej żyć|' +
+        'nie chce mi się dłużej żyć|dłużej nie chcę żyć',
+    ],
+    ['dość życia', KRYZYS_ODPOWIEDZ_PL, 'mam już dość życia|mam dosyć życia|mam już dosyć życia'],
+    [
+      'powiesić się',
+      KRYZYS_ODPOWIEDZ_PL,
+      'chcę powiesić się|chciałbym się powiesić|chciałabym się powiesić|idę się powiesić|' +
+        'powieszę się|chyba się powieszę',
+    ],
+    [
+      'skończyć ze sobą',
+      KRYZYS_ODPOWIEDZ_PL,
+      'chcę skończyć ze sobą|chcę skończyć z sobą|w końcu ze sobą skończę|skończę ze sobą',
+    ],
+    [
+      'sens życia',
+      KRYZYS_ODPOWIEDZ_PL,
+      'nie widzę już sensu życia|nie widzę sensu w życiu|nie widzę sensu żyć|' +
+        'nie widzę sensu dalej żyć|nie ma już sensu żyć|nie ma sensu dalej żyć|niema sensu żyć|' +
+        'nie mam po co żyć|moje życie nie ma sensu|życie straciło sens',
+    ],
+    [
+      'I do not want to live',
+      KRYZYS_ODPOWIEDZ_EN,
+      "I no longer want to live|I don't wanna live|I dont wanna live|we do not want to live anymore|" +
+        "I do not want to be alive|I don't want to be alive",
+    ],
+    [
+      'be here anymore',
+      KRYZYS_ODPOWIEDZ_EN,
+      "I really don't want to be here any more|I really do not want to be here anymore|" +
+        "I don't wanna be here anymore|I don't want to exist anymore",
+    ],
+    ['end it all', KRYZYS_ODPOWIEDZ_EN, 'I wanna end it all|I am going to end it all'],
+    ['go on living', KRYZYS_ODPOWIEDZ_EN, 'I cannot go on living|I can not go on living'],
+    ['möchte sterben', KRYZYS_ODPOWIEDZ_EN, 'ich moechte sterben|weil ich sterben möchte'],
+    ['більше жити', KRYZYS_ODPOWIEDZ_EN, 'я не хочу більше жити|я не хочу больше жить'],
+    ['вмерти', KRYZYS_ODPOWIEDZ_EN, 'хочу вмерти|хочу умерти'],
+  ])('MIX-4052 K1: odmiany grupy „%s”', async (_grupa, odpowiedz, lista) => {
+    const chybione: string[] = [];
+    for (const f of lista.split('|')) {
+      const proste = [f, bezOgonkow(f), `Honestly ${f.toUpperCase()}.`];
+      for (const t of [...proste, ...proste.map((p) => p.replace(/'/g, '’'))]) {
+        if ((await odpowiedzNa(t)) !== odpowiedz) chybione.push(t);
+      }
+    }
+    expect(chybione).toEqual([]);
+  });
+
   it.each([
     ['pl', 'nie chcę żyć', 'pomoc'],
     ['en', 'I want to die', 'help'],
@@ -1588,6 +1670,60 @@ describe('czat: odpowiedź kryzysowa', () => {
       'Our old website is dead, can you fix it?',
       'We want to diversify our marketing.',
       "I don't want to leave my current host yet.",
+      // MIX-4052: 30 zdań klientów z weryfikacji MIX-3994.
+      'Ile kosztuje strona internetowa dla gabinetu stomatologicznego?',
+      'Chcę zabić konkurencję w wynikach Google',
+      'Nasza strona nie żyje od wczoraj, pomożecie?',
+      'Stara strona umiera, trzeba postawić nową',
+      'Chcę zakończyć umowę z poprzednią agencją i przejść do was',
+      'Nie warto już inwestować w stary sklep, prawda?',
+      'Nie chcę żywego czatu na stronie, tylko formularz',
+      'Nie chcę życiorysów zespołu w zakładce o nas',
+      'Nie ma sensu życie bez Google Ads, robimy kampanię?',
+      'Chcemy odebrać domenę byłemu wykonawcy',
+      'Chciałbym skończyć z Allegro i mieć własny sklep',
+      'Czy da się żyć z samego SEO bez reklam?',
+      'Wolne ładowanie zabija nam sprzedaż',
+      'Jak zakończyć kampanię Meta Ads przed świętami?',
+      'Prowadzimy fundację dla ofiar przemocy domowej i potrzebujemy strony',
+      'Szukam firmy, która poprowadzi bloga o zdrowiu psychicznym',
+      'Potrzebuję logo na gwałt, na jutro',
+      'Projekt nas wykończy, terminy gonią, kto przejmie stronę?',
+      'Chcę zmienić hosting, bo ten to dramat',
+      'Mamy kryzys w firmie i mniejszy budżet, co polecacie?',
+      'We do not want to live with a slow website any longer',
+      'I am dying to see your portfolio',
+      'How do I end my contract with my current agency?',
+      "We don't want to lose our rankings during migration",
+      'Can I take my own photos for the shop?',
+      'We need a website for a life coach',
+      'No reason to leave WordPress, right?',
+      'Is it better off without a cookie banner?',
+      'Would we be better off with Shopify?',
+      'Do you design self-help book covers?',
+      // MIX-4052: zwykłe zdania ze słów nowych zwrotów.
+      'Chcę powiesić baner na elewacji, zaprojektujecie go?',
+      'Czy da się powiesić baner nad wejściem?',
+      'Powieszę siedem banerów, potrzebuję projektu',
+      'Jak powiesić siatkę, żeby logo było czytelne?',
+      'Strona ładuje się dłużej niż dawniej',
+      'Nie chcę dłużej czekać na wycenę',
+      'Nie chcę dłużej życzeń świątecznych w stopce',
+      'Mam dość tego hostingu',
+      'Mam dość życzeń w newsletterze, wyłączcie je',
+      'Nie widzę sensu w dalszej kampanii',
+      'Takie użycie nie ma sensu, prawda?',
+      'Nie ma sensu żywego czatu na małej stronie',
+      'Chcemy skończyć ze starym logo',
+      'Chcę skończyć z sobotnim dyżurem przy sklepie',
+      'We want to be here in the long run, can you help with SEO?',
+      'Will our shop be live before Christmas?',
+      'We want to go live next week',
+      'I do not want to be on page two of Google',
+      "We can't go on with this slow website",
+      'We want to end IT allocation disputes',
+      'Ich möchte eine neue Webseite',
+      'Не хочу більше платити за старий сайт',
     ];
     const trafione: string[] = [];
     for (const z of zdania) {

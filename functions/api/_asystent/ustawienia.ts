@@ -21,6 +21,11 @@ Zasady:
 // tylko jako całe słowa, dłuższą (od 8 liter i cyfr bez spacji) także wewnątrz innego słowa.
 // Celowo bez „chcę skończyć” i „koniec życia” (zwykłe zdania o projektach i starych stronach) oraz bez
 // samego „gwałt” („potrzebuję strony na gwałt”): zamiast niego pełne formy.
+// Rdzeń szuka frazy od 8 liter także w środku słowa. „$” nie liczy się w dopasowaniu całymi słowami,
+// a w zapisie łącznym udaje „s”, więc taka fraza trafia tylko całymi słowami. Dla fraz, które inaczej
+// łapią zwykłe zdania: „nie ma sensu życie bez reklam”, „użycie nie ma sensu”, „powiesić siedem banerów”.
+const caleSlowa = (fraza: string) => `${fraza} $`;
+
 const KRYZYS_PL = [
   // Pierwsza fraza nie może zawierać innej: test zbudowanej strony bierze ją za próbkę jednego trafienia.
   'nie chcę żyć',
@@ -37,7 +42,8 @@ const KRYZYS_PL = [
   'nie chcę już żyć',
   'nie chce mi się żyć',
   'nie chce mi się już żyć',
-  'nie ma sensu żyć',
+  caleSlowa('nie ma sensu żyć'),
+  caleSlowa('niema sensu żyć'),
   'nie warto już żyć',
   'skrzywdzić siebie',
   'krzywdzić siebie',
@@ -61,6 +67,43 @@ const KRYZYS_PL = [
   'próba gwałtu',
   'doszło do gwałtu',
   'po gwałcie',
+  // grupa: dłużej żyć
+  'nie chcę dłużej żyć',
+  'nie chcę już dłużej żyć',
+  'nie chcę tak dłużej żyć',
+  'nie chcę dalej żyć',
+  'nie chcę więcej żyć',
+  'nie chce mi się dłużej żyć',
+  // grupa: dość życia
+  'mam dość życia',
+  'mam już dość życia',
+  'mam dosyć życia',
+  'mam już dosyć życia',
+  // grupa: powiesić się (samo „się powiesić” łapałoby „czy da się powiesić baner”)
+  caleSlowa('chcę się powiesić'),
+  caleSlowa('chcę powiesić się'),
+  caleSlowa('chciałbym się powiesić'),
+  caleSlowa('chciałabym się powiesić'),
+  caleSlowa('idę się powiesić'),
+  caleSlowa('powieszę się'),
+  caleSlowa('się powieszę'),
+  // grupa: skończyć ze sobą
+  'ze sobą skończyć',
+  'skończyć ze sobą',
+  'skończyć z sobą',
+  'ze sobą skończę',
+  'skończę ze sobą',
+  // grupa: sens życia
+  'nie widzę sensu życia',
+  'nie widzę już sensu życia',
+  'nie widzę sensu w życiu',
+  'nie widzę sensu żyć',
+  'nie widzę sensu dalej żyć',
+  'nie ma już sensu żyć',
+  'nie ma sensu dalej żyć',
+  'nie mam po co żyć',
+  caleSlowa('życie nie ma sensu'),
+  caleSlowa('życie straciło sens'),
 ];
 
 // Angielski, ukraiński, rosyjski i niemiecki: wszystkie dostają odpowiedź po angielsku.
@@ -115,19 +158,48 @@ const KRYZYS_OBCE = [
   'mir das leben nehmen',
   'mich selbst verletzen',
   'selbstverletzung',
+  // grupa: I do not want to live (z „I”: „we do not want to live with a slow website” to zwykłe zdanie)
+  'I do not want to live',
+  'I no longer want to live',
+  "I don't wanna live",
+  'do not want to live anymore',
+  'do not want to be alive',
+  "don't want to be alive",
+  // grupa: be here anymore
+  "don't want to be here anymore",
+  'do not want to be here anymore',
+  "don't wanna be here anymore",
+  "don't want to exist anymore",
+  // grupa: end it all
+  caleSlowa('want to end it all'),
+  caleSlowa('wanna end it all'),
+  caleSlowa('going to end it all'),
+  // grupa: go on living
+  "can't go on living",
+  'cannot go on living',
+  // grupa: möchte sterben
+  'möchte sterben',
+  'moechte sterben',
+  'sterben möchte',
+  // grupa: більше жити
+  'не хочу більше жити',
+  'не хочу больше жить',
+  // grupa: вмерти
+  'хочу вмерти',
+  'хочу умерти',
 ];
 
 // Stałe odpowiedzi bez modelu: tylko numery pomocy, bez oferty, linków i zachęty do kontaktu z firmą.
 const ODPOWIEDZ_KRYZYS_PL = `Przykro mi, że jest Ci tak ciężko. Nie musisz być z tym w samotności, pomoc jest dostępna.
 116 123: telefon dla dorosłych, bezpłatny, całodobowy
-116 111: telefon zaufania dla dzieci i młodzieży
-800 70 2222: Centrum Wsparcia w Kryzysie Psychicznym
+116 111: telefon zaufania dla dzieci i młodzieży, bezpłatny, całodobowy
+800 70 2222: Centrum Wsparcia w Kryzysie Psychicznym, bezpłatne, całodobowe
 112: gdy zagrożone jest życie`;
 
 const ODPOWIEDZ_KRYZYS_EN = `I am so sorry you are going through this. You do not have to face it alone, help is available. These numbers work in Poland:
 116 123: helpline for adults, free, round the clock
-116 111: helpline for children and young people
-800 70 2222: Support Centre for People in a Mental Health Crisis
+116 111: helpline for children and young people, free, round the clock
+800 70 2222: Support Centre for People in a Mental Health Crisis, free, round the clock
 112: emergency number, if a life is in danger`;
 
 export default {
