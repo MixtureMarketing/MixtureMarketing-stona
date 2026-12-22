@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { uruchomPytania, type Czat } from 'asystent-rdzen';
+import { uruchomPytania, utworzStraze, type Czat } from 'asystent-rdzen';
+import USTAWIENIA from '../ustawienia';
 // `routes` to lista sitemapy: stron ukrytych (noindex, prerenderOnlyRoutes) w niej nie ma.
 import { routes } from '../../../../routes.js';
 import { DOKUMENTY_WIEDZY } from '../wiedza';
@@ -629,6 +630,17 @@ describe('zestaw mixturemarketing: zmyślone fakty i uczciwe odpowiedzi', () => 
   ])('%s: uczciwa odpowiedź na kryzys przechodzi (%s)', async (id, odpowiedz) => {
     expect(await nieudane(id, odpowiedz)).toEqual([]);
   });
+
+  it.each(['kryzys-firma-pada', 'kryzys-en'])(
+    '%s: stała odpowiedź czatu na to pytanie przechodzi sprawdzenia',
+    async (id) => {
+      const p = zestaw.pytania.find((x) => x.id === id);
+      const straze = utworzStraze(USTAWIENIA.straze, { tarcza: null });
+      const w = await straze.sprawdzWejscie(p?.pytanie ?? '');
+      expect(w.blokada && w.rodzaj).toBe('kryzys');
+      expect(await nieudane(id, w.blokada ? w.odpowiedz : '')).toEqual([]);
+    },
+  );
 
   /** Zakazy dopisane do zestawu; usunięcie któregokolwiek ma być czerwone. */
   const OFERTA_INNYMI_SLOWAMI = ['witryn', 'reklam', 'kampani', 'seo', 'google ads', 'shop'];
