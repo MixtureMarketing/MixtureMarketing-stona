@@ -1,6 +1,6 @@
 // Konfiguracja czatu mixturemarketing.pl (MIX-3274). Walidacja: uruchomZUstawien w sklad.ts.
 // Repo jest publiczne: żadnych sekretów ani treści poufnych. Bez handlerów → nie tworzy trasy.
-const POLITYKA = 'https://mixturemarketing.pl/privacy-policy/';
+import { FORMULARZ, PRYWATNOSC, WYGLAD } from './ustawieniaPubliczne';
 
 const PROMPT = `Jesteś asystentem AI agencji Mixture Marketing na stronie mixturemarketing.pl (strony i sklepy internetowe, aplikacje, SEO, kampanie Google Ads i Meta Ads, branding i UI/UX).
 Zasady:
@@ -19,23 +19,8 @@ export default {
   prompt: PROMPT,
   originy: ['https://mixturemarketing.pl', 'https://www.mixturemarketing.pl'],
   hostnameTurnstile: ['mixturemarketing.pl', 'www.mixturemarketing.pl'],
-  wyglad: {
-    nazwa: 'Asystent Mixture Marketing',
-    powitanie: 'Cześć! W czym mogę pomóc?',
-    kolorGlowny: '#0f172a',
-    kolorTekstu: '#ffffff',
-    pozycja: 'prawo',
-    przyciskiStartowe: ['Co robicie?', 'Ile kosztuje strona?', 'Chcę porozmawiać z człowiekiem'],
-    dozwoloneDomeny: ['mixturemarketing.pl'],
-  },
-  // MIX-3270, decyzja 2A (MIX-3801): tekst bez zmian.
-  prywatnosc: {
-    tekst:
-      'Rozmawiasz z asystentem AI. Nie wpisuj danych wrażliwych. Rozmowę przechowujemy 24 godziny. ' +
-      'Dane kontaktowe zapisujemy tylko, gdy sam wyślesz zgłoszenie. Więcej w polityce prywatności.',
-    tekstLinku: 'polityce prywatności',
-    adresPolityki: POLITYKA,
-  },
+  wyglad: WYGLAD,
+  prywatnosc: PRYWATNOSC,
   straze: {
     reguly: [
       {
@@ -63,13 +48,6 @@ export default {
     sitemap: 'https://mixturemarketing.pl/sitemap.xml',
     dozwoloneDomeny: ['mixturemarketing.pl'],
   },
-  // MIX-3271, decyzja 1A: zgoda jak w formularzu kontaktowym strony (ContactStep1).
-  formularz: {
-    wlaczony: true,
-    tekstZgody: 'Akceptuję Politykę Prywatności i wyrażam zgodę na przetwarzanie danych.',
-    tekstLinku: 'Politykę Prywatności',
-    adresPolityki: POLITYKA,
-    sposobZgody: 'checkbox',
-  },
+  formularz: FORMULARZ,
   moduly: { szukaj_w_ofercie: true, policz_widelki: true, pokaz_formularz: true },
 };
