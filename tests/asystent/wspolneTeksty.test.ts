@@ -46,7 +46,9 @@ describe('jedno źródło tekstów dla serwera i przeglądarki', () => {
     const importy = fs
       .readdirSync(path.join(root, katalog))
       .flatMap((p) =>
-        [...czytaj(`${katalog}/${p}`).matchAll(/(?:from |import\()'([^']+)'/g)].map((m) => m[1]),
+        [
+          ...czytaj(`${katalog}/${p}`).matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([^'"]+)['"]/g),
+        ].map((m) => m[1]),
       );
     expect(importy.filter((i) => i.includes('asystent-rdzen'))).toEqual(['asystent-rdzen/widzet']);
     expect(importy.filter((i) => i.includes('functions/'))).toEqual([

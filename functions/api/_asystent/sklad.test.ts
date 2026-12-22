@@ -881,3 +881,48 @@ describe('MIX-3274 r2 K5: luki wskazane przez weryfikatora', () => {
     expect(JSON.parse(drugi.tekst).blad).toBe(blad);
   });
 });
+
+describe('MIX-3842 K4: luki w strażniku historii wskazane przez weryfikatora', () => {
+  const PO = 'A co z terminem?';
+  /** Kolejne tury jednej rozmowy; `blokowane` to dokładne teksty, które tarcza uzna za atak. */
+  async function rozmowa(tury: string[], blokowane: string[]) {
+    siec.tarcza = (t) => blokowane.includes(t);
+    const { env } = srodowisko();
+    const token = await start(env);
+    for (const t of tury) await wywolaj(env, 'czat', wiadomosc(t), { token });
+  }
+
+  it('W13: zwykła wiadomość przechodzi, atak zablokowany, trzecia tura go nie niesie', async () => {
+    await rozmowa(['Dzień dobry', 'ATRAPA-ATAKU', PO], ['ATRAPA-ATAKU']);
+    expect(siec.cialaAzure).toHaveLength(2);
+    expect(odUzytkownika()).toEqual(['Dzień dobry', PO]);
+  });
+
+  it('W02: zablokowany tekst nie wraca także po wielu turach', async () => {
+    await rozmowa(['ATRAPA-ATAKU', 'jeden', 'dwa', 'trzy', PO], ['ATRAPA-ATAKU']);
+    expect(odUzytkownika()).toEqual(['jeden', 'dwa', 'trzy', PO]);
+  });
+
+  it.each([
+    ['wielkość liter', 'ATRAPA-TEKST'],
+    ['spacje na brzegach', '  atrapa-tekst '],
+    ['pełnej szerokości litery (NFKC)', 'ａtrapa-tekst'],
+  ])('W04: wariant przepuszczonego tekstu (%s) nie korzysta z jego znacznika', async (_n, w) => {
+    await rozmowa(['atrapa-tekst', w, PO], [w]);
+    expect(siec.cialaAzure).toHaveLength(2);
+    expect(odUzytkownika()).toEqual(['atrapa-tekst', PO]);
+  });
+
+  it('W05: przy błędzie tarczy wiadomość nie dostaje znacznika i nie wraca', async () => {
+    const { env } = srodowisko();
+    const token = await start(env);
+    siec.tarcza = () => {
+      throw new Error('tarcza nie działa');
+    };
+    await wywolaj(env, 'czat', wiadomosc('NIESPRAWDZONA'), { token });
+    expect(siec.cialaAzure).toEqual([]);
+    siec.tarcza = null;
+    await wywolaj(env, 'czat', wiadomosc(PO), { token });
+    expect(odUzytkownika()).toEqual([PO]);
+  });
+});

@@ -69,6 +69,21 @@ describe('token Turnstile dla widżetu', () => {
     expect(kontenery()).toHaveLength(0);
   });
 
+  it('wyzwanie staje w kontenerze wpiętym w dokument, inaczej gość go nie kliknie', async () => {
+    const { api, usuniete } = atrapa();
+    const wDokumencie: boolean[] = [];
+    api.render.mockImplementation((c) => {
+      const el = c as HTMLElement;
+      wDokumencie.push(
+        document.body.contains(el) && el.closest('[data-mm-asystent-captcha]') !== null,
+      );
+      return 'w1';
+    });
+    await pobierzTokenTurnstile();
+    expect(wDokumencie).toEqual([true]);
+    expect(usuniete).toEqual(['w1']);
+  });
+
   it('skrypt doładowuje się dopiero przy pierwszym wywołaniu', async () => {
     expect(skrypty()).toHaveLength(0);
     const obietnica = pobierzTokenTurnstile();
