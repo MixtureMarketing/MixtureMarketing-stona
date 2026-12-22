@@ -1,0 +1,106 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AKCJA_TURNSTILE, AKCJA_TURNSTILE_ZGLOSZENIA } from 'asystent-rdzen';
+import { AKCJA_STARTU, pobierzTokenTurnstile } from '@/components/features/asystent/turnstile';
+import { __resetTurnstileLoaderForTests, type TurnstileRenderOptions } from '@/utils/turnstile';
+import { TURNSTILE_PROD_SITE_KEY } from '@/config/turnstileKey';
+
+const skrypty = () => document.querySelectorAll('script[src*="challenges.cloudflare.com"]');
+const kontenery = () => document.querySelectorAll('[data-mm-asystent-captcha]');
+
+/** Atrapa api.js: każdy widget ma własny token `token-<id>`, wydawany po `execute`. */
+function atrapa() {
+  const opcje: TurnstileRenderOptions[] = [];
+  const wykonane = new Set<string>();
+  const usuniete: string[] = [];
+  const api = {
+    render: vi.fn((_c: string | HTMLElement, o: TurnstileRenderOptions) => `w${opcje.push(o)}`),
+    execute: vi.fn((w: string | HTMLElement) => void wykonane.add(String(w))),
+    reset: vi.fn(),
+    getResponse: vi.fn((w?: string | HTMLElement) =>
+      wykonane.has(String(w)) ? `token-${String(w)}` : undefined,
+    ),
+    remove: vi.fn((w: string) => void usuniete.push(w)),
+  };
+  window.turnstile = api;
+  return { api, opcje, usuniete };
+}
+
+beforeEach(() => __resetTurnstileLoaderForTests());
+afterEach(() => {
+  delete window.turnstile;
+  document.head.innerHTML = '';
+  document.body.innerHTML = '';
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+});
+
+describe('token Turnstile dla widżetu', () => {
+  it('bez argumentu daje akcję /start z rdzenia, argument przechodzi bez zmian', async () => {
+    const { opcje } = atrapa();
+    expect(AKCJA_STARTU).toBe(AKCJA_TURNSTILE);
+    await pobierzTokenTurnstile();
+    await pobierzTokenTurnstile(AKCJA_TURNSTILE_ZGLOSZENIA);
+    await pobierzTokenTurnstile('inna-akcja');
+    expect(opcje.map((o) => o.action)).toEqual([
+      'asystent-start',
+      'asystent-zgloszenie',
+      'inna-akcja',
+    ]);
+  });
+
+  it('klucz z budowy, a bez zmiennej produkcyjny', async () => {
+    const { opcje } = atrapa();
+    vi.stubEnv('VITE_TURNSTILE_SITE_KEY', '');
+    await pobierzTokenTurnstile();
+    vi.stubEnv('VITE_TURNSTILE_SITE_KEY', '1x00000000000000000000AA');
+    await pobierzTokenTurnstile();
+    expect(opcje.map((o) => o.sitekey)).toEqual([
+      TURNSTILE_PROD_SITE_KEY,
+      '1x00000000000000000000AA',
+    ]);
+  });
+
+  it('równoległe wywołania: osobne widgety, różne tokeny, wszystko posprzątane', async () => {
+    const { usuniete } = atrapa();
+    const tokeny = await Promise.all([pobierzTokenTurnstile(), pobierzTokenTurnstile('b')]);
+    expect(new Set(tokeny).size).toBe(2);
+    expect(await pobierzTokenTurnstile()).toBe('token-w3');
+    expect(usuniete.sort()).toEqual(['w1', 'w2', 'w3']);
+    expect(kontenery()).toHaveLength(0);
+  });
+
+  it('skrypt doładowuje się dopiero przy pierwszym wywołaniu', async () => {
+    expect(skrypty()).toHaveLength(0);
+    const obietnica = pobierzTokenTurnstile();
+    expect(skrypty()).toHaveLength(1);
+    atrapa();
+    (skrypty()[0] as HTMLScriptElement).onload?.(new Event('load'));
+    await expect(obietnica).resolves.toBe('token-w1');
+  });
+
+  it('zablokowany skrypt odrzuca i nie zostawia kontenera', async () => {
+    const obietnica = pobierzTokenTurnstile();
+    (skrypty()[0] as HTMLScriptElement).onerror?.(new Event('error'));
+    await expect(obietnica).rejects.toThrow('TURNSTILE_SCRIPT_ERROR');
+    expect(kontenery()).toHaveLength(0);
+  });
+
+  it('render bez identyfikatora odrzuca', async () => {
+    const { api } = atrapa();
+    api.render.mockReturnValue('');
+    await expect(pobierzTokenTurnstile()).rejects.toThrow('TURNSTILE_RENDER');
+    expect(api.execute).not.toHaveBeenCalled();
+    expect(kontenery()).toHaveLength(0);
+  });
+
+  it('brak tokenu odrzuca po limicie i usuwa widget', async () => {
+    vi.useFakeTimers();
+    const { api, usuniete } = atrapa();
+    api.getResponse.mockReturnValue(undefined);
+    const wynik = expect(pobierzTokenTurnstile()).rejects.toThrow('TURNSTILE_TIMEOUT');
+    await vi.advanceTimersByTimeAsync(25_000);
+    await wynik;
+    expect(usuniete).toEqual(['w1']);
+    expect(kontenery()).toHaveLength(0);
+  });
+});

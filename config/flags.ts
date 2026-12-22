@@ -143,3 +143,11 @@ export const isAudytPlacesEnabled = (): boolean => import.meta.env.VITE_MM_AUDYT
  */
 export const isPortfolioNpPsychonEnabled = (): boolean =>
   import.meta.env.VITE_MM_PORTFOLIO_NP_PSYCHON === '1';
+
+/**
+ * Czat „Asystent Mixture Marketing” (MIX-3274). Włączony: po starcie strony doładowuje się widżet
+ * z prawym dolnym przyciskiem (components/features/asystent); poza /portal i /admin. Trasy serwera mają
+ * osobny przełącznik ASYSTENT_WLACZONY. Wyłączony (domyślnie) = brak przycisku, żądań i chunka czatu.
+ * Preview buduje się z `VITE_MM_ASYSTENT=1` (ci.yml); produkcja i PR puste do `TAK <SHA>`.
+ */
+export const isAsystentEnabled = (): boolean => import.meta.env.VITE_MM_ASYSTENT === '1';

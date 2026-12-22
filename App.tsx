@@ -16,6 +16,8 @@ import { AuthProvider } from '@/context/AuthContext';
 import { NotificationProvider } from '@/context/NotificationContext';
 import { BreadcrumbLabelProvider } from '@/context/BreadcrumbLabelContext';
 import CookieBanner from '@/components/features/CookieBanner';
+import AsystentCzat from '@/components/features/asystent/AsystentCzat';
+import { isAsystentEnabled } from '@/config/flags';
 import { ContactType } from '@/types';
 import { appRoutes, hasOwnBreadcrumbs } from '@/config/routes';
 import { getOrganizationSchema } from '@/utils/seo/organizationSchema';
@@ -205,6 +207,9 @@ function App() {
                 </Suspense>
               </ErrorBoundary>
             )}
+
+            {/* MIX-3274: czat za VITE_MM_ASYSTENT; schowany, gdy stoi formularz kontaktowy. */}
+            {!isPrerendering && isAsystentEnabled() && <AsystentCzat ukryty={isModalOpen} />}
           </div>
         </BreadcrumbLabelProvider>
       </NotificationProvider>
