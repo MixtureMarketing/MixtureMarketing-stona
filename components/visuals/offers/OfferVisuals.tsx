@@ -96,10 +96,10 @@ export const SalesFunnelVisual: React.FC<{ scale: 'startup' | 'enterprise' }> = 
       <div className="space-y-4" aria-hidden="true">
         <h3 className="font-bold text-dark">Kanały pod jednym raportem</h3>
         <div className="grid grid-cols-2 gap-3">
-          {['Google Ads', 'Meta Ads', 'YouTube', 'E-mail / automation'].map((ch) => (
+          {['Google Ads', 'Meta Ads', 'E-mail / automation'].map((ch) => (
             <div
               key={ch}
-              className="p-4 bg-gray-50 rounded-xl border border-gray-100 text-xs font-bold text-dark text-center"
+              className="p-4 bg-gray-50 rounded-xl border border-gray-100 text-xs font-bold text-dark text-center last:col-span-2"
             >
               {ch}
             </div>

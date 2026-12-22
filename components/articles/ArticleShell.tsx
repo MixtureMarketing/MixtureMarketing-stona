@@ -218,7 +218,8 @@ const ArticleShell: React.FC<ArticleShellProps> = ({
             </div>
 
             <h1 className="text-4xl md:text-7xl font-extrabold mb-8 text-dark leading-[1.1] tracking-tight">
-              {titleParts[0]} {titleParts[1] ? ':' : ''} <br className="hidden md:block" />
+              {titleParts[0].trimEnd()}
+              {titleParts[1] ? ':' : ''} <br className="hidden md:block" />
               {titleParts[1] && (
                 <span
                   className="text-transparent bg-clip-text bg-gradient-to-r from-dark"

@@ -25,7 +25,7 @@
   - [Strona firmowa (Corporate)](https://mixturemarketing.pl/web-development/corporate/): strony www dla firm B2B i marek
   - [Aplikacja dedykowana](https://mixturemarketing.pl/web-development/custom-app/): customowe aplikacje webowe
 - [Marketing cyfrowy](https://mixturemarketing.pl/marketing/): performance marketing z naciskiem na ROI/ROAS
-  - [Google Ads](https://mixturemarketing.pl/marketing/google-ads/): kampanie SEM, Search, Display, Shopping, YouTube
+  - [Google Ads](https://mixturemarketing.pl/marketing/google-ads/): kampanie SEM, Search, Display, Shopping
   - [Meta Ads](https://mixturemarketing.pl/marketing/meta-ads/): reklamy Facebook i Instagram
   - [SEO / Pozycjonowanie](https://mixturemarketing.pl/marketing/seo/): pozycjonowanie organiczne, audyty techniczne, content
   - [Analityka GA4](https://mixturemarketing.pl/marketing/analytics/): wdrożenia Google Analytics 4, eventy, atrybucja

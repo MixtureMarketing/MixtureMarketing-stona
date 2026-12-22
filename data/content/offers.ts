@@ -51,12 +51,7 @@ export const OFFERS_CONTENT = {
       badge: 'Dominacja & Wizerunek',
       title: 'Strategie Omnichannel',
       desc: 'Kompleksowe zarządzanie budżetami reklamowymi w wielu kanałach. Zaawansowana segmentacja, automatyzacja marketingu i budowanie świadomości marki (Brand Awareness) na dużą skalę.',
-      features: [
-        'Strategia 360°',
-        'Marketing Automation',
-        'Kampanie Wideo (YouTube)',
-        'Raportowanie BI',
-      ],
+      features: ['Strategia 360°', 'Marketing Automation', 'Raportowanie BI'],
       stat: { label: 'Model rozliczeń', value: 'Flat fee / prowizja' },
       widgets: { budget: '50k+', metric: 'Marka i LTV' },
     },
