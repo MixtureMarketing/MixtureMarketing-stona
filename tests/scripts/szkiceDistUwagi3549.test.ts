@@ -301,9 +301,11 @@ describe('K1: outDir wtyczki z samymi plikami szkicu', () => {
   });
 });
 
-// Zapis dzisiejszego zachowania, nie ochrona: wzorzec nie zna liter cyrylicy podobnych do łacińskich.
-describe('K2: litery cyrylicy w ścieżce', () => {
+// Zapis dzisiejszego zachowania, nie ochrona: wzorzec nie zna liter cyrylicy podobnych do łacińskich
+// i dopuszcza najwyżej trzy separatory między "q" a "plast".
+describe('K2: litery cyrylicy i cztery separatory w ścieżce', () => {
   it.each([
+    ['cztery separatory między q a "plast"', 'portfolio/ai-q----plast/x.webp'],
     ['U+0430 zamiast a w "plast"', 'portfolio/ai-q-plаst/x.webp'],
     ['U+051B zamiast q', 'portfolio/ai-ԛ-plast/x.webp'],
   ])('K2: ryzyko przyjęte (MIX-2883): %s = brak trafienia, plik zostaje w dist', (_opis, rel) => {
