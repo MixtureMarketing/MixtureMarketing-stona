@@ -39,7 +39,7 @@ export const WYMAGANE_PLIKI = Object.freeze([
  * zmniejszenie liczby to swiadoma decyzja w osobnej karcie (test w vitestProg.test.ts pilnuje tych wartosci).
  */
 export const MIN_TESTOW = Object.freeze({
-  'tests/scripts/testyZawsze.test.ts': 33,
+  'tests/scripts/testyZawsze.test.ts': 50,
   'tests/scripts/vitestProg.test.ts': 51,
   [CHROME_TEST_FILE]: 87,
   [E2E_PROBE_FILE]: 2,

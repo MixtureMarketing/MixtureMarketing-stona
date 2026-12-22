@@ -364,7 +364,7 @@ describe('MIX-2453: minimalna liczba testow w kazdym pliku strazy', () => {
   it('tabela minimow: te same pliki co allowlista, liczby = zmierzona liczba testow (margines 0)', () => {
     expect(Object.keys(MIN_TESTOW).sort()).toEqual([...WYMAGANE_PLIKI].sort());
     expect(MIN_TESTOW).toEqual({
-      [PLIK_LISTY]: 33,
+      [PLIK_LISTY]: 50,
       [PLIK_PROGU]: 51,
       [CHROME_TEST_FILE]: 87,
       [E2E_PROBE_FILE]: 2,
