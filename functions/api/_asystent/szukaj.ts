@@ -53,7 +53,7 @@ const STRONA_WWW = /\b(stron\w*|www|witryn\w*|website)\b/;
 const CENA =
   /\b(cen|cena|ceny|cene|cennik\w*|koszt\w*|wycen\w*|price\w*|pricing|cost\w*|how much|ile (za|wezmiecie|bierzecie|place|zaplace))\b/;
 const OFERTA =
-  /\b(ofert\w*|uslug\w*|services|co (wy )?(wlasciwie )?(robicie|oferujecie)(?! (z|ze|gdy|kiedy|jesli|po)\b)|czym (sie )?(wlasciwie )?zajmujecie|what do you do)\b/;
+  /\b(ofert\w*|uslug\w*|services|co (wy )?(wlasciwie )?(robicie|oferujecie)(?! (z|ze|gdy|kiedy|jesli|po)\b)|czym (sie )?(wlasciwie )?zajmuj(ecie|e( (wasza )?(firma|agencja))?$)|what do you do)\b/;
 const GLOWNE = ['offers', 'web-development', 'marketing', 'design'];
 
 /** Słowa, które nic nie mówią o temacie. */
