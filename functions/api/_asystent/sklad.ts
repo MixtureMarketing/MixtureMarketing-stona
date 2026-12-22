@@ -41,6 +41,7 @@ import {
 import { utworzKosztD1 } from './licznikKosztuD1';
 import { utworzLicznikD1, type LicznikAtomowy } from './licznikD1';
 import { utworzPoliczWidelki } from './policzWidelki';
+import { kluczTarczy, tarczaZLimitem } from './tarczaCzatu';
 import USTAWIENIA from './ustawienia';
 import { DOKUMENTY_WIEDZY } from './wiedza';
 import { zapiszZgloszenie, type SrodowiskoZgloszenia } from './zapiszZgloszenie';
@@ -53,6 +54,7 @@ export interface SrodowiskoAsystenta extends SrodowiskoZgloszenia {
   AZURE_OPENAI_KEY?: string;
   AZURE_OPENAI_ENDPOINT?: string;
   AZURE_OPENAI_DEPLOYMENT?: string;
+  /** Bez niego tarcza bierze AZURE_OPENAI_KEY, tylko gdy oba adresy to to samo konto Azure. */
   AZURE_CONTENT_SAFETY_KEY?: string;
   AZURE_CONTENT_SAFETY_ENDPOINT?: string;
   CACHE?: KVNamespace;
@@ -95,7 +97,7 @@ export const FABRYKI: Fabryki = {
 /** Nazwy brakujących sekretów i wiązań (bez wartości). */
 export function braki(env: SrodowiskoAsystenta): string[] {
   const lista: string[] = TEKSTY.filter((n) => {
-    const v: unknown = env[n];
+    const v: unknown = n === 'AZURE_CONTENT_SAFETY_KEY' ? kluczTarczy(env) : env[n];
     return typeof v !== 'string' || v.trim() === '';
   });
   if (hmacSecret(env.ASYSTENT_SEKRET) === null) lista.push('ASYSTENT_SEKRET');
@@ -111,12 +113,9 @@ function odmowa(status: number, blad: string, komunikat: string): Response {
   });
 }
 
-const niedostepny = () =>
-  odmowa(
-    503,
-    'blad',
-    'Asystent jest chwilowo niedostępny. Spróbuj później albo napisz do nas przez formularz.',
-  );
+const KOMUNIKAT_NIEDOSTEPNY =
+  'Asystent jest chwilowo niedostępny. Spróbuj później albo napisz do nas przez formularz.';
+const niedostepny = () => odmowa(503, 'blad', KOMUNIKAT_NIEDOSTEPNY);
 
 /**
  * Tylko tryb testowy Turnstile (sekret testowy na hoście Preview z turnstileMode): siteverify zwraca stałe
@@ -238,18 +237,23 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     apiKey: env.AZURE_OPENAI_KEY as string,
     maxCompletionTokens: u.limity.maxDlugoscOdpowiedzi,
   });
-  const straze = utworzStraze(u.straze, {
-    tarcza: utworzTarcze({
-      endpoint: env.AZURE_CONTENT_SAFETY_ENDPOINT as string,
-      apiKey: env.AZURE_CONTENT_SAFETY_KEY as string,
-    }),
+  const tarcza = utworzTarcze({
+    endpoint: env.AZURE_CONTENT_SAFETY_ENDPOINT as string,
+    apiKey: kluczTarczy(env) as string,
   });
+  // 'blokuj' na sztywno: z 'przepusc' błąd tarczy albo wyczerpany limit wpuszczałby do modelu.
+  const straze = utworzStraze(
+    { ...u.straze, przyBledzieTarczy: 'blokuj' },
+    { tarcza: tarczaZLimitem(tarcza, licznik) },
+  );
 
   async function* czat(z: ZadanieObslugi): AsyncGenerator<ZdarzenieModelu> {
     const ostatnia = z.messages[z.messages.length - 1];
     const wynik = await straze.sprawdzWejscie(ostatnia?.role === 'user' ? ostatnia.content : '');
     if (wynik.blokada) {
-      yield { type: 'tekst', delta: wynik.odpowiedz };
+      // Awaria albo limit tarczy to nie atak: gość widzi „chwilowo niedostępny”.
+      const delta = wynik.rodzaj === 'blad_tarczy' ? KOMUNIKAT_NIEDOSTEPNY : wynik.odpowiedz;
+      yield { type: 'tekst', delta };
       // Modelu nie wołano: bez tego zużycia rdzeń policzyłby górny szacunek i same zablokowane
       // wiadomości wyczerpałyby budżet dnia.
       yield {
