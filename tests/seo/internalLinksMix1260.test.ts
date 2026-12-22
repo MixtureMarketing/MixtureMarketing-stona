@@ -110,9 +110,9 @@ describe('MIX-1260: linki kontekstowe w treści (A09 + A10)', () => {
   it.each(LINKS)('%s: %s ma <Link to="%s"> z anchorem "%s"', (_id, file, href, anchor) => {
     expect(href.endsWith('/'), `href ${href} bez slasha na końcu`).toBe(true);
     const src = squash(read(file));
-    // anchor w tym samym elemencie Link: bez </Link> między otwarciem a anchorem
+    // anchor w tym samym elemencie Link: bez </Link> między otwarciem a anchorem (TextLink = Link z podkreśleniem, MIX-3984)
     const re = new RegExp(
-      `<Link[^>]*?to="${esc(href)}"[^>]*>(?:(?!</Link>).){0,200}?${esc(anchor)}`,
+      `<(?:Text)?Link[^>]*?to="${esc(href)}"[^>]*>(?:(?!</(?:Text)?Link>).){0,200}?${esc(anchor)}`,
       'i',
     );
     expect(re.test(src), `${file}: brak <Link to="${href}"> z anchorem „${anchor}”`).toBe(true);

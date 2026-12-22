@@ -20,6 +20,7 @@ import Button from '../common/Button';
 import AmbientBackground from '../common/AmbientBackground';
 import LazyMap from '../common/LazyMap';
 import FounderCard from '../common/FounderCard';
+import TextLink from '../common/TextLink';
 import StickyMobileBar from '../common/StickyMobileBar';
 import { CountUp } from '../common/CountUp';
 import { useModal } from '../../context/ModalContext';
@@ -417,9 +418,9 @@ const AgencjaInteraktywnaRzeszow: React.FC = () => {
                     <CheckCircle2 size={18} className="text-success flex-shrink-0 mt-0.5" />
                     <span>
                       Kancelarie prawne,{' '}
-                      <Link to="/branza/medycyna/" className="text-secondary hover:underline">
+                      <TextLink to="/branza/medycyna/" className="text-secondary">
                         gabinety medyczne
-                      </Link>
+                      </TextLink>
                       , fizjoterapia
                     </span>
                   </li>

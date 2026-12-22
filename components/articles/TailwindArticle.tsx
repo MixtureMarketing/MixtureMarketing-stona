@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 
 import AnimateOnScroll from '../common/AnimateOnScroll';
+import ScrollRegion from '../common/ScrollRegion';
 import SectionHeader from '../common/SectionHeader';
 import Button from '../common/Button';
 import { LEGACY_ARTICLES as ARTICLES } from '../../services/cms/legacyArticles';
@@ -156,11 +157,9 @@ const TailwindArticle = () => {
           subtitle={CONTENT.comparison.subtitle}
           align="left"
         />
-        <div
+        <ScrollRegion
+          label={`Tabela porównawcza: ${CONTENT.comparison.title}`}
           className="overflow-x-auto rounded-2xl border border-gray-200 shadow-lg mt-8 not-prose"
-          tabIndex={0}
-          role="region"
-          aria-label={`Tabela porównawcza: ${CONTENT.comparison.title}`}
         >
           <table className="w-full text-left bg-white">
             <thead className="bg-gray-50 border-b border-gray-200">
@@ -186,7 +185,7 @@ const TailwindArticle = () => {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       </div>
 
       {/* MYTH SECTION */}
