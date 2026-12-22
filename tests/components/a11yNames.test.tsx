@@ -31,7 +31,7 @@ describe('ScrollRegion — przewijany obszar osiągalny z klawiatury', () => {
     );
     const region = screen.getByRole('region', { name: 'Przykład kodu' });
     expect(region.tagName).toBe('PRE');
-    expect(region.className).toBe('overflow-x-auto text-sm');
+    expect(region).toHaveClass('overflow-x-auto', 'text-sm');
   });
 });
 

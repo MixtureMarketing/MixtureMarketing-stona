@@ -67,6 +67,12 @@ describe('przewijana tabela w artykule ma fokus i nazwę (axe: scrollable-region
     expect(region).toHaveAttribute('tabindex', '0');
     expect(region).toHaveClass('overflow-x-auto');
     expect(within(region).getByRole('table')).toBeInTheDocument();
+    // shadow-2xl kontenera nadpisuje globalny pierścień z index.css, dlatego własny w ScrollRegion
+    expect(region).toHaveClass(
+      'focus-visible:ring-2',
+      'focus-visible:ring-secondary',
+      'focus-visible:ring-offset-2',
+    );
   });
 });
 
@@ -78,6 +84,7 @@ it('plakietka „System Live”: biały tekst na emerald-700 (5,4:1), nie na eme
 // --- strażnik źródeł: ta sama usterka w innym artykule albo na innej stronie ---
 
 const SCROLL = /(^|[\s"'`])overflow-(x-)?(auto|scroll)(?=$|[\s"'`])/;
+const SHADOW = /(^|[\s"'`])shadow(-\w+)?(?=$|[\s"'`])/;
 const HOVER_ONLY = /(^|[\s"'`])hover:underline(?=$|[\s"'`])/;
 const ALWAYS_DISTINCT =
   /(^|[\s"'`])(underline|border-b(-\d)?|font-(medium|semibold|bold|extrabold|black))(?=$|[\s"'`])/;
@@ -126,6 +133,8 @@ const findDefects = (code: string): string[] => {
       const reachable =
         tag === 'ScrollRegion' ||
         (attr(open, source, 'tabIndex') === '{0}' &&
+          // cień (box-shadow z klasy) nadpisuje globalny pierścień fokusu: tylko ScrollRegion go ma
+          !SHADOW.test(className) &&
           attr(open, source, 'role') !== undefined &&
           attr(open, source, 'aria-label') !== undefined);
       const content = ts.factory.createNodeArray(node.children);
@@ -164,6 +173,16 @@ describe('strażnik źródeł', () => {
     [
       'sam tabIndex, bez nazwy',
       '<div tabIndex={0} className="overflow-auto">x</div>',
+      ['przewijanie:1'],
+    ],
+    [
+      'ręczny komplet atrybutów',
+      '<div tabIndex={0} role="region" aria-label="T" className="overflow-auto">x</div>',
+      [],
+    ],
+    [
+      'ręczny komplet z cieniem',
+      '<div tabIndex={0} role="region" aria-label="T" className="overflow-auto shadow-lg">x</div>',
       ['przewijanie:1'],
     ],
     ['ScrollRegion', '<ScrollRegion label="T" className="overflow-x-auto">x</ScrollRegion>', []],
