@@ -265,3 +265,131 @@ describe('MIX-3842 K2: otwarte okno a baner zgód', () => {
     expect(okno()).toEqual(['visible', '', '']);
   });
 });
+
+describe('MIX-3842 K2: fokus po powrocie okna', () => {
+  const korzen = () => kontener().querySelector('asystent-czat')!.shadowRoot!;
+  const pole = () => korzen().querySelector('textarea')!;
+  const fokus = () => korzen().activeElement;
+
+  /** Otwarte okno ze szkicem i fokusem w polu; baner chowa je, a jsdom sam nie zdejmuje fokusu. */
+  async function schowane(przed: () => void = () => undefined) {
+    czat = uruchomCzat();
+    korzen().querySelector<HTMLButtonElement>('.uruchom')!.click();
+    pole().value = 'szkic';
+    expect(fokus()).toBe(pole());
+    przed();
+    wysokosci.baner = 500;
+    const b = baner();
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('hidden'));
+    pole().blur();
+    expect(fokus()).toBeNull();
+    return async () => {
+      b.remove();
+      await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('visible'));
+    };
+  }
+
+  it('był w polu: wraca do pola, ze szkicem i bez przewijania strony', async () => {
+    const pokaz = await schowane();
+    const focus = vi.spyOn(pole(), 'focus');
+    await pokaz();
+    expect(fokus()).toBe(pole());
+    expect(pole().value).toBe('szkic');
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  });
+
+  it('wraca także po zamknięciu menu', async () => {
+    czat = uruchomCzat();
+    korzen().querySelector<HTMLButtonElement>('.uruchom')!.click();
+    const menu = dodaj({ id: 'mobile-menu', 'aria-hidden': 'false' });
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('hidden'));
+    pole().blur();
+    menu.setAttribute('aria-hidden', 'true');
+    await vi.waitFor(() => expect(fokus()).toBe(pole()));
+  });
+
+  it('nie był w polu: nie wraca', async () => {
+    const pokaz = await schowane(() => pole().blur());
+    await pokaz();
+    expect(fokus()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('pamięta stan z chwili schowania, nie z poprzedniego razu', async () => {
+    const pokaz = await schowane();
+    await pokaz();
+    pole().blur();
+    wysokosci.baner = 500;
+    const b = baner();
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('hidden'));
+    b.remove();
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('visible'));
+    expect(fokus()).toBeNull();
+  });
+
+  it('kolejny pomiar schowanego okna nie gubi pamięci o fokusie', async () => {
+    const pokaz = await schowane();
+    wysokosci.baner = 501;
+    window.dispatchEvent(new Event('resize'));
+    await new Promise((r) => requestAnimationFrame(r));
+    await pokaz();
+    expect(fokus()).toBe(pole());
+  });
+
+  it.each(['input', 'textarea', 'select', 'div[contenteditable]'])(
+    'gość był w innym polu (%s), choć już je opuścił: nie wraca',
+    async (rodzaj) => {
+      const pokaz = await schowane();
+      const inne = document.createElement(rodzaj.split('[')[0]!);
+      if (rodzaj.includes('[')) {
+        inne.setAttribute('contenteditable', 'true');
+        inne.tabIndex = 0;
+      }
+      document.body.appendChild(inne);
+      inne.focus();
+      expect(document.activeElement).toBe(inne);
+      inne.blur();
+      await pokaz();
+      expect(fokus()).toBeNull();
+    },
+  );
+
+  it('pole w cudzym Shadow DOM też się liczy', async () => {
+    const pokaz = await schowane();
+    const gospodarz = dodaj({});
+    const inne = document.createElement('input');
+    gospodarz.attachShadow({ mode: 'open' }).appendChild(inne);
+    inne.focus();
+    inne.blur();
+    await pokaz();
+    expect(fokus()).toBeNull();
+  });
+
+  it('przycisk banera to nie pole: po jego zniknięciu fokus wraca', async () => {
+    const pokaz = await schowane();
+    const przycisk = document.body.appendChild(document.createElement('button'));
+    przycisk.focus();
+    przycisk.remove();
+    await pokaz();
+    expect(fokus()).toBe(pole());
+  });
+
+  it('nie zabiera fokusu z elementu strony, który go trzyma', async () => {
+    const pokaz = await schowane();
+    const link = document.body.appendChild(document.createElement('button'));
+    link.focus();
+    await pokaz();
+    expect(document.activeElement).toBe(link);
+  });
+
+  it('zniszcz() zdejmuje nasłuch fokusu', () => {
+    const zdejmij = vi.spyOn(document, 'removeEventListener');
+    const dodany = vi.spyOn(document, 'addEventListener');
+    czat = uruchomCzat();
+    const nasz = dodany.mock.calls.find(([typ]) => typ === 'focusin');
+    expect(nasz?.[2]).toBe(true);
+    czat.zniszcz();
+    czat = undefined;
+    expect(zdejmij).toHaveBeenCalledWith('focusin', nasz![1], true);
+  });
+});

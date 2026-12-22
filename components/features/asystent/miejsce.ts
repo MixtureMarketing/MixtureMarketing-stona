@@ -2,7 +2,7 @@
 // (16 px od dołu), więc dokładamy reguły do otwartego Shadow DOM i podajemy wartości zmiennymi CSS.
 // Przycisk staje nad banerem albo paskiem; otwarte okno kończy się nad banerem (MIX-3842), a gdy nie ma
 // na to miejsca, chowa się razem z przyciskiem do zamknięcia banera. Przy otwartym menu chowa się całość.
-// Rozmowa zostaje.
+// Rozmowa zostaje, a fokus wraca do pola wiadomości, jeśli tam był i gość nie zajął się innym polem.
 const BANER = '[role="region"][aria-label="Baner plików cookies"]';
 const PASEK = '[data-sticky-bar-panel]';
 const OTWARTE_MENU = '#mobile-menu[aria-hidden="false"]';
@@ -11,6 +11,7 @@ const NAJMNIEJSZE_OKNO = 240;
 const WYSOKOSC_PRZYCISKU = 56;
 /** Stały nagłówek strony (h-20): przycisk nie wjeżdża na niego. */
 const NAGLOWEK = 80;
+const POLA = 'input,textarea,select,[contenteditable]:not([contenteditable="false"])';
 // `.starty` i `.pisanie`: w niskim oknie kurczą się przyciski startowe, nie pole wiadomości.
 const STYL =
   '.uruchom{bottom:var(--mm-czat-dol,16px);visibility:var(--mm-czat-widok,visible)}' +
@@ -27,6 +28,27 @@ export function pilnujMiejsca(kontener: HTMLElement): () => void {
 
   const rozmiary = typeof ResizeObserver === 'function' ? new ResizeObserver(zaplanuj) : null;
   let klatka = 0;
+  const pole = korzen.querySelector('textarea');
+  let oknoByloWidac = true;
+  let oddajFokus = false;
+
+  /** Chowane okno traci fokus w przeglądarce, więc pamiętamy, czy był w polu wiadomości. */
+  function pilnujFokusu(widac: boolean): void {
+    if (widac === oknoByloWidac) return;
+    oknoByloWidac = widac;
+    if (!widac) {
+      oddajFokus = korzen!.activeElement === pole;
+      return;
+    }
+    // Tylko gdy nic innego nie trzyma fokusu (także ramka z polem w środku).
+    if (oddajFokus && document.activeElement === document.body) pole?.focus({ preventScroll: true });
+    oddajFokus = false;
+  }
+
+  function innePole(zdarzenie: FocusEvent): void {
+    const cel = zdarzenie.composedPath()[0];
+    if (cel instanceof Element && cel.matches(POLA)) oddajFokus = false;
+  }
 
   function wysokosc(selektor: string): number {
     const element = document.querySelector<HTMLElement>(selektor);
@@ -51,10 +73,8 @@ export function pilnujMiejsca(kontener: HTMLElement): () => void {
     // Bez miejsca na okno nie ma też przycisku: stuknięcie nic by nie otworzyło.
     const przycisk = miesciSie && oknoMiesciSie && !menu;
     kontener.style.setProperty('--mm-czat-widok', przycisk ? 'visible' : 'hidden');
-    kontener.style.setProperty(
-      '--mm-czat-okno-widok',
-      oknoMiesciSie && !menu ? 'visible' : 'hidden',
-    );
+    const okno = oknoMiesciSie && !menu;
+    kontener.style.setProperty('--mm-czat-okno-widok', okno ? 'visible' : 'hidden');
     if (baner > 0 && oknoMiesciSie) {
       kontener.style.setProperty('--mm-czat-okno-dol', `${baner + 8}px`);
       kontener.style.setProperty('--mm-czat-okno-max', `${oknoMax}px`);
@@ -62,6 +82,8 @@ export function pilnujMiejsca(kontener: HTMLElement): () => void {
       kontener.style.removeProperty('--mm-czat-okno-dol');
       kontener.style.removeProperty('--mm-czat-okno-max');
     }
+    // Po ustawieniu zmiennych: w schowane okno przeglądarka nie wpuści fokusu.
+    pilnujFokusu(okno);
   }
 
   function zaplanuj(): void {
@@ -76,6 +98,7 @@ export function pilnujMiejsca(kontener: HTMLElement): () => void {
     attributeFilter: ['data-sticky-mobile-bar', 'aria-hidden'],
   });
   window.addEventListener('resize', zaplanuj);
+  document.addEventListener('focusin', innePole, true);
   mierz();
 
   return () => {
@@ -83,5 +106,6 @@ export function pilnujMiejsca(kontener: HTMLElement): () => void {
     zmiany.disconnect();
     rozmiary?.disconnect();
     window.removeEventListener('resize', zaplanuj);
+    document.removeEventListener('focusin', innePole, true);
   };
 }
