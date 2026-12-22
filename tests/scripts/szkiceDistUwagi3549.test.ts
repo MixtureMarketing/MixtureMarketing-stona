@@ -196,14 +196,20 @@ describe('K2: outDir wtyczki szkiceDistPlugin', () => {
 
 describe('K2: formy ataku na ścieżkę', () => {
   it.each([
-    ['cała nazwa katalogu pełnej szerokości', 'portfolio/ａｉ－ｑ－ｐｌａｓｔ/x.webp'],
-    ['nazwa pliku pełnej szerokości', 'portfolio/inna/ＡＩ－Ｑ－ＰＬＡＳＴ.webp'],
+    [
+      'cała nazwa katalogu pełnej szerokości',
+      'portfolio/\uFF41\uFF49\uFF0D\uFF51\uFF0D\uFF50\uFF4C\uFF41\uFF53\uFF54/x.webp',
+    ],
+    [
+      'nazwa pliku pełnej szerokości',
+      'portfolio/inna/\uFF21\uFF29\uFF0D\uFF31\uFF0D\uFF30\uFF2C\uFF21\uFF33\uFF34.webp',
+    ],
     ['łącznik %2d małą literą', 'portfolio/ai-q%2dplast/x.webp'],
     ['łącznik podwójnie zakodowany %252D', 'portfolio/ai-q%252Dplast/x.webp'],
     ['litera q zakodowana %71', 'portfolio/ai-%71-plast/x.webp'],
     ['wielkie litery', 'portfolio/AI-Q-PLAST/X.WEBP'],
-    ['U+00AD w środku słowa', 'portfolio/ai-q-pl­ast/x.webp'],
-    ['U+200B w środku słowa', 'portfolio/ai-q-pl​ast/x.webp'],
+    ['U+00AD w środku słowa', 'portfolio/ai-q-pl\u00ADast/x.webp'],
+    ['U+200B w środku słowa', 'portfolio/ai-q-pl\u200Bast/x.webp'],
     ['nazwa rozbita na dwa katalogi', 'portfolio/ai-q/plast/x.webp'],
     ['nazwa tylko w pliku w korzeniu dist', 'ai-q-plast-928.webp'],
   ])('K2: %s = trafienie i usunięcie', (_opis, rel) => {
