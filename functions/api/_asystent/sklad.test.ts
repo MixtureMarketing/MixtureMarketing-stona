@@ -923,6 +923,24 @@ describe('MIX-3842 K4: luki w strażniku historii wskazane przez weryfikatora', 
     expect(odUzytkownika()).toEqual([zwykla, PO]);
   });
 
+  // Ponad 500 znaków: klucz z samego początku treści nie odróżni dopisku.
+  const DLUGA = 'Prowadzimy sklep z meblami i chcemy nowej strony z katalogiem. '.repeat(10).trim();
+
+  it.each([
+    ['dopisek po ponad 30 znakach', DLUGA.slice(0, 40), `${DLUGA.slice(0, 40)} ATRAPA`],
+    ['dopisek po ponad 64 znakach', DLUGA.slice(0, 100), `${DLUGA.slice(0, 100)} ATRAPA`],
+    ['dopisek po ponad 500 znakach', DLUGA, `${DLUGA} ATRAPA`],
+    ['druga linia', 'Pierwsza linia', 'Pierwsza linia\nATRAPA'],
+    ['kolejność słów', 'jeden dwa trzy', 'trzy dwa jeden'],
+    ['znak niewidoczny', 'jeden dwa', 'jeden\u200b dwa'],
+    ['więcej spacji w środku', 'jeden dwa', 'jeden   dwa'],
+    ['nowa linia i tabulator zamiast spacji', 'jeden dwa trzy', 'jeden\ndwa\ttrzy'],
+  ])('X1: wariant przepuszczonej wiadomości (%s) nie wraca', async (_n, zwykla, atak) => {
+    await rozmowa([zwykla, atak, PO], [atak]);
+    expect(siec.cialaAzure).toHaveLength(2);
+    expect(odUzytkownika()).toEqual([zwykla, PO]);
+  });
+
   it('W05: przy błędzie tarczy wiadomość nie dostaje znacznika i nie wraca', async () => {
     const { env } = srodowisko();
     const token = await start(env);

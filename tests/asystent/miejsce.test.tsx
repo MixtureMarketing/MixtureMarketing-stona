@@ -389,6 +389,103 @@ describe('MIX-3842 K2: fokus po powrocie okna', () => {
     expect(document.activeElement).toBe(link);
   });
 
+  /**
+   * Przeglądarka, której klawiatura ekranowa zmniejsza układ strony: fokus w polu = ekran niższy
+   * o 300 px, utrata = pełny. Schowane pole traci fokus (jsdom sam tego nie robi). Po 20 klatkach
+   * oddaje liczbę zmian fokusu.
+   */
+  async function zKlawiatura(wysokoscBanera: number) {
+    vi.stubGlobal('innerHeight', 800);
+    if (wysokoscBanera) {
+      wysokosci.baner = wysokoscBanera;
+      baner();
+    }
+    czat = uruchomCzat();
+    let zmian = 0;
+    const ekran = (h: number) => {
+      zmian++;
+      vi.stubGlobal('innerHeight', h);
+      window.dispatchEvent(new Event('resize'));
+    };
+    pole().addEventListener('focus', () => ekran(500));
+    pole().addEventListener('blur', () => ekran(800));
+    korzen().querySelector<HTMLButtonElement>('.uruchom')!.click();
+    pole().value = 'szkic';
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => requestAnimationFrame(r));
+      if (zmienna('okno-widok') === 'hidden' && fokus() === pole()) pole().blur();
+    }
+    return zmian;
+  }
+
+  it('MIX-3842 r3: klawiatura przy otwartym banerze nie zapętla okna', async () => {
+    // Fokus, okno się chowa, utrata fokusu i koniec: okno wraca ze szkicem, bez fokusu.
+    expect(await zKlawiatura(300)).toBe(2);
+    expect(zmienna('okno-widok')).toBe('visible');
+    expect(fokus()).toBeNull();
+    expect(pole().value).toBe('szkic');
+  });
+
+  it('klawiatura bez banera: okno zostaje, fokus też', async () => {
+    expect(await zKlawiatura(0)).toBe(1);
+    expect(zmienna('okno-widok')).toBe('visible');
+    expect(fokus()).toBe(pole());
+  });
+
+  it.each([400, 200, 0])('bez banera okno nie zależy od wysokości ekranu (%i px)', (h) => {
+    vi.stubGlobal('innerHeight', h);
+    czat = uruchomCzat();
+    expect(zmienna('okno-widok')).toBe('visible');
+  });
+
+  it('okno wraca przy wciąż obecnym banerze: szkic zostaje, fokusu nie bierze, także po zamknięciu banera', async () => {
+    czat = uruchomCzat();
+    korzen().querySelector<HTMLButtonElement>('.uruchom')!.click();
+    pole().value = 'szkic';
+    const b = baner();
+    wysokosci.baner = 500;
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('hidden'));
+    pole().blur();
+    // Najniższy baner, jaki w ogóle da się zmierzyć.
+    wysokosci.baner = 1;
+    window.dispatchEvent(new Event('resize'));
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('visible'));
+    expect(fokus()).toBeNull();
+    expect(pole().value).toBe('szkic');
+    // Okno już stoi: późniejsze zamknięcie banera to nie jego powrót.
+    b.remove();
+    await vi.waitFor(() => expect(zmienna('okno-max')).toBe(''));
+    expect(fokus()).toBeNull();
+  });
+
+  it('sam dolny pasek to nie baner: fokus wraca po zamknięciu menu', async () => {
+    pasek();
+    document.body.dataset.stickyMobileBar = 'true';
+    czat = uruchomCzat();
+    korzen().querySelector<HTMLButtonElement>('.uruchom')!.click();
+    const menu = dodaj({ id: 'mobile-menu', 'aria-hidden': 'false' });
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('hidden'));
+    pole().blur();
+    menu.setAttribute('aria-hidden', 'true');
+    await vi.waitFor(() => expect(fokus()).toBe(pole()));
+    expect(dol()).toBe('76px');
+  });
+
+  it('fokus na przycisku w czacie to nie pole wiadomości: pole go nie dostaje (N4)', async () => {
+    czat = uruchomCzat();
+    korzen().querySelector<HTMLButtonElement>('.uruchom')!.click();
+    const przycisk = korzen().querySelector<HTMLButtonElement>('.okno button')!;
+    przycisk.focus();
+    expect(fokus()).toBe(przycisk);
+    wysokosci.baner = 500;
+    const b = baner();
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('hidden'));
+    przycisk.blur();
+    b.remove();
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('visible'));
+    expect(fokus()).toBeNull();
+  });
+
   it('zniszcz() zdejmuje nasłuch fokusu', () => {
     const zdejmij = vi.spyOn(document, 'removeEventListener');
     const dodany = vi.spyOn(document, 'addEventListener');

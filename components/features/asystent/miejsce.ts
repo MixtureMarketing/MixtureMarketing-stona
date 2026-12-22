@@ -2,7 +2,9 @@
 // (16 px od dołu), więc dokładamy reguły do otwartego Shadow DOM i podajemy wartości zmiennymi CSS.
 // Przycisk staje nad banerem albo paskiem; otwarte okno kończy się nad banerem (MIX-3842), a gdy nie ma
 // na to miejsca, chowa się razem z przyciskiem do zamknięcia banera. Przy otwartym menu chowa się całość.
-// Rozmowa zostaje, a fokus wraca do pola wiadomości, jeśli tam był i gość nie zajął się innym polem.
+// Rozmowa zostaje, a fokus wraca do pola wiadomości, jeśli tam był i gość nie zajął się innym polem,
+// ale tylko gdy na stronie nie ma banera: z banerem klawiatura ekranowa (niższa strona) chowałaby
+// okno, a oddany fokus otwierałby ją znowu, bez końca.
 const BANER = '[role="region"][aria-label="Baner plików cookies"]';
 const PASEK = '[data-sticky-bar-panel]';
 const OTWARTE_MENU = '#mobile-menu[aria-hidden="false"]';
@@ -33,15 +35,16 @@ export function pilnujMiejsca(kontener: HTMLElement): () => void {
   let oddajFokus = false;
 
   /** Chowane okno traci fokus w przeglądarce, więc pamiętamy, czy był w polu wiadomości. */
-  function pilnujFokusu(widac: boolean): void {
+  function pilnujFokusu(widac: boolean, baner: number): void {
     if (widac === oknoByloWidac) return;
     oknoByloWidac = widac;
     if (!widac) {
       oddajFokus = korzen!.activeElement === pole;
       return;
     }
-    // Tylko gdy nic innego nie trzyma fokusu (także ramka z polem w środku).
-    if (oddajFokus && document.activeElement === document.body)
+    // Tylko bez banera (wtedy widoczność okna nie zależy od wysokości ekranu, więc fokus go znów nie
+    // schowa) i gdy nic innego nie trzyma fokusu (także ramka z polem w środku).
+    if (baner === 0 && oddajFokus && document.activeElement === document.body)
       pole?.focus({ preventScroll: true });
   }
 
@@ -69,6 +72,7 @@ export function pilnujMiejsca(kontener: HTMLElement): () => void {
     const miesciSie = zajete === 0 || dol + WYSOKOSC_PRZYCISKU + NAGLOWEK <= window.innerHeight;
     kontener.style.setProperty('--mm-czat-dol', `${miesciSie ? dol : 16}px`);
     const oknoMax = window.innerHeight - baner - 8;
+    // Bez banera okno NIE zależy od wysokości ekranu; na tym stoi oddawanie fokusu (pilnujFokusu).
     const oknoMiesciSie = baner === 0 || oknoMax >= NAJMNIEJSZE_OKNO;
     // Bez miejsca na okno nie ma też przycisku: stuknięcie nic by nie otworzyło.
     const przycisk = miesciSie && oknoMiesciSie && !menu;
@@ -83,7 +87,7 @@ export function pilnujMiejsca(kontener: HTMLElement): () => void {
       kontener.style.removeProperty('--mm-czat-okno-max');
     }
     // Po ustawieniu zmiennych: w schowane okno przeglądarka nie wpuści fokusu.
-    pilnujFokusu(okno);
+    pilnujFokusu(okno, baner);
   }
 
   function zaplanuj(): void {
