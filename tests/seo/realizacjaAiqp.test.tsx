@@ -3,7 +3,7 @@
 // Włączony = wpis z repo na liście, strona z tym samym szablonem, JSON-LD z bezwzględnym zdjęciem,
 // linki do strony usługi AI i wyceny; tekst zgodny ze szkicem docs/tresci/MIX-1275.md.
 import React from 'react';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { render, screen, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -205,6 +205,34 @@ const norm = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/** Zaślepka redakcyjna: nie może trafić do niczego, co pokazuje budowa produkcyjna. */
+const ZASLEPKA = /\[\s*do\s+uzupe[łl]nienia/iu;
+
+describe('treść stron z repo nie ma zaślepek', () => {
+  const root = resolve(__dirname, '../..');
+  // Katalogi i pliki, z których budowa bierze treść stron (docs/ i tests/ nie są publikowane).
+  const zrodla = ['components', 'config', 'context', 'data', 'hooks', 'lib', 'public', 'services']
+    .concat(['utils', 'App.tsx', 'index.html', 'routes.js', 'prerender.js'])
+    .flatMap((wpis) => {
+      const pelna = resolve(root, wpis);
+      if (statSync(pelna).isFile()) return [wpis];
+      return readdirSync(pelna, { recursive: true, encoding: 'utf8' }).map((f) => `${wpis}/${f}`);
+    })
+    .filter((f) => /\.(tsx?|[cm]?js|json|html|md|txt|xml)$/.test(f));
+
+  it('skan obejmuje pliki treści (nie jest pusty)', () => {
+    expect(zrodla.length).toBeGreaterThan(100);
+    expect(zrodla).toContain('data/realizacje/aiQPlast.ts');
+    expect(zrodla).toContain('data/realizacje/psychon.ts');
+    expect(zrodla).toContain('public/llms.txt');
+  });
+
+  it('żaden plik treści nie ma „[do uzupełnienia”', () => {
+    const trafienia = zrodla.filter((f) => ZASLEPKA.test(readFileSync(resolve(root, f), 'utf8')));
+    expect(trafienia).toEqual([]);
+  });
+});
+
 describe('treść realizacji (kryterium 1)', () => {
   it('title ≤ 60 znaków i z marką; meta ≤ 155; H1 = tytuł', () => {
     const title = caseStudyTitle(AIQP_CASE_STUDY.title, 'Mixture Marketing');
@@ -241,9 +269,9 @@ describe('treść realizacji (kryterium 1)', () => {
     for (const b of allBlocks) expect(d).toContain(norm(spansText(b)));
   });
 
-  it('brak źródła = „[do uzupełnienia przez Jakuba]” (3 miejsca), bez danych osobowych', () => {
+  it('bez zaślepek „[do uzupełnienia” i bez danych osobowych', () => {
     const text = allBlocks.map(spansText).join('\n');
-    expect(text.match(/\[do uzupełnienia przez Jakuba\]/g)).toHaveLength(3);
+    expect(text).not.toMatch(ZASLEPKA);
     expect(text).not.toMatch(/@|\b\d{10}\b|KRS|NIP|\+48|\b\d{3}[ -]\d{3}[ -]\d{3}\b/);
   });
 
@@ -276,6 +304,8 @@ describe('strona realizacji (szablon CaseStudyTemplate)', () => {
     expect(hero?.getAttribute('src')).toBe(`${AIQP_IMAGE_SRC}?w=1600&h=900&fit=crop`);
     expect(hero?.getAttribute('width')).toBe('1600');
     expect(hero?.getAttribute('height')).toBe('900');
+    expect(container.textContent).toContain('Pierwszy pilotaż jest zaplanowany');
+    expect(container.textContent).not.toMatch(ZASLEPKA);
     const hrefs = Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'));
     expect(hrefs).toContain(AI_SERVICE_PATH);
     expect(hrefs).toContain(WYCENA_PATH);

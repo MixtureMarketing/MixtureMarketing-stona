@@ -2,7 +2,7 @@
  * MIX-1275 (plan SEO A19): realizacja AI Q-PLAST, wpis z repo (nie z Sanity) za przełącznikiem
  * VITE_MM_REALIZACJA_AIQP. Tekst = szkic docs/tresci/MIX-1275.md (sekcja „Treść”) bez znaczników
  * źródeł [S1]–[S5]; test pilnuje, że każde zdanie stąd jest w szkicu. Fakty tylko ze źródeł
- * wymienionych w szkicu; miejsca bez źródła mają „[do uzupełnienia przez Jakuba]”.
+ * wymienionych w szkicu; punkty szkicu bez źródła (zaślepki) nie trafiają na stronę.
  */
 import type { PortableTextBlock } from '@portabletext/types';
 import type { SanityCaseStudy } from '../../types/sanity';
@@ -132,12 +132,6 @@ const result: PortableTextBlock[] = [
   p(
     'Terminal, serwer zakładu i chmura testowa działają na danych testowych. Trwają odbiory częściowe u klienta. Pierwszy pilotaż jest zaplanowany w zakładzie produkcyjnym z wtryskarkami, na kilku maszynach. Wyniki pokażemy po jego zakończeniu.',
   ),
-  li('Termin i miejsce pilotażu: ', b('[do uzupełnienia przez Jakuba]')),
-  li(
-    'Wynik pilotażu (np. mniej prób przy wadzie, czas do dobrej nastawy): ',
-    b('[do uzupełnienia przez Jakuba]'),
-  ),
-  li('Zdanie klienta o współpracy (cytat za zgodą): ', b('[do uzupełnienia przez Jakuba]')),
   p(
     'Chcesz policzyć koszt podobnego systemu? ',
     { text: 'Sprawdź wycenę', href: WYCENA_PATH },
