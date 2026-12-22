@@ -11,7 +11,7 @@ const NAJMNIEJSZE_OKNO = 240;
 const WYSOKOSC_PRZYCISKU = 56;
 /** Stały nagłówek strony (h-20): przycisk nie wjeżdża na niego. */
 const NAGLOWEK = 80;
-const POLA = 'input,textarea,select,[contenteditable]:not([contenteditable="false"])';
+const POLA = 'input,textarea,select,[contenteditable]';
 // `.starty` i `.pisanie`: w niskim oknie kurczą się przyciski startowe, nie pole wiadomości.
 const STYL =
   '.uruchom{bottom:var(--mm-czat-dol,16px);visibility:var(--mm-czat-widok,visible)}' +
@@ -43,7 +43,6 @@ export function pilnujMiejsca(kontener: HTMLElement): () => void {
     // Tylko gdy nic innego nie trzyma fokusu (także ramka z polem w środku).
     if (oddajFokus && document.activeElement === document.body)
       pole?.focus({ preventScroll: true });
-    oddajFokus = false;
   }
 
   function innePole(zdarzenie: FocusEvent): void {

@@ -291,8 +291,15 @@ describe('MIX-3842 K2: fokus po powrocie okna', () => {
 
   it('był w polu: wraca do pola, ze szkicem i bez przewijania strony', async () => {
     const pokaz = await schowane();
-    const focus = vi.spyOn(pole(), 'focus');
+    // Przeglądarka nie wpuści fokusu w schowane okno: zmienna musi być ustawiona wcześniej.
+    const widocznosc: string[] = [];
+    const prawdziwy = pole().focus.bind(pole());
+    const focus = vi.spyOn(pole(), 'focus').mockImplementation((opcje) => {
+      widocznosc.push(zmienna('okno-widok'));
+      prawdziwy(opcje);
+    });
     await pokaz();
+    expect(widocznosc).toEqual(['visible']);
     expect(fokus()).toBe(pole());
     expect(pole().value).toBe('szkic');
     expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
