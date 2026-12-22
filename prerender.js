@@ -47,6 +47,20 @@ const sanityClient = createClient({
 // /o-nas/, /privacy-policy/.)
 const helmetFailures = [];
 
+// Gotowe strony (ścieżka pliku → HTML). Trafiają na dysk dopiero po wyrenderowaniu WSZYSTKICH:
+// trasie bez własnego pliku podgląd oddaje dist/index.html jako powłokę. Strona główna zapisana
+// w trakcie kolejki stawała się powłoką następnych tras, a Beasties doklejał im kolejne kopie
+// krytycznego CSS. Pilnuje tego scripts/check-critical-css.mjs po buildzie.
+const renderedPages = new Map();
+
+function writeRenderedPages() {
+  for (const [filePath, html] of renderedPages) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, html);
+  }
+  console.log(`💾 Zapisano ${renderedPages.size} stron do dist/`);
+}
+
 // Kazda strona w OSOBNYM oknie, nie w karcie. W nowym headless Chrome
 // `browser.newPage()` otwiera karte we wspolnym oknie i WIDOCZNA jest tylko
 // ostatnio otwarta — pozostale maja `document.visibilityState === 'hidden'`
@@ -176,14 +190,7 @@ async function processRoute(browser, critters, route, attempt = 1) {
 
     // Calculate file path
     const cleanRoute = route === '/' ? '' : route.replace(/^\/|\/$/g, '');
-    const routeDir = path.join(DIST_DIR, cleanRoute);
-    const filePath = path.join(routeDir, 'index.html');
-
-    if (!fs.existsSync(routeDir)) {
-      fs.mkdirSync(routeDir, { recursive: true });
-    }
-
-    fs.writeFileSync(filePath, html);
+    renderedPages.set(path.join(DIST_DIR, cleanRoute, 'index.html'), html);
     console.log(`✅ Prerendered & Optimized: ${route}${attempt > 1 ? ' (po retry)' : ''}`);
   } catch (err) {
     if (err.message === '__HELMET_RETRY__') {
@@ -398,12 +405,15 @@ async function prerender() {
       } catch (e) {
         console.warn('Critters 404 skip:', e.message);
       }
-      fs.writeFileSync(path.join(DIST_DIR, '404.html'), html);
-      console.log('✅ Wrote dist/404.html (CF Pages soft-404 fix)');
+      renderedPages.set(path.join(DIST_DIR, '404.html'), html);
+      console.log('✅ Prerendered 404.html (CF Pages soft-404 fix)');
       await page.close();
     } catch (e) {
       console.warn('⚠️ Failed to prerender 404.html:', e.message);
     }
+
+    // Dopiero teraz: żadna strona nie jest już renderowana z dist/index.html.
+    writeRenderedPages();
 
     console.log('🛑 Closing browser...');
     await browser.close();
