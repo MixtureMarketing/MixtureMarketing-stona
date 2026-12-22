@@ -458,6 +458,18 @@ describe('MIX-3842 K2: fokus po powrocie okna', () => {
     expect(fokus()).toBeNull();
   });
 
+  it('powrót przy banerze nie zostawia pamięci o fokusie na następne schowanie', async () => {
+    const pokaz = await schowane();
+    wysokosci.baner = 1;
+    window.dispatchEvent(new Event('resize'));
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('visible'));
+    wysokosci.baner = 500;
+    window.dispatchEvent(new Event('resize'));
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('hidden'));
+    await pokaz();
+    expect(fokus()).toBeNull();
+  });
+
   it('sam dolny pasek to nie baner: fokus wraca po zamknięciu menu', async () => {
     pasek();
     document.body.dataset.stickyMobileBar = 'true';
