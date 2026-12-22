@@ -148,7 +148,7 @@ jobs:
           VITE_MM_ASYSTENT: ${{ steps.target.outputs.target == 'preview' && '1' || '' }} # MIX-3274: czat
           VITE_MM_CONFIG_LINK: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
           VITE_MM_CENNIK: ${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '1' || '' }} # MIX-1855/MIX-2077: strona /cennik/ (Preview i produkcja; PR pusty)
-          VITE_MM_ARTYKULY_SPRZEDAZ: ${{ steps.target.outputs.target == 'preview' && '1' || '' }} # MIX-1856: artykuly o SEO
+          VITE_MM_ARTYKULY_SPRZEDAZ: ${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '1' || '' }} # MIX-1856: artykuly o SEO (Preview i produkcja; PR pusty)
           VITE_MM_CONFIG_PREVIEW: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
           VITE_MM_LEAD_CONFIG: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
           VITE_MM_LIVE_PRICE_BAR: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
@@ -160,16 +160,16 @@ jobs:
           # Wycofanie: usunac te dwie linie (build wraca do klucza produkcyjnego z config/turnstileKey.ts).
           MM_DEPLOY_TARGET: ${{ steps.target.outputs.target }}
           VITE_TURNSTILE_SITE_KEY: ${{ steps.target.outputs.target == 'preview' && '1x00000000000000000000AA' || '0x4AAAAAACYHLgkgk3FJUj06' }}
-          # MIX-1269 r3: strona glowna pod "systemy dedykowane" i AI do akceptacji Jakuba na Preview.
-          VITE_MM_HOME_SEO: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
-          # MIX-1275: realizacja AI Q-PLAST w portfolio do akceptacji Jakuba na Preview.
-          VITE_MM_REALIZACJA_AIQP: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
-          # MIX-2787: karta Niepodzielni (caly zakres) i realizacja PsychON w portfolio do akceptacji Jakuba na Preview.
-          VITE_MM_PORTFOLIO_NP_PSYCHON: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
+          # MIX-1269 r3: strona glowna pod "systemy dedykowane" i AI (Preview i produkcja; PR pusty).
+          VITE_MM_HOME_SEO: ${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '1' || '' }}
+          # MIX-1275: realizacja AI Q-PLAST w portfolio (Preview i produkcja; PR pusty).
+          VITE_MM_REALIZACJA_AIQP: ${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '1' || '' }}
+          # MIX-2787: karta Niepodzielni (caly zakres) i realizacja PsychON w portfolio (Preview i produkcja; PR pusty).
+          VITE_MM_PORTFOLIO_NP_PSYCHON: ${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '1' || '' }}
           # MIX-1317: K1 "Os procesu" w sekcjach procesu podstron uslug do akceptacji Jakuba na Preview.
           VITE_MM_PROCESS_TIMELINE: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
-          # MIX-1327: orientacyjna cena w hero strony glownej do akceptacji Jakuba na Preview.
-          VITE_MM_HERO_PRICE: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
+          # MIX-1327: orientacyjna cena w hero strony glownej (Preview i produkcja; PR pusty).
+          VITE_MM_HERO_PRICE: ${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '1' || '' }}
           # MIX-2447: audyt na zywo Z2 (wynik ogolny bez e-maila, szczegoly po e-mailu) do akceptacji Jakuba na Preview.
           VITE_MM_AUDYT_NA_ZYWO: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
         run: npm run build

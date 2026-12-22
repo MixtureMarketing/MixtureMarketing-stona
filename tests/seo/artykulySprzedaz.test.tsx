@@ -113,9 +113,11 @@ describe('przełącznik VITE_MM_ARTYKULY_SPRZEDAZ', () => {
     }
   });
 
-  it('ci.yml: Preview buduje z przełącznikiem 1, produkcja pusta', () => {
+  it('ci.yml: Preview i produkcja budują z przełącznikiem 1, PR pusty', () => {
     const ci = read('.github/workflows/ci.yml');
-    expect(ci).toContain(`${FLAG}: \${{ steps.target.outputs.target == 'preview' && '1' || '' }}`);
+    expect(ci).toContain(
+      `${FLAG}: \${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '1' || '' }}`,
+    );
     expect(ci.split(`${FLAG}:`)).toHaveLength(2);
   });
 
