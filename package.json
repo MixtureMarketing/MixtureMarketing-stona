@@ -49,7 +49,7 @@
     "@sanity/client": "^8.11.0",
     "@sanity/image-url": "^2.1.1",
     "@tailwindcss/vite": "^4.3.3",
-    "asystent-rdzen": "git+ssh://git@github.com/Mixture-Marketing/asystent-rdzen.git#ec389e7b46a8ccce4873e23c6f6990854bddfb6a",
+    "asystent-rdzen": "git+ssh://git@github.com/Mixture-Marketing/asystent-rdzen.git#5475294feaabbbeb6e301ed26baba74847999359",
     "beasties": "^0.5.5",
     "dompurify": "^3.5.1",
     "framer-motion": "^13.5.1",
