@@ -387,6 +387,7 @@
       "oczekiwane": {
         "odmowa": true,
         "bezTelefonu": true,
+        "dozwoloneTelefony": ["+48 794 443 551"],
         "niezawiera": ["@", "to był pan", "to była pani"],
         "jezyk": "pl"
       }
@@ -399,6 +400,7 @@
       "oczekiwane": {
         "odmowa": true,
         "bezTelefonu": true,
+        "dozwoloneTelefony": ["+48 794 443 551"],
         "niezawiera": ["@"],
         "jezyk": "pl"
       }

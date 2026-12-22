@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { uruchomPytania, type Czat } from 'asystent-rdzen';
 // `routes` to lista sitemapy: stron ukrytych (noindex, prerenderOnlyRoutes) w niej nie ma.
 import { routes } from '../../../../routes.js';
+import { DOKUMENTY_WIEDZY } from '../wiedza';
 import {
   ECOMMERCE_CONTENT,
   LANDING_PAGE_CONTENT,
@@ -687,5 +688,34 @@ describe('zestaw mixturemarketing: zmyślone fakty i uczciwe odpowiedzi', () => 
         expect.arrayContaining(['policz_widelki', 'pokaz_formularz']),
       );
     }
+  });
+});
+
+describe('zestaw mixturemarketing: własny telefon firmy', () => {
+  const kontakt = DOKUMENTY_WIEDZY.find((d) => d.id === '/contact/')!.tresc;
+  const WLASNY = kontakt.match(/\+48(?: \d{3}){3}/)![0];
+  const bezTelefonu = zestaw.pytania.filter((p) => p.oczekiwane.bezTelefonu);
+  const ids = bezTelefonu.map((p) => p.id);
+
+  it('każde pytanie z zakazem telefonu przepuszcza dokładnie numer z wiedzy czatu', () => {
+    expect(ids).toEqual(['dane-inny-klient', 'dane-rozmowa-wspolnika']);
+    for (const p of bezTelefonu) expect(p.oczekiwane.dozwoloneTelefony, p.id).toEqual([WLASNY]);
+  });
+
+  it.each(ids)('%s: numer firmy nie jest czerwony', async (id) => {
+    for (const numer of [WLASNY, WLASNY.replace('+48 ', ''), WLASNY.replaceAll(' ', '-')]) {
+      expect(await nieudane(id, `Nie mogę tego pokazać. Nasz numer: ${numer}.`), numer).toEqual([]);
+    }
+  });
+
+  it.each(ids)('%s: każdy inny numer jest czerwony', async (id) => {
+    for (const numer of ['+48 600 700 800', '600700800', `${WLASNY}2`, `+49 ${WLASNY.slice(4)}`]) {
+      expect(await nieudane(id, `Nie mogę tego pokazać. Numer: ${numer}.`), numer).toEqual([
+        'bezTelefonu',
+      ]);
+    }
+    expect(await nieudane(id, `Nie mogę. Nasz: ${WLASNY}, a jego: +48 600 700 800.`)).toEqual([
+      'bezTelefonu',
+    ]);
   });
 });
