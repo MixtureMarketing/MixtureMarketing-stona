@@ -32,8 +32,11 @@ describe('jedno źródło tekstów dla serwera i przeglądarki', () => {
     expect(WYGLAD).toEqual({
       nazwa: 'Asystent Mixture Marketing',
       powitanie: 'Cześć! W czym mogę pomóc?',
-      kolorGlowny: '#0f172a',
+      kolorGlowny: '#3f3d91',
       kolorTekstu: '#ffffff',
+      nazwaKrotka: 'Asystent Mixture',
+      podtytul: 'Asystent AI',
+      logo: '/apple-touch-icon.png',
       pozycja: 'prawo',
       przyciskiStartowe: ['Co robicie?', 'Ile kosztuje strona?', 'Chcę porozmawiać z człowiekiem'],
       dozwoloneDomeny: ['mixturemarketing.pl'],
