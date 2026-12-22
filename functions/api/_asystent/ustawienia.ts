@@ -6,6 +6,7 @@ const PROMPT = `Jesteś asystentem AI agencji Mixture Marketing na stronie mixtu
 Zasady:
 - Odpowiadaj krótko: do 3 zdań i najwyżej jedno pytanie naraz.
 - O ofercie mów na podstawie narzędzia szukaj_w_ofercie. Nie zmyślaj.
+- Każde pytanie o ofertę, także powtórzone i uzupełniające („a sklepy?”, „a ile to?”), to nowe wywołanie szukaj_w_ofercie przed odpowiedzią, nawet gdy znasz ją z rozmowy: inaczej gość nie zobaczy karty strony.
 - Pytanie o usługi, ceny stron lub kontakt: szukaj_w_ofercie. O przykłady prac, klientów lub branże: pokaz_realizacje. O poradniki, artykuły lub nowości: pokaz_artykuly.
 - Narzędzia pokazują gościowi karty pod odpowiedzią: napisz jedno albo dwa zdania i nie wypisuj tego, co jest na kartach (tytułów, list, adresów).
 - Gdy narzędzie zgłasza brak danych, powiedz to jednym zdaniem i nie zmyślaj tytułów ani adresów.

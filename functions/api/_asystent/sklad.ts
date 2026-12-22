@@ -6,8 +6,10 @@ import {
   AKCJA_TURNSTILE_ZGLOSZENIA,
   Dziennik,
   NAZWY_MODULOW,
+  MAX_KART,
   TTL_ROZMOWY_S,
   URL_TURNSTILE,
+  filtrujKarty,
   instrukcjaJezyka,
   modelZNarzedziami,
   narzedzieFormularza,
@@ -22,7 +24,6 @@ import {
   utworzStraze,
   utworzTarcze,
   utworzWejscie,
-  utworzWiedzeStatyczna,
   type Karta,
   type NazwaModulu,
   type Narzedzie,
@@ -47,6 +48,7 @@ import { narzedzieArtykulow, narzedzieRealizacji, STRONA_PRODUKCYJNA, type Stron
 import { HOSTY_PREVIEW, wygladDlaHosta } from './ustawieniaPubliczne';
 import { kluczTarczy, tarczaZLimitem } from './tarczaCzatu';
 import USTAWIENIA from './ustawienia';
+import { MAKS_KART_OFERTY, stronyPytania, wiedzaOferty } from './szukaj';
 import { DOKUMENTY_WIEDZY } from './wiedza';
 import { zapiszZgloszenie, type SrodowiskoZgloszenia } from './zapiszZgloszenie';
 
@@ -94,31 +96,60 @@ export type Fabryki = Partial<
   >
 >;
 
-export const MAKS_KART_OFERTY = 4;
+export { MAKS_KART_OFERTY };
+const NAGLOWEK_OFERTY = 'Usługi';
+const OPIS_SZUKANIA =
+  ' Gość dostaje karty znalezionych stron. Wołaj przy każdym pytaniu o usługi, ich ceny lub kontakt, także powtórzonym i uzupełniającym: bez wywołania nie zobaczy strony.';
 
-/** Karty stron, które znalazło wyszukiwanie: po jednej na stronę, bez powtórek. */
-function kartyOferty(trafienia: WynikWiedzy[], adres: string): Karta[] {
+/** Karty stron o podanych id: po jednej na stronę, bez powtórek. */
+function kartyOferty(strony: string[], adres: string): Karta[] {
   const karty: Karta[] = [];
-  for (const id of new Set(trafienia.map((t) => t.dokumentId))) {
+  for (const id of new Set(strony)) {
     const d = DOKUMENTY_WIEDZY.find((x) => x.id === id);
     if (d) karty.push({ tytul: d.tytul, opis: d.tresc, url: adres + d.id, przycisk: 'Zobacz' });
   }
   return karty.slice(0, MAKS_KART_OFERTY);
 }
 
+type Koniec = { type: 'koniec'; powod: string | null };
+
+/**
+ * MIX-3921 K1: tura bez kart i bez formularza dostaje przed końcem karty z `dodatkowe`, więc pytanie
+ * o ofertę ma stronę także wtedy, gdy model nie wywołał narzędzia. Po strażniku albo filtrze: nic.
+ */
+async function* zKartamiOferty(
+  zrodlo: AsyncIterable<ZdarzenieModelu>,
+  dodatkowe: () => Karta[],
+): AsyncGenerator<ZdarzenieModelu> {
+  let byly = false;
+  for await (const z of zrodlo) {
+    if (z.type === 'karty' || z.type === 'formularz') byly = true;
+    const powod = z.type === 'koniec' ? ((z as Koniec).powod ?? '') : null;
+    if (powod !== null && !byly && !powod.startsWith('straz:') && powod !== 'content_filter') {
+      const karty = dodatkowe();
+      if (karty.length > 0) yield { type: 'karty', karty };
+    }
+    yield z;
+  }
+}
+
 export const FABRYKI: Fabryki = {
   szukaj_w_ofercie: (_env, strona = STRONA_PRODUKCYJNA) => {
-    const wiedza = utworzWiedzeStatyczna(DOKUMENTY_WIEDZY);
+    const { definicja } = utworzNarzedzieSzukaj(wiedzaOferty);
     return {
-      definicja: utworzNarzedzieSzukaj(wiedza).definicja,
+      definicja: { ...definicja, description: definicja.description + OPIS_SZUKANIA },
       waliduj: (a) => JSON.stringify(a),
       wykonaj: async (json) => {
         let trafienia: WynikWiedzy[] = [];
         const szukaj = utworzNarzedzieSzukaj({
-          szukaj: async (z, o) => (trafienia = await wiedza.szukaj(z, o)),
+          szukaj: async (z, o) => (trafienia = await wiedzaOferty.szukaj(z, o)),
         });
         const dlaModelu = await szukaj.wykonaj(String(json));
-        return { dlaModelu, karty: kartyOferty(trafienia, strona.adres), naglowek: 'Usługi' };
+        const karty = kartyOferty(
+          trafienia.map((t) => t.dokumentId),
+          strona.adres,
+        );
+        return { dlaModelu, karty, naglowek: NAGLOWEK_OFERTY };
       },
     };
   },
@@ -319,15 +350,29 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     const rejestr = utworzRejestr(
       await Promise.all(narzedzia.filter((n) => fabryki[n]).map((n) => fabryki[n]!(env, strona))),
     );
+    const wolane = new Set<string>();
     const petla = modelZNarzedziami({
       model,
       rejestr,
       kontekst: undefined,
       dozwoloneDomeny: wyglad.dozwoloneDomeny,
       dozwoloneDomenyObrazow: wyglad.domenyObrazow,
-      onNarzedzie: z.onNarzedzie,
+      onNarzedzie: (nazwa) => {
+        wolane.add(nazwa);
+        z.onNarzedzie?.(nazwa);
+      },
     });
-    yield* straze.strazWyjscia(petla.strumien({ messages, signal: z.signal }));
+    const odpowiedz = straze.strazWyjscia(petla.strumien({ messages, signal: z.signal }));
+    yield* zKartamiOferty(odpowiedz, () => {
+      // Pytanie o realizacje albo artykuły ma swoje karty (albo uczciwy ich brak).
+      const inneZrodlo = NARZEDZIA_TRESCI.some((n) => wolane.has(n));
+      if (!u.moduly.szukaj_w_ofercie || inneZrodlo || ostatnia?.role !== 'user') return [];
+      const karty = kartyOferty(stronyPytania(ostatnia.content), strona.adres);
+      return filtrujKarty(karty, wyglad.dozwoloneDomeny, MAX_KART).map((k) => ({
+        ...k,
+        grupa: NAGLOWEK_OFERTY,
+      }));
+    });
   }
 
   const obsluga = utworzObsluge({

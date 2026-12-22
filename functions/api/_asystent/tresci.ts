@@ -21,6 +21,7 @@ import {
   PSYCHON_CASE_STUDY,
 } from '../../../data/realizacje/psychon';
 import { localImageSrc } from '../../../utils/localImage';
+import { RESPONSIVE_WIDTHS } from '../../../config/responsiveImages';
 
 // Publiczne identyfikatory zbioru (jak w studio-mixture-marketing/sanity.config.ts); bez tokenu.
 const PROJEKT = 'azuef2ua';
@@ -133,14 +134,44 @@ const dokument = (v: unknown): v is Record<string, unknown> =>
   v.slug.length <= 96 &&
   SLUG.test(v.slug);
 
-/** Adres zdjęcia 16:9 albo undefined (karta zostaje bez zdjęcia). */
+/** Kafel karty ma 72x72 px (obraz przycinany), więc 320x180 jest ostre przy podwójnej gęstości. */
+const MINIATURA = { w: '320', h: '180', fit: 'crop', q: '70', auto: 'format' };
+const HOST_SANITY = 'cdn.sanity.io';
+/** Te obrazy mają w repo warianty szerokości (scripts/convert-images.js). */
+const Z_WARIANTAMI = /^(\/assets\/images\/[^/]+)\.(?:png|jpe?g)$/i;
+
+/** Gotowy adres obrazu (ścieżka strony albo https) w małej wersji; inny = undefined. */
+export function miniatura(obraz: string, adres: string): string | undefined {
+  // Sygnet to zaślepka, nie zdjęcie.
+  if (obraz.endsWith('/sygnet.png')) return undefined;
+  if (obraz.startsWith('/')) {
+    return adres + obraz.replace(Z_WARIANTAMI, `$1-${RESPONSIVE_WIDTHS[0]}.webp`);
+  }
+  try {
+    const u = new URL(obraz);
+    if (u.protocol !== 'https:') return undefined;
+    if (u.host === HOST_SANITY) {
+      // `set` zastępuje to, co adres już miał; `fm` i `dl` wymusiłyby oryginalny format albo pobranie.
+      for (const [k, v] of Object.entries(MINIATURA)) u.searchParams.set(k, v);
+      u.searchParams.delete('fm');
+      u.searchParams.delete('dl');
+    }
+    return u.href;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Adres zdjęcia karty albo undefined (karta zostaje bez zdjęcia). */
 function zdjecie(zrodlo: unknown, adres: string): string | undefined {
   try {
     const lokalne = localImageSrc(zrodlo);
-    if (lokalne) return adres + lokalne;
+    if (lokalne) return miniatura(lokalne, adres);
     if (!obiekt(zrodlo)) return undefined;
     const budowniczy = createImageUrlBuilder({ projectId: PROJEKT, dataset: ZBIOR });
-    return budowniczy.image(zrodlo).width(640).height(360).fit('crop').auto('format').url();
+    const url = budowniczy.image(zrodlo).width(320).height(180).url();
+    // Adres z CMS zostaje na hoście obrazów Sanity albo wypada.
+    return new URL(url).host === HOST_SANITY ? miniatura(url, adres) : undefined;
   } catch {
     return undefined;
   }
@@ -320,12 +351,7 @@ export const narzedzieArtykulow = (strona: Strona) =>
             opis: a.description || undefined,
             url: `${strona.adres}${a.slug.replace(/\/$/, '')}/`,
             etykieta: etykietaDaty(a.date),
-            // Sygnet to zaślepka, nie zdjęcie artykułu.
-            obraz: a.image.startsWith('https://')
-              ? a.image
-              : a.image.startsWith('/') && !a.image.endsWith('/sygnet.png')
-                ? strona.adres + a.image
-                : undefined,
+            obraz: miniatura(a.image, strona.adres),
           }),
         )
       );
