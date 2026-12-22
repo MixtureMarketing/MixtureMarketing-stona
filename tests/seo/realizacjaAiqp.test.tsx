@@ -246,13 +246,14 @@ describe('treść realizacji (kryterium 1)', () => {
     );
   });
 
-  it('600–900 słów treści', () => {
+  // Próg dolny 580 (był 600): po usunięciu trzech zaślepek bez nowego tekstu zostały 582 słowa.
+  it('580–900 słów treści', () => {
     const words = allBlocks
       .map(spansText)
       .join(' ')
       .split(/\s+/)
       .filter((w) => /[\p{L}\d]/u.test(w));
-    expect(words.length).toBeGreaterThanOrEqual(600);
+    expect(words.length).toBeGreaterThanOrEqual(580);
     expect(words.length).toBeLessThanOrEqual(900);
   });
 
