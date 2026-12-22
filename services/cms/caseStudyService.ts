@@ -2,26 +2,31 @@ import { SanityTeamMember, SanityCaseStudy } from '@/types';
 import { SanityImage } from '@/types/sanity';
 import { fetchWithCache, CmsUnavailableError } from './client';
 import { isPortfolioNpPsychonEnabled, isRealizacjaAiqpEnabled } from '@/config/flags';
+import { AIQP_CASE_STUDY } from '@/data/realizacje/aiQPlast';
+import {
+  NIEPODZIELNI_KARTA,
+  NIEPODZIELNI_SLUG,
+  PSYCHON_CASE_STUDY,
+} from '@/data/realizacje/psychon';
 import {
   caseStudyListQuery,
+  gateClientConsent,
   mergeCaseStudies,
   overrideCaseStudy,
-  repoCaseStudiesFor,
 } from '@/utils/contentRules';
 
-export { gateClientConsent } from '@/utils/contentRules';
-
-const przelaczniki = () => ({
-  aiqp: isRealizacjaAiqpEnabled(),
-  psychon: isPortfolioNpPsychonEnabled(),
-});
+export { gateClientConsent };
 
 /**
  * Realizacje z repo (nie z Sanity): AI Q-PLAST za VITE_MM_REALIZACJA_AIQP (MIX-1275) i PsychON
  * za VITE_MM_PORTFOLIO_NP_PSYCHON (MIX-2787). Wyłączone przełączniki = pusta lista, więc listy
  * i strony realizacji są takie jak z CMS.
  */
-export const repoCaseStudies = (): SanityCaseStudy[] => repoCaseStudiesFor(przelaczniki());
+export const repoCaseStudies = (): SanityCaseStudy[] =>
+  [
+    ...(isRealizacjaAiqpEnabled() ? [AIQP_CASE_STUDY] : []),
+    ...(isPortfolioNpPsychonEnabled() ? [PSYCHON_CASE_STUDY] : []),
+  ].map(gateClientConsent);
 
 /**
  * MIX-2787: poprawka z repo dla dokumentu z CMS: karta Fundacji Niepodzielni dostaje tytuł i opis
@@ -29,13 +34,18 @@ export const repoCaseStudies = (): SanityCaseStudy[] => repoCaseStudiesFor(przel
  * klienta po bramce zgody) zostaje z CMS.
  */
 export const withRepoOverride = <T extends SanityCaseStudy | null | undefined>(p: T): T =>
-  overrideCaseStudy(p, isPortfolioNpPsychonEnabled());
+  isPortfolioNpPsychonEnabled() ? overrideCaseStudy(p, NIEPODZIELNI_SLUG, NIEPODZIELNI_KARTA) : p;
 
 /** Lista z CMS plus realizacje z repo (reguła wspólna z czatem: utils/contentRules.ts). */
 export const withRepoCaseStudies = (
   rows: SanityCaseStudy[],
   category?: string,
-): SanityCaseStudy[] => mergeCaseStudies(rows, przelaczniki(), category);
+): SanityCaseStudy[] =>
+  mergeCaseStudies(
+    isPortfolioNpPsychonEnabled() ? rows.map(withRepoOverride) : rows,
+    repoCaseStudies(),
+    category,
+  );
 
 /** Limit oczekiwania na listę realizacji; po nim traktujemy pobranie jak błąd. */
 export const CASE_STUDY_LIST_TIMEOUT_MS = 10_000;

@@ -1,17 +1,6 @@
 // Reguły list realizacji i artykułów wspólne dla strony (services/cms) i czatu (functions/api/_asystent,
 // MIX-3903). Bez import.meta i bez klienta Sanity: przełączniki wchodzą jako argumenty.
 import type { SanityCaseStudy } from '../types/sanity';
-import { AIQP_CASE_STUDY } from '../data/realizacje/aiQPlast';
-import {
-  NIEPODZIELNI_KARTA,
-  NIEPODZIELNI_SLUG,
-  PSYCHON_CASE_STUDY,
-} from '../data/realizacje/psychon';
-
-export interface PrzelacznikiRealizacji {
-  aiqp: boolean;
-  psychon: boolean;
-}
 
 /**
  * MIX-2398: jedna bramka zgody dla wszystkich realizacji. Ta sama reguła co projekcja GROQ
@@ -22,29 +11,26 @@ export interface PrzelacznikiRealizacji {
 export const gateClientConsent = (p: SanityCaseStudy): SanityCaseStudy =>
   p.clientConsent === true ? p : { ...p, client: null, clientLogo: null };
 
-/** Realizacje z repo (nie z Sanity), już po bramce zgody. */
-export const repoCaseStudiesFor = (f: PrzelacznikiRealizacji): SanityCaseStudy[] =>
-  [...(f.aiqp ? [AIQP_CASE_STUDY] : []), ...(f.psychon ? [PSYCHON_CASE_STUDY] : [])].map(
-    gateClientConsent,
-  );
+// Wpisy z repo podaje wywołujący: tu nie wolno ich importować, bo treść za wyłączonym przełącznikiem
+// zostałaby w bundlu strony (scripts/check-szkice-dist.mjs).
 
-/** MIX-2787: tytuł i opis karty Fundacji Niepodzielni z repo; inny slug albo wyłączone = ten sam obiekt. */
+/** MIX-2787: tytuł i opis karty z repo dla dokumentu o tym slugu; inny slug = ten sam obiekt. */
 export const overrideCaseStudy = <T extends SanityCaseStudy | null | undefined>(
   p: T,
-  wlaczone: boolean,
-): T => (wlaczone && p?.slug === NIEPODZIELNI_SLUG ? ({ ...p, ...NIEPODZIELNI_KARTA } as T) : p);
+  slug: string,
+  karta: Pick<SanityCaseStudy, 'title' | 'excerpt'>,
+): T => (p?.slug === slug ? ({ ...p, ...karta } as T) : p);
 
 /**
- * Lista z CMS plus realizacje z repo na początku (najnowsze). Wpis z CMS o tym samym slugu
- * wypada, bo strona realizacji (`getCaseStudyBySlug`) też pokazuje wersję z repo.
+ * Lista z CMS (z poprawkami) plus realizacje z repo na początku (najnowsze). Wpis z CMS o tym samym
+ * slugu wypada, bo strona realizacji (`getCaseStudyBySlug`) też pokazuje wersję z repo.
  */
 export const mergeCaseStudies = (
-  rows: SanityCaseStudy[],
-  f: PrzelacznikiRealizacji,
+  base: SanityCaseStudy[],
+  repo: SanityCaseStudy[],
   category?: string,
 ): SanityCaseStudy[] => {
-  const extra = repoCaseStudiesFor(f).filter((p) => !category || p.category === category);
-  const base = f.psychon ? rows.map((p) => overrideCaseStudy(p, true)) : rows;
+  const extra = repo.filter((p) => !category || p.category === category);
   if (extra.length === 0) return base;
   const slugs = new Set(extra.map((p) => p.slug));
   return [...extra, ...base.filter((p) => !slugs.has(p?.slug))];

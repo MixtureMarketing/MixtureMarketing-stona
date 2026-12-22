@@ -8,11 +8,18 @@ import type { Article } from '../../../types';
 import type { SanityCaseStudy } from '../../../types/sanity';
 import { LEGACY_ARTICLES, salesArticlesRegistry } from '../../../services/cms/legacyArticles';
 import {
+  caseStudyListQuery,
   gateClientConsent,
   mergeArticles,
   mergeCaseStudies,
-  caseStudyListQuery,
+  overrideCaseStudy,
 } from '../../../utils/contentRules';
+import { AIQP_CASE_STUDY } from '../../../data/realizacje/aiQPlast';
+import {
+  NIEPODZIELNI_KARTA,
+  NIEPODZIELNI_SLUG,
+  PSYCHON_CASE_STUDY,
+} from '../../../data/realizacje/psychon';
 import { localImageSrc } from '../../../utils/localImage';
 
 // Publiczne identyfikatory zbioru (jak w studio-mixture-marketing/sanity.config.ts); bez tokenu.
@@ -192,10 +199,17 @@ export async function listaRealizacji(strona: Strona): Promise<SanityCaseStudy[]
   // GROQ już zeruje klienta bez zgody; bramka strony drugi raz, bo odpowiedź to dane z zewnątrz.
   const cms = wiersze.filter(dokument) as unknown as SanityCaseStudy[];
   if (wiersze.length > 0 && cms.length === 0) return null;
-  return mergeCaseStudies(cms.map(gateClientConsent), {
-    aiqp: maTrase(xml, '/portfolio/ai-q-plast/'),
-    psychon: maTrase(xml, '/portfolio/psychon/'),
-  });
+  const psychon = maTrase(xml, '/portfolio/psychon/');
+  const zRepo = [
+    ...(maTrase(xml, '/portfolio/ai-q-plast/') ? [AIQP_CASE_STUDY] : []),
+    ...(psychon ? [PSYCHON_CASE_STUDY] : []),
+  ];
+  return mergeCaseStudies(
+    cms
+      .map(gateClientConsent)
+      .map((p) => (psychon ? overrideCaseStudy(p, NIEPODZIELNI_SLUG, NIEPODZIELNI_KARTA) : p)),
+    zRepo.map(gateClientConsent),
+  );
 }
 
 export async function listaArtykulow(strona: Strona): Promise<Article[] | null> {
