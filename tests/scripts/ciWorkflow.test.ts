@@ -359,12 +359,15 @@ const REALIZACJA_AIQP_TYLKO_PREVIEW = ['VITE_MM_REALIZACJA_AIQP'];
 const PORTFOLIO_NP_PSYCHON_TYLKO_PREVIEW = ['VITE_MM_PORTFOLIO_NP_PSYCHON'];
 /** Artykuły o SEO czekające na akceptację treści (MIX-1856): Preview 1, produkcja i PR puste. */
 const ARTYKULY_WYLACZONE_NA_PROD = ['VITE_MM_ARTYKULY_SPRZEDAZ'];
+/** MIX-3274: czat na stronie: Preview 1, produkcja i PR puste do `TAK <SHA>`. */
+const CZAT_TYLKO_PREVIEW = ['VITE_MM_ASYSTENT'];
 /** Wszystkie przełączniki tylko-Preview: konfigurator, AI Q-PLAST, artykuły o SEO (MIX-1856); posortowane. */
 const TYLKO_PREVIEW = [
   ...WYCENA_WYLACZONA_NA_PROD,
   ...REALIZACJA_AIQP_TYLKO_PREVIEW,
   ...PORTFOLIO_NP_PSYCHON_TYLKO_PREVIEW,
   ...ARTYKULY_WYLACZONE_NA_PROD,
+  ...CZAT_TYLKO_PREVIEW,
 ].sort();
 /** Strona główna pod „systemy dedykowane” i AI (MIX-1269 r3): Preview 1, produkcja i PR puste do akceptacji Jakuba. */
 const HOME_SEO_WYLACZONY_NA_PROD = ['VITE_MM_HOME_SEO'];
@@ -392,6 +395,7 @@ const WYLACZONE_NA_PROD = [
   ...WYCENA_WYLACZONA_NA_PROD,
   ...REALIZACJA_AIQP_TYLKO_PREVIEW,
   ...PORTFOLIO_NP_PSYCHON_TYLKO_PREVIEW,
+  ...CZAT_TYLKO_PREVIEW,
 ].sort();
 const WYRAZENIE_PREVIEW = "${{ steps.target.outputs.target == 'preview' && '1' || '' }}";
 
