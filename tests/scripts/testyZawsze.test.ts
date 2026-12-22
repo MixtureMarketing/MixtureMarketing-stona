@@ -6,11 +6,18 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const LISTA = path.resolve(__dirname, '../../.agentic/testy-zawsze');
+// MIX-3834: kazde polecenie listy ma znacznik kroku tylko na serwerze (chmura nie zainstaluje prywatnej paczki
+// asystent-rdzen). Jedyna postac: ZNACZNIK na poczatku linii, raz. Usunac razem ze znacznikami po MIX-3801.
+const ZNACZNIK = 'tylko-serwer: ';
+const bezZnacznika = (l: string) => (l.startsWith(ZNACZNIK) ? l.slice(ZNACZNIK.length) : l);
+// znacznik (takze w zlej postaci) na poczatku komentarza
+const ZNACZNIK_W_KOMENTARZU = /^#[#\s]*tylko.{0,3}serwer/i;
 const linie = fs
   .readFileSync(LISTA, 'utf8')
   .split('\n')
   .map((l) => l.trim())
-  .filter((l) => l !== '' && !l.startsWith('#'));
+  .filter((l) => l !== '' && !l.startsWith('#'))
+  .map(bezZnacznika);
 
 const SEO_GATE = 'node scripts/seo-gate.js dist > "$TMPDIR/seo-gate.out"';
 const SEO_GREP = 'grep -qE "seo-gate: [1-9][0-9]* stron" "$TMPDIR/seo-gate.out"';
@@ -82,6 +89,8 @@ function sprawdzListe(tekst: string, dozwolone: readonly string[] = DOZWOLONE): 
     }
     const l = s.trim();
     if (l !== '' && !l.startsWith('#')) polecenia.push({ nr, linia: l });
+    if (ZNACZNIK_W_KOMENTARZU.test(l))
+      bledy.push(`linia ${nr}: znacznik tylko-serwer w komentarzu`);
   });
   const n = Math.max(polecenia.length, dozwolone.length);
   for (let i = 0; i < n; i++) {
@@ -91,7 +100,11 @@ function sprawdzListe(tekst: string, dozwolone: readonly string[] = DOZWOLONE): 
       bledy.push(`brak polecenia nr ${i + 1} z allowlisty (usuniete albo zakomentowane): ${ma}`);
     } else if (ma === undefined) {
       bledy.push(`linia ${jest.nr}: polecenie spoza allowlisty (dodane): ${jest.linia}`);
-    } else if (jest.linia !== ma) {
+    } else if (!jest.linia.startsWith(ZNACZNIK)) {
+      bledy.push(
+        `linia ${jest.nr}: polecenie nr ${i + 1} bez znacznika "${ZNACZNIK}" na poczatku: ${jest.linia}`,
+      );
+    } else if (jest.linia !== ZNACZNIK + ma) {
       bledy.push(`linia ${jest.nr}: polecenie nr ${i + 1} inne niz w allowliscie: ${jest.linia}`);
     }
   }
@@ -136,13 +149,16 @@ const idx = (fragment: string): number => {
 };
 const L_VITEST = idx('npx vitest run');
 const L_BUILD = idx('npx vite build');
-// podmiana n-tego polecenia w prawdziwym tekscie listy
-const zmienPolecenie = (n: number, f: (l: string) => string): string => {
+// podmiana calej n-tej linii polecenia (razem ze znacznikiem) w prawdziwym tekscie listy
+const zmienLinie = (n: number, f: (l: string) => string): string => {
   const nr = nrPolecenia(TEKST, n);
   return TEKST.split('\n')
     .map((l, i) => (i + 1 === nr ? f(l) : l))
     .join('\n');
 };
+// podmiana samego polecenia za znacznikiem; znacznik zostaje
+const zmienPolecenie = (n: number, f: (l: string) => string): string =>
+  zmienLinie(n, (l) => ZNACZNIK + f(bezZnacznika(l)));
 const zamien = (l: string, z: string, na: string): string => {
   if (!l.includes(z)) throw new Error(`mutant nie trafil: ${z}`);
   return l.replace(z, na);
@@ -222,7 +238,7 @@ describe('MIX-2440: lista pelnej kontroli jako allowlista calych linii', () => {
   });
 
   it('atak: krok zakomentowany # = czerwono (brak polecenia z allowlisty)', () => {
-    const t = zmienPolecenie(L_BUILD, (l) => `# ${l}`);
+    const t = zmienLinie(L_BUILD, (l) => `# ${l}`);
     const b = sprawdzListe(t);
     expect(b.some((x) => x.startsWith(`brak polecenia nr ${DOZWOLONE.length}`))).toBe(true);
   });
@@ -256,7 +272,7 @@ describe('MIX-2440: lista pelnej kontroli jako allowlista calych linii', () => {
   it('atak: znak Unicode (U+2028, NBSP) albo tab w linii = czerwono', () => {
     czerwonoZLinia(TEKST.replace('# MIX-2387', '# x\u2028MIX-2387'), 1);
     czerwonoZLinia(
-      zmienPolecenie(L_VITEST, (l) => `\u00a0${l}`),
+      zmienLinie(L_VITEST, (l) => `\u00a0${l}`),
       nrPolecenia(TEKST, L_VITEST),
     );
     czerwonoZLinia(
@@ -269,7 +285,67 @@ describe('MIX-2440: lista pelnej kontroli jako allowlista calych linii', () => {
     const pk = TEKST.split(/\r\n|\r|\n/)
       .map((l) => l.trim())
       .filter((l) => l !== '' && !l.startsWith('#'));
-    expect(pk).toEqual([...DOZWOLONE]);
+    expect(pk).toEqual(DOZWOLONE.map((l) => ZNACZNIK + l));
+  });
+});
+
+describe('MIX-3834: znacznik tylko-serwer na kazdym z 4 polecen', () => {
+  const numery = DOZWOLONE.map((_l, i) => i);
+
+  it('noga ujemna: kazda linia polecenia zaczyna sie od znacznika, dokladnie raz', () => {
+    const surowe = TEKST.split('\n').filter((l) => l !== '' && !l.startsWith('#'));
+    expect(surowe).toHaveLength(4);
+    for (const l of surowe) {
+      expect(l.startsWith(ZNACZNIK)).toBe(true);
+      expect(l.split('tylko-serwer')).toHaveLength(2);
+    }
+  });
+
+  const BEZ = 'bez znacznika "tylko-serwer: " na poczatku';
+  const INNE = 'inne niz w allowliscie';
+  const formy: [string, string, (c: string) => string][] = [
+    ['brak znacznika', BEZ, (c) => c],
+    ['bez spacji', BEZ, (c) => `tylko-serwer:${c}`],
+    ['dwie spacje', INNE, (c) => `tylko-serwer:  ${c}`],
+    ['wielkie litery', BEZ, (c) => `TYLKO-SERWER: ${c}`],
+    ['wielka pierwsza litera', BEZ, (c) => `Tylko-serwer: ${c}`],
+    ['podkreslenie zamiast lacznika', BEZ, (c) => `tylko_serwer: ${c}`],
+    ['spacja przed dwukropkiem', BEZ, (c) => `tylko-serwer : ${c}`],
+    ['znacznik dwa razy', INNE, (c) => `tylko-serwer: tylko-serwer: ${c}`],
+    ['znacznik po poleceniu', BEZ, (c) => `${c} tylko-serwer: `],
+    ['polecenie przed znacznikiem', BEZ, (c) => `true; tylko-serwer: ${c}`],
+    ['inne polecenie za znacznikiem', INNE, () => 'tylko-serwer: true'],
+  ];
+  it.each(formy)('atak: %s, w kazdej z 4 linii = czerwono z trescia', (_n, tresc, f) => {
+    for (const n of numery) {
+      const t = zmienLinie(n, (l) => f(bezZnacznika(l)));
+      const nr = nrPolecenia(TEKST, n);
+      const b = sprawdzListe(t);
+      expect(b).toHaveLength(1);
+      expect(b[0]).toContain(`linia ${nr}: polecenie nr ${n + 1} `);
+      expect(b[0]).toContain(tresc);
+    }
+  });
+
+  const komentarze = [
+    '# tylko-serwer: true',
+    '#tylko-serwer:true',
+    '## Tylko-Serwer: true',
+    '  # tylko serwer: true',
+  ];
+  it.each(komentarze)('atak: znacznik na komentarzu "%s" = czerwono z trescia', (k) => {
+    const t = `${TEKST}${k}\n`;
+    expect(sprawdzListe(t)).toEqual([
+      `linia ${t.split('\n').length - 1}: znacznik tylko-serwer w komentarzu`,
+    ]);
+  });
+
+  it('atak: oznaczone polecenie zakomentowane = czerwono (komentarz i brak polecenia)', () => {
+    const t = zmienLinie(L_BUILD, (l) => `# ${l}`);
+    const b = sprawdzListe(t);
+    expect(b).toHaveLength(2);
+    expect(b[0]).toBe(`linia ${nrPolecenia(TEKST, L_BUILD)}: znacznik tylko-serwer w komentarzu`);
+    expect(b[1]).toContain(`brak polecenia nr ${DOZWOLONE.length} z allowlisty`);
   });
 });
 
