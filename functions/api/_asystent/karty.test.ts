@@ -1,6 +1,6 @@
 // MIX-3921 r2: karta z samej wiadomości gościa tylko pod jasnym pytaniem o ofertę.
 import { describe, expect, it } from 'vitest';
-import { stronyPytania } from './szukaj';
+import { stronyPytania, tematy } from './szukaj';
 
 const WWW = 'web-development';
 const SKLEP = 'web-development/ecommerce';
@@ -351,5 +351,111 @@ describe('MIX-3921 Q1: zasady listy dozwolonych', () => {
     const start = performance.now();
     for (let i = 0; i < 50; i++) teksty.forEach(stronyPytania);
     expect(performance.now() - start).toBeLessThan(2000);
+  });
+});
+
+/** MIX-3952 R2: zdania obecnego klienta i o własnej stronie, spisane przed pierwszym biegiem. */
+const OBECNY_KLIENT = [
+  'co z moją stroną',
+  'co zrobiliście z moją stroną',
+  'i co',
+  'strona dla hospicjum padła',
+  'to jest moja strona',
+  'co z moim sklepem',
+  'co ze sklepem internetowym',
+  'a co z moja reklama',
+  'co z naszym logo',
+  'co z logo',
+  'zrobiliscie mi strone',
+  'zrobiliscie strone dla fundacji',
+  'co zrobiliscie z naszym sklepem',
+  'płacę za reklamy i co',
+  'place za pozycjonowanie',
+  'ile place za strone',
+  'reklama dla firmy i co',
+  'moja strona',
+  'a moja strona?',
+  'nasza strona internetowa',
+  'to nasz sklep',
+  'moje ulotki',
+  'gdzie jest moje logo',
+  'jak tam moja kampania',
+  'prowadzicie moja reklame',
+  'ile kosztuje moja strona',
+  'moja strona dla firmy',
+  'strona dla hospicjum lezy',
+  'strony dla fundacji padly',
+  'strona dla fundacji okropna',
+  'sklep dla fryzjera wyglada fatalnie',
+  'sklep internetowy dla psa umarl',
+  'strona dla gabinetu zniknela',
+];
+
+describe('MIX-3952 R2: obecny klient i własna strona bez karty', () => {
+  it.each(OBECNY_KLIENT)('„%s” bez karty', (p) => {
+    expect(stronyPytania(p)).toEqual([]);
+  });
+
+  it.each([
+    'chce strone dla mojej firmy = web-development',
+    'strona dla mojej firmy = web-development',
+    'jak wypozycjonowac moja strone = marketing/seo',
+    'wypozycjonujecie moja strone? = marketing/seo',
+    'potrzebuje nowej strony, nasza jest stara = web-development',
+    'przerobicie moja strone = web-development',
+    'pokazcie realizacje = portfolio',
+    'a z logo? = design/branding',
+    'zaplace za logo = design/branding',
+    'strona dla kancelarii prawnej = web-development',
+    'strona dla prawnej kancelarii = web-development',
+    'strona dla gabinetu stomatologicznego = web-development',
+    'ulotki dla szkoly jezykowej = design/print',
+  ])('bliźniak dozwolony: %s', (wiersz) => {
+    const [[pytanie, dobre]] = tabela([wiersz]);
+    expect(dobre).toContain(stronyPytania(pytanie)[0]);
+  });
+});
+
+describe('MIX-3952 R3: właściwa pierwsza karta', () => {
+  it.each([
+    ['co dokładnie robicie?', '/offers/'],
+    ['potrzebuję nowego logo', '/design/branding/'],
+    ['co macie w ofercie', '/offers/'],
+    ['prowadzenie facebooka cena', '/marketing/meta-ads/'],
+    ['macie w ofercie sklepy?', '/web-development/ecommerce/'],
+  ])('%s -> %s', (pytanie, pierwsza) => {
+    expect(stronyPytania(pytanie)[0]).toBe(pierwsza);
+  });
+
+  it('„co macie w ofercie” daje główne strony oferty', () => {
+    expect(stronyPytania('co macie w ofercie')).toEqual([
+      '/offers/',
+      '/web-development/',
+      '/marketing/',
+      '/design/',
+    ]);
+  });
+});
+
+describe('MIX-3952 R5: każde weto i reguła mają własny test', () => {
+  // Jedno wolne słowo po „dla” przechodzi listę dozwolonych, więc zostaje tylko weto.
+  it.each([
+    'strona dla dziekuje',
+    'strona dla dzialajacej firmy',
+    'strona dla konta',
+    'strona dla hasla',
+    'strona dla pracownika',
+    'chce strone dla bez',
+    'gdzie robicie strony?',
+    'kto zajmuje sie seo',
+    'strona dla duzej prywatnej kliniki',
+    'strona dla duzej prywatnej kliniki dentystycznej',
+  ])('„%s” bez karty', (p) => {
+    expect(stronyPytania(p)).toEqual([]);
+  });
+
+  it('reklamacja nie jest marketingiem także dla narzędzia', () => {
+    expect(tematy('reklamacja')).toEqual([]);
+    expect(tematy('reklama')).toEqual(['/marketing/']);
   });
 });

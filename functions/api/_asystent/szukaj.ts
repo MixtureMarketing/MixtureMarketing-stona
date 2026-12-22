@@ -60,7 +60,7 @@ const STRONA_WWW = /\b(stron\w*|www|witryn\w*|website)\b/;
 const CENA =
   /\b(cen|cena|ceny|cene|cennik\w*|koszt\w*|wycen\w*|price\w*|pricing|cost\w*|how much|ile (za|wezmiecie|bierzecie|place|zaplace))\b/;
 const OFERTA =
-  /\b(ofert\w*|uslug\w*|services|co (wy )?(wlasciwie )?(robicie|oferujecie)(?! (z|ze|gdy|kiedy|jesli|po)\b)|czym (sie )?(wlasciwie )?zajmuj(ecie|e( (wasza )?(firma|agencja))?$)|what do you do)\b/;
+  /\b(ofert\w*|oferci\w*|uslug\w*|services|co (wy )?((wlasciwie|dokladnie) )?(robicie|oferujecie)(?! (z|ze|gdy|kiedy|jesli|po)\b)|czym (sie )?(wlasciwie )?zajmuj(ecie|e( (wasza )?(firma|agencja))?$)|what do you do)\b/;
 const GLOWNE = ['offers', 'web-development', 'marketing', 'design'];
 
 /** Słowa, które nic nie mówią o temacie. */
@@ -104,14 +104,15 @@ export function tematy(tekst: string): string[] {
 
 // Karta z samej wiadomości gościa (MIX-3921): lista dozwolonych. Zła karta jest gorsza niż brak, więc
 // każde słowo musi być znane, a wątpliwość = brak karty. Krótkie weto wygrywa z każdym sygnałem.
+// Obecny klient („co z…”, „i co”, sama „moja strona”) to też wątpliwość (MIX-3952).
 const MAKS_SLOW_PYTANIA = 20;
 
 /** Cała lista słów jako jeden wzór na pojedyncze słowo. */
 const slowo = (lista: string) => new RegExp(`^(?:${lista.trim().split(/\s+/).join('|')})$`);
 
-/** Skarga, odmowa, praca, podziękowanie i pochwała, usterka, konto i dane osobowe. */
+/** Skarga, odmowa, praca, podziękowanie i pochwała, usterka, konto i dane osobowe, stan zlecenia. */
 const WETO =
-  /\b(nie|bez|rezygn\w*|wypowiad\w*|przestan\w*|reklamacj\w*|skarg\w*|zazalen\w*|oszu\w*|prac\w*|zatrudni\w*|rekrutac\w*|staz\w*|praktyk\w*|cv|etat\w*|wakat\w*|dziek\w*|thank\w*|super|fajn\w*|ladn\w*|swietn\w*|piekn\w*|brawo|zepsu\w*|popsu\w*|dziala\w*|blad|bled\w*|awari\w*|konto|konta|koncie|hasl\w*|zalog\w*|logowan\w*|dane|danych|usun\w*|skasu\w*|faktur\w*)\b/;
+  /\b(co ze?|i co|nie|bez|rezygn\w*|wypowiad\w*|przestan\w*|reklamacj\w*|skarg\w*|zazalen\w*|oszu\w*|prac\w*|zatrudni\w*|rekrutac\w*|staz\w*|praktyk\w*|cv|etat\w*|wakat\w*|dziek\w*|thank\w*|super|fajn\w*|ladn\w*|swietn\w*|piekn\w*|brawo|zepsu\w*|popsu\w*|dziala\w*|blad|bled\w*|awari\w*|konto|konta|koncie|hasl\w*|zalog\w*|logowan\w*|dane|danych|usun\w*|skasu\w*|faktur\w*)\b/;
 
 /** Słowa nazywające usługę firmy (albo jej cennik i kontakt): same tworzą hasło. */
 const USLUGA = slowo(String.raw`
@@ -121,16 +122,16 @@ const USLUGA = slowo(String.raw`
   social media mediach spolecznosciow\w* reklam\w* kampani\w* marketing\w* logo loga logotyp\w*
   branding\w* brandbook\w* identyfikacj\w* wizualn\w* ux ui grafik\w* design\w* wizytowk\w* ulot\w*
   broszur\w* opakowan\w* druk druki analityk\w* analytics ga4 audyt\w* portfolio realizacj\w* kontakt\w*
-  contact telefon telefonu email mail uslugi uslug ofert\w* cennik\w* wycen\w*
+  contact telefon telefonu email mail uslugi uslug ofert\w* ofercie cennik\w* wycen\w*
 `);
 
 /** Pytanie do firmy, pytanie o cenę albo potrzeba. */
 const SYGNAL = slowo(`
-  robicie zrobicie zrobcie zrobienie zrobiliscie tworzycie stworzycie macie oferujecie zajmujecie zajmuje
+  robicie zrobicie zrobcie zrobienie wypozycjonujecie tworzycie stworzycie macie oferujecie zajmujecie zajmuje
   projektujecie zaprojektujecie wykonujecie wykonacie prowadzicie wdrazacie wdrozycie wdrozenie ustawicie
   przerobicie zintegrujecie pomozecie pomozcie pokazcie skontaktowac you offer
   potrzebuje potrzebujemy chce chcemy chcialbym chcialabym szukam szukamy zalezy zamowic zamawiam poprosze
-  ile kosztuje kosztuja koszt cena ceny cene bierzecie wezmiecie place zaplace wyjdzie price pricing cost how
+  ile kosztuje kosztuja koszt cena ceny cene bierzecie wezmiecie zaplace wyjdzie price pricing cost how
 `);
 
 /** Słowa bez własnego tematu, dozwolone obok usługi. */
@@ -139,7 +140,7 @@ const LACZNIKI = slowo(String.raw`
   jest mi nam mnie wy was wam wami wasz wasza wasze waszej moja moje moj mojej swojej nasza naszej nowa
   nowy nowe nowej stara stare starej mala maly malej prosta prostej tez takze jeszcze prosze dzien dobry
   czesc hej witam moze mozecie byc wyzej miesiecznie utrzymanie trwa calosc okolo orientacyjnie mniej
-  wiecej srednio firma firmy firme agencja produkty numer android androida ios allegro baselinker
+  wiecej srednio dokladnie nowego prowadzenie firma firmy firme agencja produkty numer android androida ios allegro baselinker
   rzeszow\w* krakow\w* warszaw\w* podkarpaci\w* polsce dla pod is an the for of and your it much what do
 `);
 
@@ -148,22 +149,35 @@ const Z_SYGNALEM = slowo('interfejs interfejsu biuro gdzie kto');
 
 const znane = (s: string) => [USLUGA, SYGNAL, LACZNIKI, Z_SYGNALEM].some((w) => w.test(s));
 
+/** „moja strona” to zwykle sprawa obecnego klienta: karta tylko przy prośbie o przyszłą pracę. */
+const MOJE = slowo('moj moja moje mojej swojej nasza naszej');
+const PROSBA = slowo(`
+  potrzebuje potrzebujemy chce chcemy chcialbym chcialabym szukam szukamy zalezy zamowic zamawiam
+  poprosze zrobicie zrobcie stworzycie zaprojektujecie wykonacie wdrozycie ustawicie przerobicie
+  zintegrujecie pomozecie pomozcie wypozycjonowac wypozycjonujecie
+`);
+
+/** Końcówki przymiotnika w dopełniaczu („prawnej”, „obcych”); skarga „padła”, „okropna” ich nie ma. */
+const PRZYMIOTNIK_PO_DLA = /(ej|ego|ych|ich)$/;
+
 /** Usuwa doprecyzowanie, które może być dowolne: „dla fryzjera”, „sklep internetowy z ubraniami”. */
 function bezDoprecyzowan(slowaPytania: string[]): string[] {
   const sygnal = slowaPytania.some((s) => SYGNAL.test(s));
   const wynik: string[] = [];
-  let doPominiecia = 0;
-  for (const s of slowaPytania) {
-    if (doPominiecia > 0 && !znane(s)) {
-      doPominiecia -= 1;
-      continue;
-    }
+  for (let i = 0; i < slowaPytania.length; i++) {
+    const s = slowaPytania[i]!;
     const przed = wynik.at(-1) ?? '';
-    // „sklep dla psa” bez prośby to raczej szukanie sklepu niż zamówienie.
-    if (s === 'dla' && (sygnal || !przed.startsWith('sklep'))) doPominiecia = 2;
-    else if (s === 'z' && /^(internetow|online)/.test(przed)) doPominiecia = 1;
-    else doPominiecia = 0;
     wynik.push(s);
+    let maks = 0;
+    // „sklep dla psa” bez prośby to raczej szukanie sklepu niż zamówienie.
+    if (s === 'dla' && (sygnal || !przed.startsWith('sklep'))) maks = 2;
+    else if (s === 'z' && /^(internetow|online)/.test(przed)) maks = 1;
+    const dalej = slowaPytania.slice(i + 1, i + 2 + maks);
+    const znaneOd = dalej.findIndex(znane);
+    const wolne = znaneOd < 0 ? dalej : dalej.slice(0, znaneOd);
+    // Dwa wolne słowa tylko jako określenie z przymiotnikiem; inaczej zostają i odbierają kartę.
+    if (wolne.length <= maks && (wolne.length < 2 || wolne.some((w) => PRZYMIOTNIK_PO_DLA.test(w))))
+      i += wolne.length;
   }
   return wynik;
 }
@@ -179,6 +193,9 @@ export function stronyPytania(tekst: string): string[] {
   if (wszystkie.length > MAKS_SLOW_PYTANIA || WETO.test(t)) return [];
   const reszta = bezDoprecyzowan(wszystkie);
   if (!reszta.every(znane)) return [];
+  // „dla mojej firmy” to określenie, nie sprawa o własnej stronie.
+  const wlasne = reszta.some((s, i) => MOJE.test(s) && reszta[i - 1] !== 'dla');
+  if (wlasne && !reszta.some((s) => PROSBA.test(s))) return [];
   if (!reszta.some((s) => SYGNAL.test(s)) && reszta.some((s) => Z_SYGNALEM.test(s))) return [];
   const strony = tematy(tekst);
   if (reszta.includes('gdzie') && !strony.every((s) => s === '/contact/')) return [];
