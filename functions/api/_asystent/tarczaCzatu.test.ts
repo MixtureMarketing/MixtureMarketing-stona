@@ -65,6 +65,8 @@ describe('K1: klucz tarczy', () => {
     ['podobny sufiks', 'https://kontoatrapa.cognitiveservices.azure.co/'],
     ['kropka jako dowolny znak', 'https://kontoatrapa.cognitiveservicesxazure.com/'],
     ['sufiks spoza listy', 'https://kontoatrapa.search.azure.com/'],
+    ['sam azure.com', 'https://kontoatrapa.azure.com/'],
+    ['łącznik zamiast kropki', 'https://kontoatrapa-openai.azure.com/'],
     ['sufiks w dłuższej domenie', `https://${H}.zla.example/`],
     ['kropka na końcu', `https://${H}./`],
     ['dane logowania przed hostem', `https://osoba@${H}/`],
@@ -102,9 +104,11 @@ describe('K1: klucz tarczy', () => {
     expect(kluczTarczy(env({ AZURE_OPENAI_ENDPOINT: adres }))).toBeNull();
   });
 
-  it('dwa takie same złe adresy to nie to samo konto', () => {
-    const zly = 'https://azure.example/';
-    const e = env({ AZURE_OPENAI_ENDPOINT: zly, AZURE_CONTENT_SAFETY_ENDPOINT: zly });
+  // „Inne konto” po obu stronach to poprawna para, więc tu odpada.
+  const ZLY_KSZTALT = ZLE.filter(([n]) => n !== 'inne konto' && n !== 'dłuższa nazwa konta');
+
+  it.each(ZLY_KSZTALT)('oba adresy takie same i złe (%s) = null', (_n, adres) => {
+    const e = env({ AZURE_OPENAI_ENDPOINT: adres, AZURE_CONTENT_SAFETY_ENDPOINT: adres });
     expect(kluczTarczy(e)).toBeNull();
   });
 });
