@@ -3,14 +3,26 @@ import { URL_TURNSTILE } from 'asystent-rdzen';
 import { API_SANITY, wyczyscPamiec } from './tresci';
 import { TURNSTILE_TEST_SECRET } from '../_shared/turnstileMode';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { utworzRejestr, wczytajUstawieniaKlienta, type Zgloszenie } from 'asystent-rdzen';
+import {
+  utworzRejestr,
+  wczytajUstawieniaKlienta,
+  type Zgloszenie,
+  type ZdarzenieModelu,
+} from 'asystent-rdzen';
+import USTAWIENIA from './ustawienia';
 import { d1Sqlite } from '../../../tests/helpers/d1Sqlite';
 import { routes } from '../../../routes.js';
 import { utworzKosztD1, kluczKosztu } from './licznikKosztuD1';
 import { ODCZYTAJ_SQL, ZWIEKSZ_SQL, utworzLicznikD1 } from './licznikD1';
-import { FABRYKI, braki, obsluzAsystenta, zapisRaz, type SrodowiskoAsystenta } from './sklad';
+import {
+  FABRYKI,
+  braki,
+  obsluzAsystenta,
+  zapisRaz,
+  zKartamiOferty,
+  type SrodowiskoAsystenta,
+} from './sklad';
 import { gniazdoOceny } from 'asystent-rdzen/widzet';
-import USTAWIENIA from './ustawienia';
 import { DOKUMENTY_WIEDZY } from './wiedza';
 
 // Wartości testowe o niskiej entropii, nie sekrety.
@@ -1366,6 +1378,55 @@ describe('MIX-3903: karty treści przez cały czat', () => {
     expect(blokada).toContain('Mogę pomóc tylko');
     expect(blokada).not.toContain('"karty"');
     expect(await rozmawiaj('', SKLEPY, 'content_filter')).not.toContain('"karty"');
+  });
+
+  /** Czat z modelem, który odpowiada podanym tekstem; wiadomości idą w jednej rozmowie. */
+  async function odpowiedzModelu(tresc: string, pytania: string[]) {
+    const { env } = srodowisko({ ASSETS: zasoby });
+    const token = await start(env);
+    const dalej = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: RequestInfo | URL, init?: RequestInit) =>
+      String(url).startsWith(AZURE) && !String(url).includes('contentsafety')
+        ? new Response(
+            ramka({ choices: [{ delta: { content: tresc }, finish_reason: 'stop' }] }) +
+              ramka({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 1 } }) +
+              'data: [DONE]\n\n',
+          )
+        : dalej(url, init),
+    );
+    let tekst = '';
+    for (const p of pytania) {
+      tekst = (await wywolaj(env, 'czat', wiadomosc(p), { token })).tekst;
+    }
+    vi.stubGlobal('fetch', dalej);
+    return tekst;
+  }
+
+  it.each(['', '  \n '])('MIX-3921 Q4: pusta odpowiedź modelu („%s”) bez karty', async (tresc) => {
+    const tekst = await odpowiedzModelu(tresc, [SKLEPY]);
+    expect(tekst).toContain('event: koniec');
+    expect(tekst).not.toContain('"karty"');
+  });
+
+  it.each([
+    ['stop', 1],
+    ['straz:wyciek', 0],
+    ['content_filter', 0],
+  ])('MIX-3921 Q5: tekst zakończony „%s” daje %i kart zapasowych', async (powod, ile) => {
+    async function* model(): AsyncGenerator<ZdarzenieModelu> {
+      yield { type: 'tekst', delta: 'Robimy.' };
+      yield { type: 'koniec', powod } as ZdarzenieModelu;
+    }
+    const karta = { tytul: 'A', opis: 'B', url: PROD, przycisk: 'Zobacz' };
+    const typy: string[] = [];
+    for await (const z of zKartamiOferty(model(), () => [karta])) typy.push(z.type);
+    expect(typy.filter((t) => t === 'karty')).toHaveLength(ile);
+  });
+
+  it('MIX-3921 Q5: karta z ostatniej wiadomości, nie z wcześniejszej', async () => {
+    const tekst = await odpowiedzModelu('Proszę.', ['Potrzebuję logo', SKLEPY]);
+    expect(tekst).toContain('/web-development/ecommerce/');
+    expect(tekst).not.toContain('/design/branding/');
   });
 
   it('MIX-3921 K5: zdjęcie z hosta Sanity przechodzi filtr kart (lista hostów obrazów)', async () => {

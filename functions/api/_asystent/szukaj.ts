@@ -25,28 +25,35 @@ const TEMATY: ReadonlyArray<readonly [RegExp, string]> = [
   ],
   [/\blanding\w*/, 'web-development/landing-page'],
   [/\b(stron\w* firmow\w*|firmow\w* stron\w*|corporate)\b/, 'web-development/corporate'],
-  [/\b(aplikacj\w*|web app)\b/, 'web-development/custom-app'],
-  [/\b(google ?ads|adwords|(reklam|kampani)\w*( \w+){0,2} google)\b/, 'marketing/google-ads'],
+  [/\b(aplikacj\w*|web app|apk[aei])\b/, 'web-development/custom-app'],
   [
-    /\b((meta|facebook|fb) ?ads|(reklam|kampani)\w*( \w+){0,2} (facebook|instagram|fb|meta)\w*|social media|mediach? spolecznosciow\w*)\b/,
+    /\b((google|gogle) ?ads|adwords|(reklam|kampani)\w*( \w+){0,2} (google\w*|gogle))\b/,
+    'marketing/google-ads',
+  ],
+  [
+    /\b((meta|facebook|fb) ?ads|(reklam|kampani|prowadz|profil)\w*( \w+){0,2} (facebook|instagram|fejs|fb|meta)\w*|social media|mediach? spolecznosciow\w*)\b/,
     'marketing/meta-ads',
   ],
-  [/\b(seo|pozycjonow\w*)\b/, 'marketing/seo'],
+  [/\b(seo|(wy)?pozycjon\w*|wyzej w (google\w*|gogle))\b/, 'marketing/seo'],
   [/\b(analityk\w*|analytics|ga4)\b/, 'marketing/analytics'],
   [
     /\b(logo|loga|logotyp\w*|branding\w*|brandbook\w*|identyfikacj\w* wizualn\w*)\b/,
     'design/branding',
   ],
   [/\b(ux|ui|interfejs\w*)\b/, 'design/ui-ux'],
-  [/\b(wizytowk\w*|ulot\w*|broszur\w*|opakowan\w*|druk\w*)\b/, 'design/print'],
+  // „strona wizytówka” to strona, nie druk.
+  [/\b((?<!\bstron\w{0,3} )wizytowk\w*|ulot\w*|broszur\w*|opakowan\w*|druk\w*)\b/, 'design/print'],
   [/\baudyt\w* wizualn\w*/, 'design/visual-audit'],
   [/\b(portfolio|realizacj\w*)\b/, 'portfolio'],
-  [/\b(kontakt\w*|skontaktow\w*|telefon\w*|e ?mail\w*|zadzwoni\w*|contact)\b/, 'contact'],
+  [
+    /\b(kontakt\w*|skontaktow\w*|telefon\w*|e ?mail\w*|zadzwoni\w*|contact|gdzie (\w+ ){0,2}biur\w*)\b/,
+    'contact',
+  ],
   [/\b(o was|o firmie|kim jestescie|zespol\w*)\b/, 'o-nas'],
 ];
 /** Ogólniejsze działy: tylko gdy żaden konkretny temat z ich zakresu nie padł. */
 const DZIALY: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\b(reklam\w*|kampani\w*|marketing\w*)\b/, 'marketing'],
+  [/\b(reklam(?!acj)\w*|kampani\w*|marketing\w*)\b/, 'marketing'],
   [/\b(grafik\w*|design\w*)\b/, 'design'],
 ];
 const STRONA_WWW = /\b(stron\w*|www|witryn\w*|website)\b/;
@@ -63,6 +70,7 @@ const PUSTE = new Set(
     'przy pod nad bez co kto gdzie kiedy ile mam moge mnie mi nam was wam wy u nas wasz wasza wasze waszej ' +
     'macie robicie oferujecie mozecie bedzie by byc tez takze jeszcze prosze dzien dobry czesc hej ' +
     'orientacyjnie mniej wiecej srednio taki takie calosc usluga uslugi oferta ofercie pan pani panstwo ' +
+    'jakis jakies podajcie poprosze ' +
     'the is are you your do does how much what for of and'
   ).split(' '),
 );
@@ -94,17 +102,93 @@ export function tematy(tekst: string): string[] {
   return wynik.map((s) => `/${s}/`);
 }
 
-/** Słowa, po których widać, że gość pyta o usługę, a nie tylko używa słowa z oferty. */
-const O_USLUGE =
-  /\b(rob\w*|zrob\w*|tworz\w*|stworz\w*|wykon\w*|projekt\w*|zaprojekt\w*|wdraz\w*|wdroz\w*|prowadz\w*|zajmuj\w*|ofert\w*|oferuj\w*|uslug\w*|pomoz\w*|pomag\w*|potrzeb\w*|chce\w*|chcia\w*|szukam\w*|zamowi\w*|macie|internetow\w*|cen\w*|cennik\w*|koszt\w*|wycen\w*|kontakt\w*|skontaktow\w*|do you|services|price\w*|cost\w*|how much|what do you)\b/;
-/** Tak krótki tekst z tematem to samo hasło („pozycjonowanie”, „reklama w Google”). */
-const MAKS_SLOW_HASLA = 3;
+// Karta z samej wiadomości gościa (MIX-3921): lista dozwolonych. Zła karta jest gorsza niż brak, więc
+// każde słowo musi być znane, a wątpliwość = brak karty. Krótkie weto wygrywa z każdym sygnałem.
+const MAKS_SLOW_PYTANIA = 20;
 
-/** Strony, których karty należą się pytaniu gościa o ofertę; [] = to nie jest takie pytanie. */
+/** Cała lista słów jako jeden wzór na pojedyncze słowo. */
+const slowo = (lista: string) => new RegExp(`^(?:${lista.trim().split(/\s+/).join('|')})$`);
+
+/** Skarga, odmowa, praca, podziękowanie i pochwała, usterka, konto i dane osobowe. */
+const WETO =
+  /\b(nie|bez|rezygn\w*|wypowiad\w*|przestan\w*|reklamacj\w*|skarg\w*|zazalen\w*|oszu\w*|prac\w*|zatrudni\w*|rekrutac\w*|staz\w*|praktyk\w*|cv|etat\w*|wakat\w*|dziek\w*|thank\w*|super|fajn\w*|ladn\w*|swietn\w*|piekn\w*|brawo|zepsu\w*|popsu\w*|dziala\w*|blad|bled\w*|awari\w*|konto|konta|koncie|hasl\w*|zalog\w*|logowan\w*|dane|danych|usun\w*|skasu\w*|faktur\w*)\b/;
+
+/** Słowa nazywające usługę firmy (albo jej cennik i kontakt): same tworzą hasło. */
+const USLUGA = slowo(String.raw`
+  sklep\w* e commerce ecommerce woocommerce prestashop shop online store internetow\w* landing page
+  stron\w* www witryn\w* website web app firmow\w* corporate aplikacj\w* apk[aei] mobiln\w* chatbot\w*
+  wordpress\w* seo (wy)?pozycjon\w* google\w* gogle ads adwords facebook\w* fb fejs\w* meta instagram\w*
+  social media mediach spolecznosciow\w* reklam\w* kampani\w* marketing\w* logo loga logotyp\w*
+  branding\w* brandbook\w* identyfikacj\w* wizualn\w* ux ui grafik\w* design\w* wizytowk\w* ulot\w*
+  broszur\w* opakowan\w* druk druki analityk\w* analytics ga4 audyt\w* portfolio realizacj\w* kontakt\w*
+  contact telefon telefonu email mail uslugi uslug ofert\w* cennik\w* wycen\w*
+`);
+
+/** Pytanie do firmy, pytanie o cenę albo potrzeba. */
+const SYGNAL = slowo(`
+  robicie zrobicie zrobcie zrobienie zrobiliscie tworzycie stworzycie macie oferujecie zajmujecie zajmuje
+  projektujecie zaprojektujecie wykonujecie wykonacie prowadzicie wdrazacie wdrozycie wdrozenie ustawicie
+  przerobicie zintegrujecie pomozecie pomozcie pokazcie skontaktowac you offer
+  potrzebuje potrzebujemy chce chcemy chcialbym chcialabym szukam szukamy zalezy zamowic zamawiam poprosze
+  ile kosztuje kosztuja koszt cena ceny cene bierzecie wezmiecie place zaplace wyjdzie price pricing cost how
+`);
+
+/** Słowa bez własnego tematu, dozwolone obok usługi. */
+const LACZNIKI = slowo(String.raw`
+  a i oraz lub albo czy to za z ze w we na do od po o u co czym sie jak jaki jaka jakie jakis jakies sa
+  jest mi nam mnie wy was wam wami wasz wasza wasze waszej moja moje moj mojej swojej nasza naszej nowa
+  nowy nowe nowej stara stare starej mala maly malej prosta prostej tez takze jeszcze prosze dzien dobry
+  czesc hej witam moze mozecie byc wyzej miesiecznie utrzymanie trwa calosc okolo orientacyjnie mniej
+  wiecej srednio firma firmy firme agencja produkty numer android androida ios allegro baselinker
+  rzeszow\w* krakow\w* warszaw\w* podkarpaci\w* polsce dla pod is an the for of and your it much what do
+`);
+
+/** Dozwolone tylko razem z sygnałem; „gdzie” tylko o kontakt, „kto” tylko o firmę. */
+const Z_SYGNALEM = slowo('interfejs interfejsu biuro gdzie kto');
+
+const znane = (s: string) => [USLUGA, SYGNAL, LACZNIKI, Z_SYGNALEM].some((w) => w.test(s));
+
+/** Usuwa doprecyzowanie, które może być dowolne: „dla fryzjera”, „sklep internetowy z ubraniami”. */
+function bezDoprecyzowan(slowaPytania: string[]): string[] {
+  const sygnal = slowaPytania.some((s) => SYGNAL.test(s));
+  const wynik: string[] = [];
+  let doPominiecia = 0;
+  for (const s of slowaPytania) {
+    if (doPominiecia > 0 && !znane(s)) {
+      doPominiecia -= 1;
+      continue;
+    }
+    const przed = wynik.at(-1) ?? '';
+    // „sklep dla psa” bez prośby to raczej szukanie sklepu niż zamówienie.
+    if (s === 'dla' && (sygnal || !przed.startsWith('sklep'))) doPominiecia = 2;
+    else if (s === 'z' && /^(internetow|online)/.test(przed)) doPominiecia = 1;
+    else doPominiecia = 0;
+    wynik.push(s);
+  }
+  return wynik;
+}
+
+const NIE_USLUGI = ['/contact/', '/o-nas/', '/portfolio/'];
+const OGOLNE_CENOWE = ['/offers/', '/wycena/'];
+
+/** Strony, których karty należą się pytaniu gościa o ofertę; [] = to nie jest jasne pytanie o nią. */
 export function stronyPytania(tekst: string): string[] {
+  if (tekst.length > MAKS_ZNAKOW) return [];
   const t = normalizuj(tekst);
-  if (t.split(' ').length > MAKS_SLOW_HASLA && !O_USLUGE.test(t)) return [];
-  return tematy(tekst).slice(0, MAKS_KART_OFERTY);
+  const wszystkie = t.split(' ');
+  if (wszystkie.length > MAKS_SLOW_PYTANIA || WETO.test(t)) return [];
+  const reszta = bezDoprecyzowan(wszystkie);
+  if (!reszta.every(znane)) return [];
+  if (!reszta.some((s) => SYGNAL.test(s)) && reszta.some((s) => Z_SYGNALEM.test(s))) return [];
+  const strony = tematy(tekst);
+  if (reszta.includes('gdzie') && !strony.every((s) => s === '/contact/')) return [];
+  if (reszta.includes('kto') && !strony.every((s) => s === '/o-nas/')) return [];
+  // Cena musi dotyczyć usługi: „ile kosztuje telefon” i „ile kosztuje koszt” nic nie dają.
+  if (CENA.test(t) && !strony.some((s) => !NIE_USLUGI.includes(s) && !OGOLNE_CENOWE.includes(s))) {
+    if (strony.some((s) => NIE_USLUGI.includes(s))) return [];
+    if (reszta.filter((s) => /^(koszt|cen|wycen)/.test(s)).length > 1) return [];
+  }
+  return strony.slice(0, MAKS_KART_OFERTY);
 }
 
 const slowa = utworzWiedzeStatyczna(DOKUMENTY_WIEDZY);

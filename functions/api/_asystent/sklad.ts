@@ -115,17 +115,26 @@ type Koniec = { type: 'koniec'; powod: string | null };
 
 /**
  * MIX-3921 K1: tura bez kart i bez formularza dostaje przed końcem karty z `dodatkowe`, więc pytanie
- * o ofertę ma stronę także wtedy, gdy model nie wywołał narzędzia. Po strażniku albo filtrze: nic.
+ * o ofertę ma stronę także wtedy, gdy model nie wywołał narzędzia. Po strażniku, filtrze albo pustej
+ * odpowiedzi: nic.
  */
-async function* zKartamiOferty(
+export async function* zKartamiOferty(
   zrodlo: AsyncIterable<ZdarzenieModelu>,
   dodatkowe: () => Karta[],
 ): AsyncGenerator<ZdarzenieModelu> {
   let byly = false;
+  let tekst = false;
   for await (const z of zrodlo) {
     if (z.type === 'karty' || z.type === 'formularz') byly = true;
+    if (z.type === 'tekst' && z.delta.trim() !== '') tekst = true;
     const powod = z.type === 'koniec' ? ((z as Koniec).powod ?? '') : null;
-    if (powod !== null && !byly && !powod.startsWith('straz:') && powod !== 'content_filter') {
+    if (
+      powod !== null &&
+      !byly &&
+      tekst &&
+      !powod.startsWith('straz:') &&
+      powod !== 'content_filter'
+    ) {
       const karty = dodatkowe();
       if (karty.length > 0) yield { type: 'karty', karty };
     }
