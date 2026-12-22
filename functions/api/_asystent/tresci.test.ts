@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { utworzRejestr } from 'asystent-rdzen';
-import { FABRYKI } from '@/functions/api/_asystent/sklad';
-import USTAWIENIA from '@/functions/api/_asystent/ustawienia';
-import { WYGLAD, wygladDlaHosta } from '@/functions/api/_asystent/ustawieniaPubliczne';
+import { FABRYKI } from './sklad';
+import USTAWIENIA from './ustawienia';
+import { WYGLAD, wygladDlaHosta } from './ustawieniaPubliczne';
 import {
   API_SANITY,
   BRAK_DANYCH,
@@ -12,8 +12,8 @@ import {
   narzedzieRealizacji,
   wyczyscPamiec,
   type Strona,
-} from '@/functions/api/_asystent/tresci';
-import { routes } from '../../routes.js';
+} from './tresci';
+import { routes } from '../../../routes.js';
 
 // Prawdziwy budowniczy adresów: tests/setup.ts podmienia go atrapą.
 vi.unmock('@sanity/image-url');
