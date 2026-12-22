@@ -24,6 +24,12 @@ describe('oferta bez YouTube', () => {
     );
   });
 
+  it('public/llms.txt (źródło wiedzy czatu) nie wymienia YouTube', () => {
+    const llms = fs.readFileSync(path.resolve(__dirname, '../../public/llms.txt'), 'utf8');
+    expect(llms).toContain('/marketing/google-ads/): kampanie SEM, Search, Display, Shopping\n');
+    expect(llms).not.toMatch(YOUTUBE);
+  });
+
   it.each(['startup', 'enterprise'] as const)('rysunek (%s) nie wymienia YouTube', (scale) => {
     const { container } = render(<SalesFunnelVisual scale={scale} />);
     expect(container.textContent).toContain('Google Ads');
