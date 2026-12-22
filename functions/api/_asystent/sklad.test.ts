@@ -6,6 +6,7 @@ import { routes } from '../../../routes.js';
 import { utworzKosztD1, kluczKosztu } from './licznikKosztuD1';
 import { ODCZYTAJ_SQL, ZWIEKSZ_SQL, utworzLicznikD1 } from './licznikD1';
 import { FABRYKI, braki, obsluzAsystenta, zapisRaz, type SrodowiskoAsystenta } from './sklad';
+import { gniazdoOceny } from 'asystent-rdzen/widzet';
 import USTAWIENIA from './ustawienia';
 import { DOKUMENTY_WIEDZY } from './wiedza';
 
@@ -952,5 +953,86 @@ describe('MIX-3842 K4: luki w strażniku historii wskazane przez weryfikatora', 
     siec.tarcza = null;
     await wywolaj(env, 'czat', wiadomosc(PO), { token });
     expect(odUzytkownika()).toEqual([PO]);
+  });
+});
+
+// Gwiazdki z widżetu rdzenia -> trasa strony -> KV.
+describe('ocena: podziękowanie dopiero po potwierdzonym zapisie', () => {
+  const DZIEKI = 'Dziękujemy za ocenę!';
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.replaceChildren();
+  });
+
+  async function widzet() {
+    const { env, cache } = srodowisko();
+    const token = await start(env);
+    const statusy: number[] = [];
+    const doTrasy = (async (adres: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(adres)).toBe('/api/asystent/ocena');
+      const { authorization } = init!.headers as Record<string, string>;
+      const r = await wywolaj(env, 'ocena', JSON.parse(String(init!.body)), {
+        token: authorization!.replace('Bearer ', ''),
+      });
+      statusy.push(r.status);
+      return new Response(r.tekst, { status: r.status, headers: r.naglowki });
+    }) as typeof fetch;
+    const miejsce = document.body.appendChild(document.createElement('div'));
+    gniazdoOceny({ fetch: doTrasy })(miejsce as never, { token: () => token } as never);
+    const gwiazdka = miejsce.querySelector<HTMLInputElement>('input[value="4"]')!;
+    gwiazdka.checked = true;
+    gwiazdka.dispatchEvent(new Event('change'));
+    const guzik = miejsce.querySelector('button')!;
+    const stan = () => miejsce.querySelector('[role="status"]')!.textContent;
+    const oceny = () => [...cache.m.keys()].filter((k) => k.startsWith('czat:ocena:'));
+    return { cache, statusy, miejsce, guzik, stan, oceny };
+  }
+
+  async function ponow(w: Awaited<ReturnType<typeof widzet>>) {
+    w.guzik.click();
+    await vi.waitFor(() => expect(w.stan()).toBe(DZIEKI));
+    expect(w.statusy).toEqual([503, 200]);
+    expect(w.oceny()).toHaveLength(1);
+    expect(w.miejsce.querySelector('button')).toBeNull();
+  }
+
+  it('nieudany zapis: błąd bez podziękowania, ponowienie zapisuje', async () => {
+    const w = await widzet();
+    const put = w.cache.put;
+    w.cache.put = async () => {
+      throw new Error('KV padło');
+    };
+    w.guzik.click();
+    await vi.waitFor(() => expect(w.guzik.textContent).toBe('Spróbuj ponownie'));
+    expect(w.statusy).toEqual([503]);
+    expect(w.stan()).not.toBe(DZIEKI);
+    expect(w.oceny()).toEqual([]);
+    w.cache.put = put;
+    await ponow(w);
+  });
+
+  it('wiszący zapis: po 10 s błąd bez podziękowania, ponowienie zapisuje', async () => {
+    const w = await widzet();
+    const put = w.cache.put;
+    let wZapisie!: () => void;
+    const zapisTrwa = new Promise<void>((ok) => (wZapisie = ok));
+    w.cache.put = () => {
+      wZapisie();
+      return new Promise<void>(() => {});
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    w.guzik.click();
+    await zapisTrwa;
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(w.statusy).toEqual([]);
+    expect(w.stan()).toBe('Wysyłanie…');
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(w.guzik.textContent).toBe('Spróbuj ponownie'));
+    expect(w.statusy).toEqual([503]);
+    expect(w.stan()).not.toBe(DZIEKI);
+    expect(w.oceny()).toEqual([]);
+    w.cache.put = put;
+    await ponow(w);
   });
 });
