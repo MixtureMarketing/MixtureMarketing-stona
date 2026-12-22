@@ -512,31 +512,37 @@ describe('MIX-3842 K2: fokus po powrocie okna', () => {
 
 describe('MIX-3842: luki w pilnowaniu miejsca wskazane przez weryfikatora', () => {
   it('sama zmiana wysokości banera przesuwa przycisk i okno (X8)', async () => {
-    const obserwowane = new Set<Element>();
-    let zmiana: () => void = () => undefined;
-    const rozlacz = vi.fn();
+    // Rdzeń ma własne obserwatory: liczy się tylko ten, który patrzy na baner.
+    const obserwatorzy: { cele: Set<Element>; zmiana: () => void; rozlacz: () => void }[] = [];
     vi.stubGlobal(
       'ResizeObserver',
       class {
+        cele = new Set<Element>();
+        zmiana: () => void;
+        rozlacz = vi.fn();
         constructor(wywolaj: () => void) {
-          zmiana = wywolaj;
+          this.zmiana = wywolaj;
+          obserwatorzy.push(this);
         }
-        observe = (e: Element) => void obserwowane.add(e);
-        disconnect = rozlacz;
+        observe = (e: Element) => void this.cele.add(e);
+        disconnect = () => void this.rozlacz();
       },
     );
     const b = baner();
     czat = uruchomCzat();
     expect(okno()).toEqual(['visible', '308px', '332px']);
-    expect([...obserwowane]).toContain(b);
+    const banera = obserwatorzy.filter((o) => o.cele.has(b));
+    expect(banera).toHaveLength(1);
+    const [nasz] = banera;
     // Bez zmiany DOM i bez resize: o nowej wysokości mówi tylko ResizeObserver.
     wysokosci.baner = 200;
-    zmiana();
+    nasz!.zmiana();
     await vi.waitFor(() => expect(okno()).toEqual(['visible', '208px', '432px']));
     expect(dol()).toBe('208px');
+    expect(nasz!.rozlacz).not.toHaveBeenCalled();
     czat.zniszcz();
     czat = undefined;
-    expect(rozlacz).toHaveBeenCalledTimes(1);
+    expect(nasz!.rozlacz).toHaveBeenCalledTimes(1);
   });
 
   it('inny element z aria-hidden="false" to nie menu (X9)', async () => {
