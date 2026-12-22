@@ -73,6 +73,11 @@ async function reachResult() {
 }
 
 beforeEach(() => {
+  // MIX-3996: sonda kalendarza bez sieci.
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.resolve()),
+  );
   for (const f of ['VITE_MM_CONFIG_LINK', 'VITE_MM_CONFIG_PREVIEW', 'VITE_MM_LIVE_PRICE_BAR'])
     vi.stubEnv(f, '');
   vi.stubEnv('VITE_MM_LEAD_CONFIG', '1');
@@ -109,19 +114,11 @@ describe('MIX-1815 r3 / MIX-2832: Z11 × terminy × oś czasu (4 kombinacje, uk�
       expect(flat(h.textContent)).toBe('Twój projekt: 27 500 – 53 000 zł');
       expect(box.textContent).toContain('Kwoty netto.');
       expect(box.textContent).toContain('Dokładną cenę podamy po 20-minutowej');
-      expect(box.textContent).toContain('Twoje odpowiedzi i widełki przeniesiemy');
       expect(screen.queryByText(/orientacyjne widełki/i)).toBeNull();
 
       const actions = screen.getByTestId('calc-result-actions');
-      const link = within(actions).getByRole('link', { name: 'Umów rozmowę' });
       const again = within(actions).getByRole('button', { name: 'Policz jeszcze raz' });
-      expect(link.getAttribute('href')).toBe('/contact/');
-      // MIX-1937: pigułka jednolita (axe liczy kontrast), strzałka = SVG, nie znak tekstu.
-      expect(cls(link)).toContain('bg-[#4D4B9F]');
-      expect(cls(link).join(' ')).not.toMatch(/gradient|from-/);
-      expect(link.querySelector('svg')).not.toBeNull();
-      expect(link.textContent).toBe('Umów rozmowę');
-      for (const el of [link, again]) expect(cls(el)).toContain('min-h-12');
+      expect(cls(again)).toContain('min-h-12');
       // MIX-2435: fokus ustawia useEffect po pojawieniu się ekranu; czekamy na fokus.
       await waitFor(() => expect(document.activeElement).toBe(h), { timeout: 5000 });
       // Karta wyniku na bieli: bez białego tekstu poza pigułką i bez jasnych szarości.
@@ -147,6 +144,22 @@ describe('MIX-1815 r3 / MIX-2832: Z11 × terminy × oś czasu (4 kombinacje, uk�
         if (combo.booking === '1') expect(side.lastElementChild!.contains(booking[0])).toBe(true);
       }
 
+      // MIX-3996: przy widocznym kalendarzu nie ma osobnego przycisku ani zdania o formularzu.
+      if (combo.booking === '1') {
+        expect(within(actions).queryByRole('link')).toBeNull();
+        expect(box.textContent).not.toContain('przeniesiemy');
+        unmount();
+        return;
+      }
+      expect(box.textContent).toContain('Twoje odpowiedzi i widełki przeniesiemy');
+      const link = within(actions).getByRole('link', { name: 'Umów rozmowę' });
+      expect(link.getAttribute('href')).toBe('/contact/');
+      // MIX-1937: pigułka jednolita (axe liczy kontrast), strzałka = SVG, nie znak tekstu.
+      expect(cls(link)).toContain('bg-[#4D4B9F]');
+      expect(cls(link).join(' ')).not.toMatch(/gradient|from-/);
+      expect(link.querySelector('svg')).not.toBeNull();
+      expect(link.textContent).toBe('Umów rozmowę');
+      expect(cls(link)).toContain('min-h-12');
       fireEvent.click(link);
       const state = await screen.findByTestId('contact-state');
       const handoff = readHandoff(JSON.parse(state.textContent ?? 'null'));

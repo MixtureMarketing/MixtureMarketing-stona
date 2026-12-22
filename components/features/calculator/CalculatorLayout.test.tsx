@@ -255,6 +255,11 @@ describe('MIX-2832 stan „liczę” po wysyłce', () => {
 
 describe('MIX-2832 wynik i kalendarz', () => {
   it('wynik | harmonogram obok siebie od lg, nagłówek „Umów rozmowę” nad kalendarzem', async () => {
+    // MIX-3996: sonda kalendarza bez sieci.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve()),
+    );
     vi.stubEnv('VITE_MM_BOOKING_EMBED', '1');
     vi.stubEnv('VITE_MM_LEAD_CONFIG', '1');
     vi.stubEnv('VITE_MM_NEW_CLIENT_TIMELINE', '1');
@@ -271,7 +276,8 @@ describe('MIX-2832 wynik i kalendarz', () => {
     expect(within(block).getByRole('heading', { name: 'Umów rozmowę' })).toBeInTheDocument();
     expect(within(block).getByTestId('booking-embed')).toBeInTheDocument();
     expect(side.lastElementChild).toBe(screen.getByTestId('new-client-timeline'));
-    expect(within(result).getByRole('link', { name: /Umów rozmowę/ })).toBeInTheDocument();
+    // MIX-3996: kalendarz widoczny = bez osobnego przycisku.
+    expect(within(result).queryByRole('link', { name: /Umów rozmowę/ })).toBeNull();
     expect(within(result).getByRole('button', { name: 'Policz jeszcze raz' })).toBeInTheDocument();
   });
 
