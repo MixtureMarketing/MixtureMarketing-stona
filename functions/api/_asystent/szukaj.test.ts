@@ -47,6 +47,12 @@ describe('MIX-3921 K2: pierwsza karta to właściwa strona', () => {
     ['Robicie strony internetowe?', '/web-development/'],
     ['Potrzebuję logo', '/design/branding/'],
     ['kontakt', '/contact/'],
+    ['robicie apke', '/web-development/custom-app/'],
+    ['pozycjonujecie strony?', '/marketing/seo/'],
+    ['pozycjonwanie strony', '/marketing/seo/'],
+    ['koszt strony wizytowki', '/offers/'],
+    ['ile bierzecie za strone', '/offers/'],
+    ['jakies cennik macie', '/offers/'],
     ['how much is a website?', '/offers/'],
   ])('%s -> %s (narzędzie i pytanie gościa)', async (pytanie, pierwsza) => {
     expect((await karty(pytanie))[0]).toBe(pierwsza);

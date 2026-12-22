@@ -331,6 +331,7 @@ describe('MIX-3921 Q1: zasady listy dozwolonych', () => {
 
   it.each([
     'robicie sklepy, pozdrawiam serdecznie zza oceanu',
+    'reklamacja strony',
     'sklep dla psa',
     'sklep z karma',
     'gdzie jest sklep',
