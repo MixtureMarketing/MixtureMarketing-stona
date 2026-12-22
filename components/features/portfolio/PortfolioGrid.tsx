@@ -191,9 +191,13 @@ const PortfolioGrid: React.FC<PortfolioGridProps> = ({ projects, loading }) => {
                     </div>
                   </div>
 
-                  <p className="text-gray-600 text-sm line-clamp-3 mb-6 flex-grow leading-relaxed">
-                    {project.excerpt}
-                  </p>
+                  {/* MIX-3995: rośnie opakowanie, nie akapit; rozciągnięty line-clamp pokazywał tekst pod
+                      wielokropkiem, gdy sąsiednia karta w rzędzie miała dłuższy tytuł. */}
+                  <div className="flex-grow mb-6">
+                    <p className="text-gray-600 text-sm line-clamp-3 leading-relaxed">
+                      {project.excerpt}
+                    </p>
+                  </div>
 
                   {/* Tags */}
                   {project.subcategory && (

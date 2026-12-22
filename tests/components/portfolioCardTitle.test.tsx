@@ -30,4 +30,27 @@ describe('PortfolioGrid — tytuł karty', () => {
     expect(h3.className).not.toMatch(/line-clamp|truncate|text-ellipsis|whitespace-nowrap/);
     expect(h3.className).toContain('break-words');
   });
+
+  it('skrót opisu (line-clamp-3) nie rozciąga się z kartą: rośnie jego opakowanie', () => {
+    render(
+      <MemoryRouter>
+        <PortfolioGrid
+          loading={false}
+          projects={[
+            {
+              _id: 'p1',
+              title: TYTUL,
+              slug: 'dlugi' as unknown as SanityCaseStudy['slug'],
+              category: 'web',
+              excerpt: 'Opis realizacji',
+            } as SanityCaseStudy,
+          ]}
+        />
+      </MemoryRouter>,
+    );
+    const opis = screen.getByText('Opis realizacji');
+    expect(opis.className).toContain('line-clamp-3');
+    expect(opis.className).not.toContain('flex-grow');
+    expect(opis.parentElement!.className).toContain('flex-grow');
+  });
 });
