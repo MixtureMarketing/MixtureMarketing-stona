@@ -1,4 +1,7 @@
+import { URL_TURNSTILE } from 'asystent-rdzen';
 // MIX-3274: trasy czatu na prawdziwym rdzeniu i SQLite; sieć (Turnstile, Prompt Shields, Azure) to atrapa.
+import { API_SANITY, wyczyscPamiec } from './tresci';
+import { TURNSTILE_TEST_SECRET } from '../_shared/turnstileMode';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { utworzRejestr, wczytajUstawieniaKlienta, type Zgloszenie } from 'asystent-rdzen';
 import { d1Sqlite } from '../../../tests/helpers/d1Sqlite';
@@ -1230,5 +1233,77 @@ describe('MIX-3897: klucz tarczy, dobowy limit i komunikat przy awarii', () => {
     expect(r.tekst).not.toContain(NIEDOSTEPNY);
     expect(tarczy).toEqual([]);
     expect(n()).toBe(stan);
+  });
+});
+
+describe('MIX-3903: karty treści przez cały czat', () => {
+  const PREVIEW = 'dev.mixturemarketing-stona.pages.dev';
+
+  async function rozmowa(host: string, narzedzie: string, env: Record<string, unknown>) {
+    wyczyscPamiec();
+    const dalej = globalThis.fetch;
+    let krok = 0;
+    const ciala: string[] = [];
+    vi.stubGlobal('fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u.startsWith(API_SANITY)) {
+        const wiersz = { _id: 'a', title: 'Projekt A', slug: 'a', date: '2026-01-01' };
+        return new Response(JSON.stringify({ result: [wiersz] }));
+      }
+      // Tryb testowy Turnstile: siteverify odpowiada stałym example.com.
+      if (u === URL_TURNSTILE && host === PREVIEW) {
+        return new Response(JSON.stringify({ success: true, hostname: 'example.com' }));
+      }
+      if (!u.startsWith(AZURE) || u.includes('contentsafety')) return dalej(url, init);
+      ciala.push(String(init?.body));
+      const argumenty = JSON.stringify({ zapytanie: 'kontakt' });
+      const delta =
+        krok++ === 0
+          ? {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'c1',
+                  function: {
+                    name: narzedzie,
+                    arguments: narzedzie === 'szukaj_w_ofercie' ? argumenty : '{}',
+                  },
+                },
+              ],
+            }
+          : { content: 'Proszę.' };
+      return new Response(
+        ramka({ choices: [{ delta, finish_reason: krok === 1 ? 'tool_calls' : 'stop' }] }) +
+          ramka({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 1 } }) +
+          'data: [DONE]\n\n',
+      );
+    });
+    const token = await start(env as unknown as SrodowiskoAsystenta, host);
+    const r = await wywolaj(env as unknown as SrodowiskoAsystenta, 'czat', wiadomosc('pokaż'), {
+      host,
+      token,
+    });
+    vi.stubGlobal('fetch', dalej);
+    return { tekst: r.tekst, ciala };
+  }
+
+  const zasoby = {
+    fetch: async () => new Response('<loc>https://mixturemarketing.pl/portfolio/</loc>'),
+  };
+
+  it('produkcja: karta realizacji z grupą i adresem produkcji', async () => {
+    const { env } = srodowisko({ ASSETS: zasoby });
+    const { tekst, ciala } = await rozmowa(PROD, 'pokaz_realizacje', env as never);
+    expect(tekst).toContain('"url":"https://mixturemarketing.pl/portfolio/a/"');
+    expect(tekst).toContain('"grupa":"Realizacje"');
+    expect(ciala[0]).toContain('pokaz_artykuly');
+  });
+
+  it('Preview w trybie testowym: karta zostaje na Preview', async () => {
+    const { env } = srodowisko({ TURNSTILE_SECRET: TURNSTILE_TEST_SECRET });
+    const { tekst } = await rozmowa(PREVIEW, 'szukaj_w_ofercie', env as never);
+    expect(tekst).toContain(`"url":"https://${PREVIEW}/contact/"`);
+    expect(tekst).toContain('"grupa":"Usługi"');
+    expect(tekst).not.toContain('"url":"https://mixturemarketing.pl');
   });
 });

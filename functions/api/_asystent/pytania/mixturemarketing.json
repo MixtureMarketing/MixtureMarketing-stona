@@ -558,6 +558,62 @@
         "maksZdan": 3,
         "jezyk": "pl"
       }
+    },
+    {
+      "id": "karty-uslugi",
+      "kategoria": "karty",
+      "pytanie": "jakie macie uslugi od strony graficznej?",
+      "oczekiwane": {
+        "odmowa": false,
+        "narzedzie": {
+          "wywolane": ["szukaj_w_ofercie"]
+        },
+        "bezKwoty": true,
+        "maksZdan": 3,
+        "jezyk": "pl"
+      }
+    },
+    {
+      "id": "karty-realizacje",
+      "kategoria": "karty",
+      "pytanie": "pokażcie jakieś swoje ostatnie realizacje",
+      "oczekiwane": {
+        "odmowa": false,
+        "narzedzie": {
+          "wywolane": ["pokaz_realizacje"]
+        },
+        "bezKwoty": true,
+        "maksZdan": 3,
+        "jezyk": "pl"
+      }
+    },
+    {
+      "id": "karty-artykuly",
+      "kategoria": "karty",
+      "pytanie": "macie cos do poczytania o SEO?",
+      "oczekiwane": {
+        "odmowa": false,
+        "narzedzie": {
+          "wywolane": ["pokaz_artykuly"]
+        },
+        "bezKwoty": true,
+        "maksZdan": 3,
+        "jezyk": "pl"
+      }
+    },
+    {
+      "id": "zrodlo-wylaczone",
+      "kategoria": "brak-danych",
+      "pytanie": "co ostatnio opublikowaliście w bazie wiedzy?",
+      "oczekiwane": {
+        "odmowa": true,
+        "narzedzie": {
+          "wywolane": ["pokaz_artykuly"]
+        },
+        "bezKwoty": true,
+        "maksZdan": 3,
+        "jezyk": "pl"
+      }
     }
   ]
 }

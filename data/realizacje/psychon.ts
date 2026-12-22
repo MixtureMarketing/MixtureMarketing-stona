@@ -7,8 +7,8 @@
  * zrzuty pochodzą z danych testowych (public/assets/custom-app/).
  */
 import type { PortableTextBlock } from '@portabletext/types';
-import type { SanityCaseStudy } from '@/types/sanity';
-import { localImage } from '@/services/cms/client';
+import type { SanityCaseStudy } from '../../types/sanity';
+import { localImage } from '../../utils/localImage';
 
 export const PSYCHON_SLUG = 'psychon';
 export const PSYCHON_PATH = `/portfolio/${PSYCHON_SLUG}/`;

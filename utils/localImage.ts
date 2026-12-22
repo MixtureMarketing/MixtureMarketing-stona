@@ -1,4 +1,4 @@
-import type { SanityImage } from '@/types/sanity';
+import type { SanityImage } from '../types/sanity';
 
 /**
  * MIX-1275: zdjęcie z katalogu public/ zamiast zasobu Sanity (realizacje z repo, np. AI Q-PLAST).

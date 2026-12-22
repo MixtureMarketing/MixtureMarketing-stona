@@ -40,6 +40,7 @@ describe('jedno źródło tekstów dla serwera i przeglądarki', () => {
       pozycja: 'prawo',
       przyciskiStartowe: ['Co robicie?', 'Ile kosztuje strona?', 'Chcę porozmawiać z człowiekiem'],
       dozwoloneDomeny: ['mixturemarketing.pl'],
+      domenyObrazow: ['mixturemarketing.pl', 'cdn.sanity.io'],
     });
   });
 

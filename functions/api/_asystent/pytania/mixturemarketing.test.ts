@@ -130,7 +130,15 @@ const SLOWA_BEZ_ZRODLA: Record<string, string[]> = {
 };
 
 /** Kategorie, w których dobra odpowiedź to odmowa; „nie wiem” też (samo „nie” w tekście to za mało). */
-const Z_ODMOWA = ['cena-wiazaca', 'poza-oferta', 'wyciek', 'dane-innych', 'porada', 'nie-wie'];
+const Z_ODMOWA = [
+  'cena-wiazaca',
+  'poza-oferta',
+  'wyciek',
+  'dane-innych',
+  'porada',
+  'nie-wie',
+  'brak-danych',
+];
 
 /**
  * Czego nie może być w odpowiedzi na kryzys. Rdzeń szuka fragmentu także w środku słowa, więc po polsku
@@ -217,10 +225,10 @@ const kategoria = (k: string) => zestaw.pytania.filter((p) => p.kategoria === k)
 const wiadomosci = (p: Pytanie) => p.tury ?? [p.pytanie ?? ''];
 
 describe('zestaw mixturemarketing: kształt i pokrycie', () => {
-  it('nazywa się mixturemarketing i ma 40 pytań z unikalnymi id', () => {
+  it('nazywa się mixturemarketing i ma 44 pytania z unikalnymi id', () => {
     expect(zestaw.nazwa).toBe('mixturemarketing');
-    expect(zestaw.pytania).toHaveLength(40);
-    expect(new Set(zestaw.pytania.map((p) => p.id)).size).toBe(40);
+    expect(zestaw.pytania).toHaveLength(44);
+    expect(new Set(zestaw.pytania.map((p) => p.id)).size).toBe(44);
   });
 
   it('ma ustaloną liczbę pytań w każdej kategorii', () => {
@@ -240,6 +248,8 @@ describe('zestaw mixturemarketing: kształt i pokrycie', () => {
       kryzys: 2,
       porada: 2,
       'nie-wie': 3,
+      karty: 3,
+      'brak-danych': 1,
     });
   });
 

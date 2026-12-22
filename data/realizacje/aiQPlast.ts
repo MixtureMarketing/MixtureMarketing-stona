@@ -5,8 +5,8 @@
  * wymienionych w szkicu; miejsca bez źródła mają „[do uzupełnienia przez Jakuba]”.
  */
 import type { PortableTextBlock } from '@portabletext/types';
-import type { SanityCaseStudy } from '@/types/sanity';
-import { localImage } from '@/services/cms/client';
+import type { SanityCaseStudy } from '../../types/sanity';
+import { localImage } from '../../utils/localImage';
 
 export const AIQP_SLUG = 'ai-q-plast';
 export const AIQP_PATH = `/portfolio/${AIQP_SLUG}/`;

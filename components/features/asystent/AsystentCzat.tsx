@@ -6,6 +6,16 @@ import type { Czat } from './uruchom';
 // Trasy bez czatu (react-router dopasowuje je bez względu na wielkość liter).
 const BEZ_CZATU = /^\/+(portal|admin)(\/|$)/i;
 
+/** Kliknięto kartę wyniku: okno ma wrócić od razu, bez czekania na koniec ładowania (rdzeń, MIX-3902). */
+function czyPowrot(): boolean {
+  try {
+    const stan = window.sessionStorage.getItem('asystent:historia:/api/asystent');
+    return stan?.includes('"powrot":true') ?? false;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * MIX-3274: bramka widżetu czatu w głównym bundlu. Sama nic nie rysuje: po starcie strony doładowuje
  * `uruchom.ts` i trzyma jedną instancję. Zmiana trasy jej nie przemontowuje, tylko chowa i pokazuje.
@@ -15,7 +25,8 @@ export default function AsystentCzat({ ukryty = false }: { ukryty?: boolean }) {
   const gotowe = useDeferUntilLoad();
   const widoczny = !ukryty && !BEZ_CZATU.test(pathname);
   const [start, setStart] = useState(false);
-  if (gotowe && widoczny && !start) setStart(true);
+  const [powrot] = useState(() => import.meta.env.VITE_MM_ASYSTENT === '1' && czyPowrot());
+  if ((gotowe || powrot) && widoczny && !start) setStart(true);
 
   const czat = useRef<Czat | null>(null);
   const widocznyTeraz = useRef(widoczny);

@@ -2,6 +2,7 @@ import { SanityImage, SanityBody } from '@/types/sanity';
 import { Article } from '@/types/article';
 import { fetchWithCache, urlFor, CmsUnavailableError } from './client';
 import { LEGACY_ARTICLES } from './legacyArticles';
+import { mergeArticles, newestFirst } from '@/utils/contentRules';
 
 export interface SanityArticle {
   _id: string;
@@ -28,10 +29,6 @@ interface SanityCategory {
   title: string;
   description?: string;
 }
-
-/** Kolejność listy /baza-wiedzy/: najnowsze pierwsze (ten sam klucz co `order(publishedAt desc)`). */
-const newestFirst = (items: Article[]): Article[] =>
-  [...items].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
 export const articleService = {
   async getArticles(): Promise<Article[]> {
@@ -64,11 +61,7 @@ export const articleService = {
         tags: art.tags || [],
       }));
 
-      // Dokumenty Sanity dla 28 artykułów to kopia rejestru (seed.ts) — bez deduplikacji lista
-      // miała 57 kafli, a WAF dwie daty (w CMS literówka 2026-12-02). Wygrywa rejestr (MIX-783).
-      const legacySlugs = new Set(LEGACY_ARTICLES.map((a) => a.slug.replace(/\/$/, '')));
-      const cmsOnly = mappedSanity.filter((a) => !legacySlugs.has(a.slug.replace(/\/$/, '')));
-      return newestFirst([...LEGACY_ARTICLES, ...cmsOnly]);
+      return mergeArticles(LEGACY_ARTICLES, mappedSanity);
     } catch (error) {
       console.warn('Sanity fetch error (getArticles):', error);
       // MIX-1613: awaria CMS w buildzie trafia do zrzutu strony. Rejestr jest sortowany tak

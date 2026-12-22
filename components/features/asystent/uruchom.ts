@@ -1,6 +1,10 @@
 // Leniwy chunk czatu (MIX-3274). Z rdzenia tylko `asystent-rdzen/widzet`: główne wejście to kod serwera.
 import { gniazdoOceny, informacjaOPrywatnosci, utworzWidzet } from 'asystent-rdzen/widzet';
-import { FORMULARZ, PRYWATNOSC, WYGLAD } from '@/functions/api/_asystent/ustawieniaPubliczne';
+import {
+  FORMULARZ,
+  PRYWATNOSC,
+  wygladDlaHosta,
+} from '@/functions/api/_asystent/ustawieniaPubliczne';
 import { pilnujMiejsca } from './miejsce';
 import { pobierzTokenTurnstile } from './turnstile';
 
@@ -13,15 +17,16 @@ export function uruchomCzat(): Czat {
   const kontener = document.createElement('div');
   kontener.setAttribute('data-mm-asystent', '');
   document.body.appendChild(kontener);
+  const wyglad = wygladDlaHosta(window.location.hostname);
   const widzet = utworzWidzet({
     kontener,
-    wyglad: WYGLAD,
+    wyglad,
     formularz: FORMULARZ.wlaczony ? FORMULARZ : undefined,
     pobierzTokenTurnstile,
     gniazda: {
       przedPierwsza: informacjaOPrywatnosci({
         ...PRYWATNOSC,
-        dozwoloneDomeny: WYGLAD.dozwoloneDomeny,
+        dozwoloneDomeny: wyglad.dozwoloneDomeny,
       }),
       poZakonczeniu: gniazdoOceny(),
     },

@@ -23,10 +23,12 @@ import {
   utworzTarcze,
   utworzWejscie,
   utworzWiedzeStatyczna,
+  type Karta,
   type NazwaModulu,
   type Narzedzie,
   type UstawieniaKlienta,
   type Wiadomosc,
+  type WynikWiedzy,
   type ZadanieObslugi,
   type ZdarzenieModelu,
   type Zgloszenie,
@@ -41,6 +43,8 @@ import {
 import { utworzKosztD1 } from './licznikKosztuD1';
 import { utworzLicznikD1, type LicznikAtomowy } from './licznikD1';
 import { utworzPoliczWidelki } from './policzWidelki';
+import { narzedzieArtykulow, narzedzieRealizacji, STRONA_PRODUKCYJNA, type Strona } from './tresci';
+import { HOSTY_PREVIEW, wygladDlaHosta } from './ustawieniaPubliczne';
 import { kluczTarczy, tarczaZLimitem } from './tarczaCzatu';
 import USTAWIENIA from './ustawienia';
 import { DOKUMENTY_WIEDZY } from './wiedza';
@@ -58,6 +62,8 @@ export interface SrodowiskoAsystenta extends SrodowiskoZgloszenia {
   AZURE_CONTENT_SAFETY_KEY?: string;
   AZURE_CONTENT_SAFETY_ENDPOINT?: string;
   CACHE?: KVNamespace;
+  /** Pliki statyczne tego samego wdrożenia (Pages); z nich sitemap.xml dla narzędzi treści. */
+  ASSETS?: { fetch(wejscie: string): Promise<Response> };
 }
 
 export const WERSJA_API_AZURE = '2025-04-01-preview';
@@ -74,22 +80,50 @@ const TEKSTY = [
 const TTL_ZAPISU_S = 86400;
 const TTL_OCENY_W_KV_S = 90 * 86400;
 
+/** Narzędzia treści strony: idą razem z modułem szukaj_w_ofercie (rdzeń ma stałą listę modułów). */
+export const NARZEDZIA_TRESCI = ['pokaz_realizacje', 'pokaz_artykuly'] as const;
+type NazwaNarzedzia = NazwaModulu | (typeof NARZEDZIA_TRESCI)[number];
+
 export type Fabryki = Partial<
   Record<
-    NazwaModulu,
-    (env: SrodowiskoAsystenta) => Narzedzie<unknown, unknown> | Promise<Narzedzie<unknown, unknown>>
+    NazwaNarzedzia,
+    (
+      env: SrodowiskoAsystenta,
+      strona?: Strona,
+    ) => Narzedzie<unknown, unknown> | Promise<Narzedzie<unknown, unknown>>
   >
 >;
 
+export const MAKS_KART_OFERTY = 4;
+
+/** Karty stron, które znalazło wyszukiwanie: po jednej na stronę, bez powtórek. */
+function kartyOferty(trafienia: WynikWiedzy[], adres: string): Karta[] {
+  const karty: Karta[] = [];
+  for (const id of new Set(trafienia.map((t) => t.dokumentId))) {
+    const d = DOKUMENTY_WIEDZY.find((x) => x.id === id);
+    if (d) karty.push({ tytul: d.tytul, opis: d.tresc, url: adres + d.id, przycisk: 'Zobacz' });
+  }
+  return karty.slice(0, MAKS_KART_OFERTY);
+}
+
 export const FABRYKI: Fabryki = {
-  szukaj_w_ofercie: () => {
-    const szukaj = utworzNarzedzieSzukaj(utworzWiedzeStatyczna(DOKUMENTY_WIEDZY));
+  szukaj_w_ofercie: (_env, strona = STRONA_PRODUKCYJNA) => {
+    const wiedza = utworzWiedzeStatyczna(DOKUMENTY_WIEDZY);
     return {
-      definicja: szukaj.definicja,
+      definicja: utworzNarzedzieSzukaj(wiedza).definicja,
       waliduj: (a) => JSON.stringify(a),
-      wykonaj: async (json) => ({ dlaModelu: await szukaj.wykonaj(String(json)) }),
+      wykonaj: async (json) => {
+        let trafienia: WynikWiedzy[] = [];
+        const szukaj = utworzNarzedzieSzukaj({
+          szukaj: async (z, o) => (trafienia = await wiedza.szukaj(z, o)),
+        });
+        const dlaModelu = await szukaj.wykonaj(String(json));
+        return { dlaModelu, karty: kartyOferty(trafienia, strona.adres), naglowek: 'Usługi' };
+      },
     };
   },
+  pokaz_realizacje: (_env, strona = STRONA_PRODUKCYJNA) => narzedzieRealizacji(strona),
+  pokaz_artykuly: (_env, strona = STRONA_PRODUKCYJNA) => narzedzieArtykulow(strona),
   policz_widelki: (env) => utworzPoliczWidelki({ db: env.DB }),
   pokaz_formularz: () => narzedzieFormularza(),
 };
@@ -213,6 +247,18 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
 
   const host = new URL(request.url).hostname;
   const originy = testowy ? [`https://${host}`] : u.originy;
+  // Karty na Preview prowadzą na Preview; poza trybem testowym lista produkcyjna bez zmian.
+  const podglad = testowy && HOSTY_PREVIEW.includes(host);
+  const wyglad = wygladDlaHosta(podglad ? host : '');
+  const strona: Strona = {
+    adres: podglad ? `https://${host}` : STRONA_PRODUKCYJNA.adres,
+    plik: async (sciezka) =>
+      env.ASSETS ? env.ASSETS.fetch(new URL(sciezka, request.url).href) : null,
+  };
+  const narzedzia: NazwaNarzedzia[] = [
+    ...moduly,
+    ...(u.moduly.szukaj_w_ofercie ? NARZEDZIA_TRESCI : []),
+  ];
   const hostnames = testowy ? [host] : u.hostnameTurnstile;
   const sekret = env.ASYSTENT_SEKRET as string;
   const licznik = utworzLicznikD1({ db, sekret });
@@ -270,12 +316,15 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
         .zwieksz(await kluczSprawdzonej(z.rozmowa, ostatnia.content), TTL_ROZMOWY_S)
         .catch(() => console.error('[asystent] znacznik wiadomości: niezapisany'));
     }
-    const rejestr = utworzRejestr(await Promise.all(moduly.map(async (n) => fabryki[n]!(env))));
+    const rejestr = utworzRejestr(
+      await Promise.all(narzedzia.filter((n) => fabryki[n]).map((n) => fabryki[n]!(env, strona))),
+    );
     const petla = modelZNarzedziami({
       model,
       rejestr,
       kontekst: undefined,
-      dozwoloneDomeny: u.wyglad.dozwoloneDomeny,
+      dozwoloneDomeny: wyglad.dozwoloneDomeny,
+      dozwoloneDomenyObrazow: wyglad.domenyObrazow,
       onNarzedzie: z.onNarzedzie,
     });
     yield* straze.strazWyjscia(petla.strumien({ messages, signal: z.signal }));
@@ -289,7 +338,7 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       prefiks: 'czat:',
     }),
     czat,
-    dziennik: new Dziennik({ ujscie: (z) => console.log(JSON.stringify(z)), narzedzia: moduly }),
+    dziennik: new Dziennik({ ujscie: (z) => console.log(JSON.stringify(z)), narzedzia }),
     licznikKosztu: koszt,
     waitUntil,
     krokiZglaszane: true, // model tylko w pętli: rozłączenie przed 1. krokiem kosztuje 0

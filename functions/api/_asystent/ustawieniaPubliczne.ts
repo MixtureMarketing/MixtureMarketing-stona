@@ -15,7 +15,27 @@ export const WYGLAD = {
   pozycja: 'prawo' as const,
   przyciskiStartowe: ['Co robicie?', 'Ile kosztuje strona?', 'Chcę porozmawiać z człowiekiem'],
   dozwoloneDomeny: ['mixturemarketing.pl'],
+  // Hosty zdjęć w kartach; CSP strony (img-src) już na nie pozwala.
+  domenyObrazow: ['mixturemarketing.pl', 'cdn.sanity.io'],
 };
+
+/**
+ * MIX-3903: na Preview karta prowadzi na Preview, więc jego host dochodzi do list TYLKO tam. Każdy inny
+ * host (produkcja, hashowe adresy *.pages.dev, podróbki) dostaje dokładnie listy z WYGLAD.
+ */
+export const HOSTY_PREVIEW: readonly string[] = [
+  'dev.mixturemarketing-stona.pages.dev',
+  'integracja.mixturemarketing-stona.pages.dev',
+];
+
+export function wygladDlaHosta(host: string): typeof WYGLAD {
+  if (!HOSTY_PREVIEW.includes(host)) return WYGLAD;
+  return {
+    ...WYGLAD,
+    dozwoloneDomeny: [...WYGLAD.dozwoloneDomeny, host],
+    domenyObrazow: [...WYGLAD.domenyObrazow, host],
+  };
+}
 
 // MIX-3270, decyzja 2A (MIX-3801): tekst bez zmian.
 export const PRYWATNOSC = {

@@ -456,5 +456,9 @@ export const LEGACY_ARTICLES: Article[] = [
     isFeatured: true,
   },
   // MIX-1856: dwa artykuły sprzedażowe o SEO tylko przy VITE_MM_ARTYKULY_SPRZEDAZ=1 (lista, „Powiązane”, daty).
-  ...salesArticlesRegistry(isArtykulySprzedazEnabled()),
+  // W Pages Functions (czat, MIX-3903) nie ma import.meta.env: tam wpisy za przełącznikiem dokłada
+  // narzędzie czatu, według mapy strony tego samego builda.
+  ...salesArticlesRegistry(
+    typeof import.meta.env === 'object' ? isArtykulySprzedazEnabled() : false,
+  ),
 ];
