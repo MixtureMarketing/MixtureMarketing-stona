@@ -913,6 +913,16 @@ describe('MIX-3842 K4: luki w strażniku historii wskazane przez weryfikatora', 
     expect(odUzytkownika()).toEqual(['atrapa-tekst', PO]);
   });
 
+  it.each([
+    ['cała przepuszczona wiadomość i dopisek', 'Ile kosztuje strona? ATRAPA-ATAKU'],
+    ['ten sam początek, inny koniec', 'Ile kosztuje ATRAPA-ATAKU?'],
+  ])('atak zaczynający się jak przepuszczona wiadomość (%s) nie wraca', async (_n, atak) => {
+    const zwykla = 'Ile kosztuje strona?';
+    await rozmowa([zwykla, atak, PO], [atak]);
+    expect(siec.cialaAzure).toHaveLength(2);
+    expect(odUzytkownika()).toEqual([zwykla, PO]);
+  });
+
   it('W05: przy błędzie tarczy wiadomość nie dostaje znacznika i nie wraca', async () => {
     const { env } = srodowisko();
     const token = await start(env);

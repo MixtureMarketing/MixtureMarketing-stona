@@ -84,6 +84,36 @@ describe('token Turnstile dla widżetu', () => {
     expect(usuniete).toEqual(['w1']);
   });
 
+  it('wyzwanie jest widoczne i stoi nad oknem czatu', async () => {
+    const { api } = atrapa();
+    const widziane: unknown[] = [];
+    api.render.mockImplementation((c) => {
+      const el = (c as HTMLElement).closest<HTMLElement>('[data-mm-asystent-captcha]')!;
+      const styl = getComputedStyle(el);
+      widziane.push({
+        hidden: el.hidden,
+        display: styl.display !== 'none',
+        visibility: styl.visibility !== 'hidden',
+        opacity: styl.opacity !== '0',
+        position: styl.position,
+        warstwa: Number(styl.zIndex),
+      });
+      return 'w1';
+    });
+    await pobierzTokenTurnstile();
+    // Okno czatu ma z-index 2147483000.
+    expect(widziane).toEqual([
+      {
+        hidden: false,
+        display: true,
+        visibility: true,
+        opacity: true,
+        position: 'fixed',
+        warstwa: 2147483001,
+      },
+    ]);
+  });
+
   it('skrypt doładowuje się dopiero przy pierwszym wywołaniu', async () => {
     expect(skrypty()).toHaveLength(0);
     const obietnica = pobierzTokenTurnstile();

@@ -393,3 +393,40 @@ describe('MIX-3842 K2: fokus po powrocie okna', () => {
     expect(zdejmij).toHaveBeenCalledWith('focusin', nasz![1], true);
   });
 });
+
+describe('MIX-3842: luki w pilnowaniu miejsca wskazane przez weryfikatora', () => {
+  it('sama zmiana wysokości banera przesuwa przycisk i okno (X8)', async () => {
+    const obserwowane = new Set<Element>();
+    let zmiana: () => void = () => undefined;
+    const rozlacz = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(wywolaj: () => void) {
+          zmiana = wywolaj;
+        }
+        observe = (e: Element) => void obserwowane.add(e);
+        disconnect = rozlacz;
+      },
+    );
+    const b = baner();
+    czat = uruchomCzat();
+    expect(okno()).toEqual(['visible', '308px', '332px']);
+    expect([...obserwowane]).toContain(b);
+    // Bez zmiany DOM i bez resize: o nowej wysokości mówi tylko ResizeObserver.
+    wysokosci.baner = 200;
+    zmiana();
+    await vi.waitFor(() => expect(okno()).toEqual(['visible', '208px', '432px']));
+    expect(dol()).toBe('208px');
+    czat.zniszcz();
+    czat = undefined;
+    expect(rozlacz).toHaveBeenCalledTimes(1);
+  });
+
+  it('inny element z aria-hidden="false" to nie menu (X9)', async () => {
+    const inny = dodaj({ id: 'mobile-menu-podpowiedz', 'aria-hidden': 'false' });
+    Object.defineProperty(inny, 'offsetHeight', { value: 640 });
+    czat = uruchomCzat();
+    expect([widok(), zmienna('okno-widok')]).toEqual(['visible', 'visible']);
+  });
+});
