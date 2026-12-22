@@ -108,6 +108,13 @@ describe('jedna instancja i trasy', () => {
     expect(czat.zniszcz).toHaveBeenCalledTimes(1);
   });
 
+  it('wejście na /portal w trakcie doładowania: czat powstaje od razu schowany', async () => {
+    render(drzewo('/'));
+    idz('/portal');
+    await poImporcie();
+    expect(czat.pokaz.mock.calls).toEqual([[false]]);
+  });
+
   it.each(['/portal', '/portal/admin', '/admin', '//portal/verify'])(
     'wejście na %s nie doładowuje czatu; po wyjściu już tak',
     async (adres) => {

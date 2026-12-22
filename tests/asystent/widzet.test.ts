@@ -117,6 +117,25 @@ describe('widżet rdzenia na stronie', () => {
     expect(location.href).toBe(adresPrzed);
   });
 
+  it('zniszcz() przerywa trwającą odpowiedź', async () => {
+    let sygnal: AbortSignal | null | undefined;
+    siec.mockImplementationOnce(async () => new Response(JSON.stringify({ token: 's' })));
+    siec.mockImplementationOnce(async (_a, init) => {
+      sygnal = init?.signal;
+      return new Response(new ReadableStream(), {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+    czat = uruchomCzat();
+    q('.uruchom').click();
+    q('.startowy').click();
+    await vi.waitFor(() => expect(sygnal).toBeDefined());
+    expect(sygnal!.aborted).toBe(false);
+    czat.zniszcz();
+    czat = undefined;
+    expect(sygnal!.aborted).toBe(true);
+  });
+
   it('nieudany Turnstile pokazuje odmowę widżetu i nie woła serwera', async () => {
     const { pobierzTokenTurnstile } = await import('@/components/features/asystent/turnstile');
     vi.mocked(pobierzTokenTurnstile).mockRejectedValueOnce(new Error('TURNSTILE_SCRIPT_ERROR'));
