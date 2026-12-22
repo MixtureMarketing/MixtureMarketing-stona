@@ -6,6 +6,7 @@ import {
   AKCJA_TURNSTILE_ZGLOSZENIA,
   Dziennik,
   NAZWY_MODULOW,
+  TTL_ROZMOWY_S,
   URL_TURNSTILE,
   instrukcjaJezyka,
   modelZNarzedziami,
@@ -25,6 +26,7 @@ import {
   type NazwaModulu,
   type Narzedzie,
   type UstawieniaKlienta,
+  type Wiadomosc,
   type ZadanieObslugi,
   type ZdarzenieModelu,
   type Zgloszenie,
@@ -169,6 +171,34 @@ export function zapisRaz(
   };
 }
 
+const kluczSprawdzonej = async (rozmowa: string, tresc: string) =>
+  `przeszla:${await skrot([rozmowa, tresc])}`;
+
+/**
+ * Rdzeń zapisuje wiadomość w historii PRZED strażnikiem, więc allowlista: z wcześniejszych wiadomości
+ * użytkownika do modelu idą tylko te, które mają znacznik „przeszła strażnika” dla tej rozmowy.
+ * Brak znacznika albo błąd odczytu = wiadomość wypada. Ostatnia (bieżąca) właśnie przeszła.
+ */
+async function historiaDlaModelu(
+  licznik: LicznikAtomowy,
+  rozmowa: string,
+  messages: Wiadomosc[],
+): Promise<Wiadomosc[]> {
+  const biezaca = messages.length - 1;
+  const zostaje = await Promise.all(
+    messages.map(async (m, i) => {
+      if (m.role !== 'user' || i === biezaca) return true;
+      try {
+        return (await licznik.odczytaj(await kluczSprawdzonej(rozmowa, m.content))) >= 1;
+      } catch {
+        console.error('[asystent] znacznik wiadomości: nieodczytany');
+        return false;
+      }
+    }),
+  );
+  return messages.filter((_m, i) => zostaje[i]);
+}
+
 interface Zadanie {
   request: Request;
   env: SrodowiskoAsystenta;
@@ -229,6 +259,13 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       };
       return;
     }
+    const messages = await historiaDlaModelu(licznik, z.rozmowa, z.messages);
+    if (ostatnia?.role === 'user') {
+      // Dopiero po strażniku. Niezapisany = ta wiadomość wypadnie z historii w następnych turach.
+      await licznik
+        .zwieksz(await kluczSprawdzonej(z.rozmowa, ostatnia.content), TTL_ROZMOWY_S)
+        .catch(() => console.error('[asystent] znacznik wiadomości: niezapisany'));
+    }
     const rejestr = utworzRejestr(await Promise.all(moduly.map(async (n) => fabryki[n]!(env))));
     const petla = modelZNarzedziami({
       model,
@@ -237,7 +274,7 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       dozwoloneDomeny: u.wyglad.dozwoloneDomeny,
       onNarzedzie: z.onNarzedzie,
     });
-    yield* straze.strazWyjscia(petla.strumien({ messages: z.messages, signal: z.signal }));
+    yield* straze.strazWyjscia(petla.strumien({ messages, signal: z.signal }));
   }
 
   const obsluga = utworzObsluge({
@@ -267,7 +304,9 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
         async ({ email, streszczenie, imie, telefon, zgoda }) => {
           const adresStrony = request.headers.get('origin') ?? undefined;
           const pola = { email, streszczenie, imie, telefon, zgoda, adresStrony };
-          return (await zapiszZgloszenie(env, waitUntil, pola, request.url)).ok;
+          // Rdzeń przyjmuje numery, które strona odrzuca; lead nie może przez to przepaść.
+          const o = { zlyTelefonDoOpisu: true };
+          return (await zapiszZgloszenie(env, waitUntil, pola, request.url, o)).ok;
         },
         waitUntil,
       ),

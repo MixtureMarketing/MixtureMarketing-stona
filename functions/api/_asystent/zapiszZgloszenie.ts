@@ -17,6 +17,7 @@ import { turnstileMode } from '../_shared/turnstileMode';
 import { zglosLeadWTle, type LinearEnv } from '../_linear';
 
 export const MAX_STRESZCZENIE = 2000;
+const MAX_TELEFON_W_OPISIE = 40;
 const MAX_KWOTA = 1_000_000_000;
 
 export interface Zgloszenie {
@@ -34,6 +35,11 @@ export interface SrodowiskoZgloszenia extends LinearEnv {
   TURNSTILE_SECRET?: string;
   RESEND_API_KEY?: string;
   NOTIFY_EMAIL?: string;
+}
+
+export interface OpcjeZapisu {
+  /** Zły numer telefonu nie odrzuca zgłoszenia: pole puste, wpisany tekst dopisany do opisu. */
+  zlyTelefonDoOpisu?: boolean;
 }
 
 export type WynikZgloszenia =
@@ -105,7 +111,7 @@ function poprawnyAdres(s: string): boolean {
 }
 
 /** Allowlista pól i wartości. Komunikaty nie powtarzają danych od użytkownika. */
-function sprawdz(z: unknown): Sprawdzone | WynikZgloszenia {
+function sprawdz(z: unknown, o: OpcjeZapisu): Sprawdzone | WynikZgloszenia {
   if (!czyObiekt(z)) return zle('Niepoprawne zgłoszenie.');
   if (Object.keys(z).some((k) => !POLA.has(k))) return zle('Zgłoszenie ma nieznane pole.');
   if (z.zgoda !== true) return zle('Zaznacz zgodę na kontakt.');
@@ -125,9 +131,26 @@ function sprawdz(z: unknown): Sprawdzone | WynikZgloszenia {
   if (STERUJACE.test(imie.v)) return zle('Imię ma niedozwolone znaki.');
 
   const surowyTelefon = tekst(z.telefon, 'phone');
-  if ('blad' in surowyTelefon) return zle(surowyTelefon.blad);
-  const telefon = normalizePhone(surowyTelefon.v);
-  if (!telefon.ok) return zle('Podaj poprawny numer telefonu albo zostaw puste.');
+  let telefon: string | null = null;
+  let dopisek = '';
+  const numer = 'blad' in surowyTelefon ? null : normalizePhone(surowyTelefon.v);
+  if (numer?.ok) telefon = numer.phone;
+  else {
+    const wpisany = typeof z.telefon === 'string' ? z.telefon.trim() : '';
+    // Tylko krótki tekst bez znaków sterujących; inaczej odmowa jak dotąd.
+    const doOpisu =
+      o.zlyTelefonDoOpisu === true &&
+      wpisany !== '' &&
+      wpisany.length <= MAX_TELEFON_W_OPISIE &&
+      !STERUJACE.test(wpisany);
+    if (!doOpisu)
+      return zle(
+        'blad' in surowyTelefon
+          ? surowyTelefon.blad
+          : 'Podaj poprawny numer telefonu albo zostaw puste.',
+      );
+    dopisek = `\n\nTelefon wpisany w formularzu (niepoprawny numer): ${wpisany}`;
+  }
 
   let widelki: PublicPriceRange | null = null;
   if (z.widelki !== undefined) {
@@ -141,9 +164,9 @@ function sprawdz(z: unknown): Sprawdzone | WynikZgloszenia {
 
   return {
     email: email.v,
-    streszczenie: z.streszczenie.trim(),
+    streszczenie: z.streszczenie.trim() + dopisek,
     imie: imie.v || null,
-    telefon: telefon.phone,
+    telefon,
     widelki,
     adresStrony: adres.v || null,
   };
@@ -217,13 +240,14 @@ async function powiadom(
 /**
  * Zapisuje zgłoszenie z formularza czatu. Nigdy nie rzuca.
  * `adresZadania` = `request.url` endpointu (NIE adres od użytkownika): na nim opiera się tryb
- * testowy Turnstile. Weryfikacja tokenu Turnstile należy do endpointu.
+ * testowy Turnstile. Weryfikacja tokenu Turnstile należy do endpointu. `opcje`: patrz OpcjeZapisu.
  */
 export async function zapiszZgloszenie(
   env: SrodowiskoZgloszenia,
   waitUntil: ((p: Promise<unknown>) => void) | undefined,
   zgloszenie: unknown,
   adresZadania: string,
+  opcje: OpcjeZapisu = {},
 ): Promise<WynikZgloszenia> {
   const tryb = turnstileMode(env.TURNSTILE_SECRET, adresZadania);
   if (tryb.kind === 'refuse') {
@@ -234,7 +258,7 @@ export async function zapiszZgloszenie(
       komunikat: 'Usługa chwilowo niedostępna. Spróbuj później.',
     };
   }
-  const z = sprawdz(zgloszenie);
+  const z = sprawdz(zgloszenie, opcje);
   if ('ok' in z) return z;
 
   const id = crypto.randomUUID();
