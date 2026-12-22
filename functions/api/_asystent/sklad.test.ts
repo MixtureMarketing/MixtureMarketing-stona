@@ -1372,4 +1372,14 @@ describe('MIX-3903: karty treści przez cały czat', () => {
     const tekst = await rozmawiaj('pokaz_realizacje', 'pokaż');
     expect(tekst).toContain('"obraz":"https://cdn.sanity.io/images/');
   });
+
+  it.each(['pokaz_realizacje', 'pokaz_artykuly'])(
+    'MIX-3921 K1: %s bez danych nie jest łatany kartami oferty',
+    async (narzedzie) => {
+      const { env } = srodowisko();
+      const { tekst } = await rozmowa(PROD, narzedzie, env as never, SKLEPY);
+      expect(tekst).toContain('Proszę.');
+      expect(tekst).not.toContain('"karty"');
+    },
+  );
 });
