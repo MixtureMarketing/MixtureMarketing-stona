@@ -288,6 +288,7 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     dziennik: new Dziennik({ ujscie: (z) => console.log(JSON.stringify(z)), narzedzia: moduly }),
     licznikKosztu: koszt,
     waitUntil,
+    krokiZglaszane: true, // model tylko w pętli: rozłączenie przed 1. krokiem kosztuje 0
   });
 
   const przekazanie = () =>

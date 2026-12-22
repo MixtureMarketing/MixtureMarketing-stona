@@ -312,10 +312,49 @@ describe('K4: kolejność, budżet, historia', () => {
     expect(r.tekst).toContain('event: blad');
     expect(r.tekst).not.toContain(KLUCZ);
     const raz = koszt(db)!;
-    // szacunek: (bajty + 25000) * 5 * 0.275 + 900 * 5 * 2.2; dwa rozliczenia przekroczyłyby 80000
-    expect(raz).toBeGreaterThan(44000);
-    expect(raz).toBeLessThan(80000);
+    // Zgłoszony jest 1 krok: (bajty + 25000) * 0.275 + 900 * 2.2, czyli co najmniej 6875 + 1980 = 8855
+    // (tu ok. 9258); dwa rozliczenia dałyby co najmniej 17710.
+    expect(raz).toBeGreaterThan(8855);
+    expect(raz).toBeLessThan(17710);
     expect(logi.join('\n')).not.toContain(KLUCZ);
+  });
+
+  it('rozłączenie w trakcie strażnika: model nie jest wołany, koszt 0', async () => {
+    const { env, db } = srodowisko();
+    const token = await start(env);
+    let pusc!: () => void;
+    const brama = new Promise<void>((r) => (pusc = r));
+    let weszla = false;
+    siec.tarcza = async () => {
+      weszla = true;
+      await brama;
+      return false;
+    };
+    const rozlaczenie = new AbortController();
+    const prace: Promise<unknown>[] = [];
+    const request = new Request(`https://${PROD}/api/asystent/czat`, {
+      method: 'POST',
+      headers: {
+        origin: `https://${PROD}`,
+        'content-type': 'application/json',
+        'cf-connecting-ip': '203.0.113.7',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(wiadomosc('Dzień dobry')),
+      signal: rozlaczenie.signal,
+    });
+    const odp = await obsluzAsystenta({ request, env, waitUntil: (p) => void prace.push(p) });
+    expect(odp.status).toBe(200);
+    const czytanie = odp.text().catch(() => '');
+    await vi.waitFor(() => expect(weszla).toBe(true));
+    rozlaczenie.abort();
+    pusc();
+    await czytanie;
+    await Promise.all(prace);
+    expect(siec.cialaAzure).toEqual([]);
+    expect(koszt(db) ?? 0).toBe(0);
+    // Rozliczenie naprawdę poszło (wpis dziennika tury), a nie tylko jeszcze się nie zdążyło.
+    expect(logi.join()).toContain('"typ":"tura"');
   });
 
   it('wyczerpany budżet dnia = 429 bez Turnstile i modelu', async () => {
