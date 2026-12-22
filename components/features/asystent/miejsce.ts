@@ -41,7 +41,8 @@ export function pilnujMiejsca(kontener: HTMLElement): () => void {
       return;
     }
     // Tylko gdy nic innego nie trzyma fokusu (także ramka z polem w środku).
-    if (oddajFokus && document.activeElement === document.body) pole?.focus({ preventScroll: true });
+    if (oddajFokus && document.activeElement === document.body)
+      pole?.focus({ preventScroll: true });
     oddajFokus = false;
   }
 

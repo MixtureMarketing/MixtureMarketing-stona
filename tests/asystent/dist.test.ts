@@ -101,12 +101,15 @@ describe('strażnik zbudowanej strony', () => {
     expect(przeszukaj(katalog).trafienia).toEqual([`o-nas.html: ${frazy[0]}`]);
   });
 
-  it.each(['index.html', 'skrypt.js'])('katalog z samym plikiem %s to błąd, nie zielone', (plik) => {
-    const katalog = fs.mkdtempSync(path.join(os.tmpdir(), 'czat-dist-'));
-    probne.push(katalog);
-    fs.writeFileSync(path.join(katalog, plik), '1');
-    expect(() => przeszukaj(katalog)).toThrow('to nie jest zbudowana strona');
-  });
+  it.each(['index.html', 'skrypt.js'])(
+    'katalog z samym plikiem %s to błąd, nie zielone',
+    (plik) => {
+      const katalog = fs.mkdtempSync(path.join(os.tmpdir(), 'czat-dist-'));
+      probne.push(katalog);
+      fs.writeFileSync(path.join(katalog, plik), '1');
+      expect(() => przeszukaj(katalog)).toThrow('to nie jest zbudowana strona');
+    },
+  );
 
   it('pusty katalog i katalog bez skryptów to błąd, nie zielone', () => {
     const katalog = fs.mkdtempSync(path.join(os.tmpdir(), 'czat-dist-'));
