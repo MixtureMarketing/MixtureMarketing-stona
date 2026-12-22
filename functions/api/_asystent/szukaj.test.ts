@@ -117,6 +117,7 @@ describe('MIX-3921 K3: małe zdjęcia', () => {
     const z = miniatura(`${SANITY}?rect=0,0,10,10&w=2000&fm=png&dl=x.png`, PROD);
     expect(parametry(z)).toEqual({ rect: '0,0,10,10', ...MALE });
     expect(z!.split('?')).toHaveLength(2);
+    expect(new URL(z!).searchParams.getAll('w')).toEqual(['320']);
   });
 
   it('obraz z repo bierze wariant 480 webp, który naprawdę istnieje', () => {

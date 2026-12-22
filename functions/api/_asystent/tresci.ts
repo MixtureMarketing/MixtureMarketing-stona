@@ -170,8 +170,8 @@ function zdjecie(zrodlo: unknown, adres: string): string | undefined {
     if (!obiekt(zrodlo)) return undefined;
     const budowniczy = createImageUrlBuilder({ projectId: PROJEKT, dataset: ZBIOR });
     const url = budowniczy.image(zrodlo).width(320).height(180).url();
-    // Adres z CMS zostaje na hoście obrazów Sanity albo wypada.
-    return new URL(url).host === HOST_SANITY ? miniatura(url, adres) : undefined;
+    // Budowniczy zawsze składa adres na cdn.sanity.io; hosty i tak filtruje rdzeń (domenyObrazow).
+    return miniatura(url, adres);
   } catch {
     return undefined;
   }
