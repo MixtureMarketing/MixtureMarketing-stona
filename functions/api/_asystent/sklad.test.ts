@@ -189,7 +189,7 @@ describe('K2: konfiguracja', () => {
   it('przechodzi walidację rdzenia i ma przyjęte teksty', () => {
     const u = wczytajUstawieniaKlienta(USTAWIENIA);
     expect(u.prywatnosc.tekst).toBe(
-      'Rozmawiasz z asystentem AI. Nie wpisuj danych wrażliwych. Rozmowę przechowujemy 24 godziny. Dane kontaktowe zapisujemy tylko, gdy sam wyślesz zgłoszenie. Więcej w polityce prywatności.',
+      'Rozmawiasz z AI. Nie wpisuj danych wrażliwych. Rozmowę przechowujemy 24 godziny. Polityka prywatności.',
     );
     expect(u.formularz.tekstZgody).toBe(
       'Akceptuję Politykę Prywatności i wyrażam zgodę na przetwarzanie danych.',

@@ -18,8 +18,8 @@ describe('jedno źródło tekstów dla serwera i przeglądarki', () => {
   it('przyjęte teksty znak w znak', () => {
     expect(PRYWATNOSC).toEqual({
       tekst:
-        'Rozmawiasz z asystentem AI. Nie wpisuj danych wrażliwych. Rozmowę przechowujemy 24 godziny. Dane kontaktowe zapisujemy tylko, gdy sam wyślesz zgłoszenie. Więcej w polityce prywatności.',
-      tekstLinku: 'polityce prywatności',
+        'Rozmawiasz z AI. Nie wpisuj danych wrażliwych. Rozmowę przechowujemy 24 godziny. Polityka prywatności.',
+      tekstLinku: 'Polityka prywatności',
       adresPolityki: POLITYKA,
     });
     expect(FORMULARZ).toEqual({

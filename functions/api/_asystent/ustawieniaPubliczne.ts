@@ -37,12 +37,11 @@ export function wygladDlaHosta(host: string): typeof WYGLAD {
   };
 }
 
-// MIX-3270, decyzja 2A (MIX-3801): tekst bez zmian.
+// MIX-3801, decyzja „a” z 22.12: krótki tekst przed pierwszą wiadomością.
 export const PRYWATNOSC = {
   tekst:
-    'Rozmawiasz z asystentem AI. Nie wpisuj danych wrażliwych. Rozmowę przechowujemy 24 godziny. ' +
-    'Dane kontaktowe zapisujemy tylko, gdy sam wyślesz zgłoszenie. Więcej w polityce prywatności.',
-  tekstLinku: 'polityce prywatności',
+    'Rozmawiasz z AI. Nie wpisuj danych wrażliwych. Rozmowę przechowujemy 24 godziny. Polityka prywatności.',
+  tekstLinku: 'Polityka prywatności',
   adresPolityki: POLITYKA,
 };
 
