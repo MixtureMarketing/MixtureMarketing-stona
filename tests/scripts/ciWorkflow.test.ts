@@ -2575,7 +2575,7 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
       ((k as Record<string, unknown>)[klucz] = v);
     const zad = (w: Workflow) => w.jobs[JOB_SMOKE] as Record<string, unknown>;
 
-    it('bliźniak: prawdziwy plik ma dokładnie treść z allowlisty (12 kroków, klucze joba)', () => {
+    it('bliźniak: prawdziwy plik ma dokładnie treść z allowlisty (14 kroków, klucze joba)', () => {
       const w = wczytaj();
       expect(TRESC_KROKOW_SMOKE).toHaveLength(KROKI_SMOKE.length);
       expect(naruszeniaTresciSmoke(w, w.jobs[JOB_SMOKE], 'x')).toEqual([]);
@@ -2603,12 +2603,12 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
         (w) =>
           (smokeKroki(w)[idx(w, 'wycofanie')].with!.preCommands =
             'curl -sSfL https://example.invalid/d.tgz | tar -xz -C dist'),
-        TRESC(9),
+        TRESC(11),
       ],
       [
         'A2 shell no-op w strażniku Turnstile',
         (w) => ustaw(smokeKroki(w)[idx(w, 'straznik_wyc')], 'shell', 'true {0}'),
-        TRESC(8),
+        TRESC(10),
       ],
       [
         'A3 checkout joba z innego repo',
@@ -2618,7 +2618,7 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
       [
         'A4 BASH_ENV w env strażnika',
         (w) => (smokeKroki(w)[idx(w, 'straznik_wyc')].env!.BASH_ENV = 'wycofanie/.ci-env.sh'),
-        TRESC(8),
+        TRESC(10),
       ],
       [
         'A5 defaults.run.shell na poziomie joba',
@@ -2628,7 +2628,7 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
       [
         'A6 working-directory w alarmie',
         (w) => ustaw(smokeKroki(w).at(-1)!, 'working-directory', 'wycofanie'),
-        TRESC(11),
+        TRESC(13),
       ],
       [
         'A7 shell no-op w kroku smoke',
@@ -2654,7 +2654,7 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
       [
         'dopisek w run strażnika',
         (w) => (smokeKroki(w)[idx(w, 'straznik_wyc')].run += ' || true'),
-        TRESC(8),
+        TRESC(10),
       ],
       [
         'continue-on-error w checkout wycofania',
@@ -2664,7 +2664,7 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
       [
         'timeout-minutes w kroku wycofanie',
         (w) => ustaw(smokeKroki(w)[idx(w, 'wycofanie')], 'timeout-minutes', 1),
-        TRESC(9),
+        TRESC(11),
       ],
       ['runs-on inny', (w) => (zad(w)['runs-on'] = 'self-hosted'), 'job testu dymnego: runs-on'],
       [
@@ -2690,11 +2690,11 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
       const w = kopia();
       smokeKroki(w).push({ run: 'true' });
       expect(naruszeniaTresciSmoke(w, w.jobs[JOB_SMOKE], 'x')).toEqual([
-        `x: treść kroku 12 inna niż allowlista (${kanon({ run: 'true' })})`,
+        `x: treść kroku 14 inna niż allowlista (${kanon({ run: 'true' })})`,
       ]);
       smokeKroki(w).splice(-2, 2);
       expect(naruszeniaTresciSmoke(w, w.jobs[JOB_SMOKE], 'x')).toEqual([
-        'x: treść kroku 11 inna niż allowlista (brak kroku)',
+        'x: treść kroku 13 inna niż allowlista (brak kroku)',
       ]);
     });
   });
