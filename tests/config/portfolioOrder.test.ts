@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { orderPortfolio, PORTFOLIO_PINNED_SLUGS } from '../../config/portfolioOrder';
+import { AIQP_SLUG } from '../../data/realizacje/aiQPlast';
+import { NIEPODZIELNI_SLUG, PSYCHON_SLUG } from '../../data/realizacje/psychon';
 
 // MIX-1829: wybrane realizacje na początku listy /portfolio/, reszta po dacie (kolejność z CMS).
 
@@ -18,16 +20,31 @@ const cms = [
 ];
 
 describe('orderPortfolio (MIX-1829)', () => {
-  it('lista wyróżnionych: PsychON, Niepodzielni, Impackt Edu, Try Dive — w tej kolejności', () => {
+  it('lista wyróżnionych: PsychON, AI Q-PLAST, Niepodzielni, Impackt Edu, Try Dive — w tej kolejności', () => {
     expect([...PORTFOLIO_PINNED_SLUGS]).toEqual([
       'psychon',
+      'ai-q-plast',
       'fundacja-niepodzielni',
       'impackt-edu',
       'try-dive-szkola-nurkowania',
     ]);
   });
 
-  it('bez PsychON w CMS: pierwsze 3 to Niepodzielni, Impackt Edu, Try Dive; reszta po dacie', () => {
+  it('MIX-4132: PsychON, AI Q-PLAST i Niepodzielni pierwsze, gdy realizacje z repo są dołączone po dacie', () => {
+    const wszystkie = [p(PSYCHON_SLUG), ...cms.slice(0, 3), p(AIQP_SLUG), ...cms.slice(3)];
+    const out = slugs(orderPortfolio(wszystkie));
+    expect(out.slice(0, 3)).toEqual([PSYCHON_SLUG, AIQP_SLUG, NIEPODZIELNI_SLUG]);
+    expect(out.slice(3)).toEqual([
+      'impackt-edu',
+      'try-dive-szkola-nurkowania',
+      'najnowszy',
+      'drugi',
+      'trzeci',
+      'najstarszy',
+    ]);
+  });
+
+  it('bez realizacji z repo: pierwsze 3 to Niepodzielni, Impackt Edu, Try Dive; reszta po dacie', () => {
     expect(slugs(orderPortfolio(cms))).toEqual([
       'fundacja-niepodzielni',
       'impackt-edu',
