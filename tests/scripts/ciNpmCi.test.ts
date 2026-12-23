@@ -156,6 +156,33 @@ describe('ci-npm-ci.sh: instalacja', () => {
     ]);
   });
 
+  it('starsza wersja bez prywatnego pakietu: prawdziwy npm ci w jej katalogu przechodzi', () => {
+    const wersja = path.join(bieg.dir, 'wycofanie');
+    fs.mkdirSync(wersja);
+    const meta = { name: 'stara-wersja', version: '1.0.0' };
+    fs.writeFileSync(path.join(wersja, 'package.json'), JSON.stringify(meta));
+    fs.writeFileSync(
+      path.join(wersja, 'package-lock.json'),
+      JSON.stringify({ ...meta, lockfileVersion: 3, requires: true, packages: { '': meta } }),
+    );
+    const w = spawnSync('bash', [skrypt], {
+      cwd: wersja,
+      env: {
+        PATH: process.env.PATH,
+        HOME: bieg.home,
+        RUNNER_TEMP: bieg.temp,
+        npm_config_offline: 'true',
+        npm_config_update_notifier: 'false',
+        npm_config_logs_max: '0',
+        ASYSTENT_RDZEN_DEPLOY_KEY: prywatny,
+      } as unknown as NodeJS.ProcessEnv,
+      encoding: 'utf8',
+    });
+    expect(w.status, w.stdout + w.stderr).toBe(0);
+    bezKlucza(w.stdout + w.stderr, prywatny);
+    expect(fs.readdirSync(bieg.temp)).toEqual([]);
+  });
+
   it('błąd npm: ten sam kod wyjścia, podpowiedź, klucz usunięty', () => {
     const w = uruchom(prywatny, { NPM_RC: '7' });
     expect(w.rc).toBe(7);

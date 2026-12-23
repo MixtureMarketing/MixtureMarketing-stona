@@ -2,7 +2,7 @@
 # `npm ci` z prywatnym pakietem asystent-rdzen (zależność git+ssh). Klucz wdrożeniowy (tylko odczyt)
 # przychodzi w ASYSTENT_RDZEN_DEPLOY_KEY i żyje w pliku tymczasowym tylko na czas tego skryptu.
 # Skrypty instalacyjne pakietów NIE biegną tutaj (--ignore-scripts): workflow uruchamia je potem
-# przez `npm rebuild`, w kroku bez klucza. Pamięć podręczna npm jest jednorazowa, bo trafia do niej
+# przez `npm rebuild` tylko w jobie ci, w kroku bez klucza (joby wdrożeń wcale). Pamięć podręczna npm jest jednorazowa, bo trafia do niej
 # prywatny pakiet.
 { set +xv; } 2>/dev/null
 set -euo pipefail
