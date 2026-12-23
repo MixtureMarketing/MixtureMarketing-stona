@@ -209,6 +209,36 @@ function fetchTestowy(host: string, akcja: string): typeof fetch {
   }) as typeof fetch;
 }
 
+/** Pole ramki od dostawcy; w tekście modelu cudzysłowy są poprzedzone `\`, więc tekst nie pasuje. */
+const RAMKA_UCIECIA = /"finish_reason"\s*:\s*"content_filter"/;
+
+/**
+ * Strumień zerwany po ucięciu za przemoc rdzeń zgłasza jak każdy inny (`strumien`), bez kategorii,
+ * więc ramkę ucięcia widać tylko w bajtach odpowiedzi. Odpowiedź przechodzi bez zmian.
+ */
+function fetchZPodgladem(poUcieciu: () => void): typeof fetch {
+  return (async (wejscie: RequestInfo | URL, init?: RequestInit) => {
+    const odp = await fetch(wejscie, init);
+    if (!odp.ok || !odp.body) return odp;
+    const zrodlo = odp.body.getReader();
+    const dekoder = new TextDecoder();
+    let ogon = '';
+    const cialo = new ReadableStream<Uint8Array>({
+      async pull(c) {
+        const { done, value } = await zrodlo.read();
+        if (done) return c.close();
+        ogon += dekoder.decode(value, { stream: true });
+        if (RAMKA_UCIECIA.test(ogon)) poUcieciu();
+        // Ramka może przyjść w dwóch kawałkach.
+        ogon = ogon.slice(-100);
+        c.enqueue(value);
+      },
+      cancel: (powod) => zrodlo.cancel(powod),
+    });
+    return new Response(cialo, { status: odp.status, headers: odp.headers });
+  }) as typeof fetch;
+}
+
 async function skrot(czesci: unknown[]): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(czesci)));
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -341,10 +371,14 @@ function stalePodpowiedzi(u: UstawieniaKlienta): Set<string> {
  * wiadomości. Ostatnia (bieżąca) właśnie przeszła.
  *
  * MIX-4145: wszystkie znaczniki jednym `db.batch()`. `nieprzyjete` = wiadomości, które idą do modelu,
- * a nigdy nie dostały zwykłej odpowiedzi (np. gość wyszedł przed odmową); przy odmowie też wypadną.
+ * a nigdy nie dostały zwykłej odpowiedzi (np. gość wyszedł przed odmową albo odpowiedź się urwała).
  * Słowa raz już przyjęte w tej rozmowie tam nie trafiają, bo znacznik dotyczy treści.
- * `bezOdpowiedzi` = te z `nieprzyjete`, po których nie było też uciętej odpowiedzi: przy odpowiedzi
- * uciętej za inną kategorię (np. przemoc) wypadają, bo mogą ucinać każdą następną.
+ * Przy odmowie i przy odpowiedzi uciętej za inną kategorię (np. przemoc) wypadają wszystkie, bo każda
+ * z nich może być przyczyną i ucinać następne.
+ *
+ * MIX-4193, decyzja: niewinna wiadomość (przerwana przez gościa, błąd 500) też wtedy wypada. W chwili
+ * ucięcia nie widać, która wiadomość je powoduje, a zostawiona przyczyna psułaby każdą następną turę.
+ * Późniejsza zwykła tura nie dowodzi niewinności: filtr ocenia odpowiedź, a ta za każdym razem jest inna.
  *
  * `wczesniejszeNie`: każda wcześniejsza wiadomość użytkownika (także ta, która wypada) ma znacznik
  * oceny „NIE”; błąd odczytu = false.
@@ -357,7 +391,6 @@ async function historiaDlaModelu(
 ): Promise<{
   messages: Wiadomosc[];
   nieprzyjete: string[];
-  bezOdpowiedzi: string[];
   wczesniejszeNie: boolean;
 }> {
   const wczesniejsze = messages.flatMap((m, i) => {
@@ -397,7 +430,6 @@ async function historiaDlaModelu(
   let poprzednia: number | null = null;
   return {
     nieprzyjete: nieprzyjete.map((w) => w.tresc),
-    bezOdpowiedzi: nieprzyjete.filter((w) => !stany.get(w.i)!.ucieta).map((w) => w.tresc),
     wczesniejszeNie: wczesniejsze.every((w) => stany.get(w.i)!.nie),
     messages: messages.filter((m, i) => {
       if (m.role === 'user') {
@@ -480,7 +512,13 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     apiVersion: WERSJA_API_AZURE,
     apiKey: env.AZURE_OPENAI_KEY as string,
   };
-  const model = utworzAzure({ ...azure, maxCompletionTokens: u.limity.maxDlugoscOdpowiedzi });
+  // Jedno żądanie = jedna tura, więc flaga dotyczy tylko jej.
+  let uciecieWStrumieniu = false;
+  const model = utworzAzure({
+    ...azure,
+    maxCompletionTokens: u.limity.maxDlugoscOdpowiedzi,
+    fetch: fetchZPodgladem(() => (uciecieWStrumieniu = true)),
+  });
   const modelOceny = utworzAzure({ ...azure, maxCompletionTokens: MAKS_TOKENOW_OCENY });
   const tarcza = utworzTarcze({
     endpoint: env.AZURE_CONTENT_SAFETY_ENDPOINT as string,
@@ -534,7 +572,7 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       return;
     }
     await zapisKosztu;
-    const { messages, nieprzyjete, bezOdpowiedzi, wczesniejszeNie } = await historiaDlaModelu(
+    const { messages, nieprzyjete, wczesniejszeNie } = await historiaDlaModelu(
       licznik,
       z.rozmowa,
       z.messages,
@@ -591,20 +629,22 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
         'odrzucenia',
       );
     };
-    const oznaczUcieta = async () => {
-      if (tresc === null || z.signal?.aborted) return;
-      await zapiszZnaczniki([kluczUcietej(z.rozmowa, tresc)], 'ucięcia');
-    };
-    /** Ucięta za inną kategorię: jak wyżej, a wiadomości bez żadnej odpowiedzi wypadają. Jeden batch. */
+    /** Ucięta za inną kategorię: bieżąca zostaje bez odpowiedzi, `nieprzyjete` wypadają. Jeden batch. */
     const oznaczInna = async () => {
       if (tresc === null) return;
       await zapiszZnaczniki(
         [
           kluczUcietej(z.rozmowa, tresc),
-          ...[...new Set(bezOdpowiedzi)].map((t) => kluczOdrzuconej(z.rozmowa, t)),
+          ...[...new Set(nieprzyjete)].map((t) => kluczOdrzuconej(z.rozmowa, t)),
         ],
         'ucięcia',
       );
+    };
+    const oznaczZerwana = async () => {
+      // Zerwana po ramce ucięcia to nadal ucięcie, także gdy gość już wyszedł.
+      if (uciecieWStrumieniu) return oznaczInna();
+      if (tresc === null || z.signal?.aborted) return;
+      await zapiszZnaczniki([kluczUcietej(z.rozmowa, tresc)], 'ucięcia');
     };
     // MIX-4161: z.tura liczy w D1 każdą turę przyjętą przez limity; mniej wiadomości gościa w historii
     // z KV to tura, której treści i znacznika nie widać, więc reguła zostaje.
@@ -621,7 +661,7 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
           signal: z.signal,
         }),
         oznaczOdrzucona,
-        oznaczUcieta,
+        oznaczZerwana,
         oznaczInna,
       ),
     );
