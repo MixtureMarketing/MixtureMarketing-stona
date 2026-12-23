@@ -1,12 +1,13 @@
 /**
  * MIX-1829: realizacje wyróżnione na początku listy /portfolio/, w tej kolejności.
  * Jedyne miejsce, gdzie ustawia się tę kolejność — zmiana = edycja tej listy (bez zmian w CMS).
- * Slug, którego nie ma w CMS (np. PsychON przed publikacją realizacji), jest pomijany bez luki.
+ * Slug, którego nie ma na liście (np. realizacja z repo za wyłączonym przełącznikiem), jest pomijany
+ * bez luki. Pierwsza trójka: decyzja właściciela (MIX-4132).
  * Reszta zostaje w kolejności z CMS (po dacie realizacji, najnowsze pierwsze).
  */
 export const PORTFOLIO_PINNED_SLUGS: readonly string[] = [
-  // PsychON — realizacji jeszcze nie ma w CMS; gdy powstanie pod innym slugiem, popraw tutaj.
   'psychon',
+  'ai-q-plast',
   'fundacja-niepodzielni',
   'impackt-edu',
   'try-dive-szkola-nurkowania',
