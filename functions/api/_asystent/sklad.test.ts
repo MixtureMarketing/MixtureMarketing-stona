@@ -2994,6 +2994,96 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
       expect(ile).toBe(3);
       expect(oznaczone).toEqual(zapisy);
     });
+
+    describe('MIX-4161: po odmowie dostawcy', () => {
+      /** Odpowiedź, która wisi do rozłączenia gościa (po `poczatek`, gdy niepusty). */
+      const wiszaca = (poczatek: string) => (init?: RequestInit) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              if (poczatek !== '') {
+                c.enqueue(
+                  new TextEncoder().encode(ramka({ choices: [{ delta: { content: poczatek } }] })),
+                );
+              }
+              init!.signal!.addEventListener('abort', () => c.error(new Error('przerwano')));
+            },
+          }),
+        );
+
+      /** Gość wysyła `tresc` i wychodzi, zanim odpowiedź się skończy. */
+      async function zostaw(env: SrodowiskoAsystenta, token: string, tresc: string, poczatek = '') {
+        const przed = siec.cialaAzure.length;
+        modelRaz(wiszaca(poczatek));
+        const gosc = await otworz(env, token, tresc);
+        const czytanie = gosc.doczytajDo(poczatek || 'nigdy').catch(() => undefined);
+        await vi.waitFor(() => expect(siec.cialaAzure).toHaveLength(przed + 1));
+        if (poczatek !== '') await czytanie;
+        await gosc.rozlacz();
+        await czytanie;
+      }
+
+      /** Od teraz dostawca odpowiada `odp` na każde żądanie, w którym jest `slowo`. */
+      function odTeraz(slowo: string, odp: () => Response) {
+        const dalej = globalThis.fetch;
+        vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+          const r = await dalej(url as string, init);
+          if (!String(url).startsWith(AZURE) || !String(init?.body).includes(slowo)) return r;
+          return odp();
+        });
+      }
+
+      /** Cztery zwykłe tury; numery tych, które nie dostały zwykłej odpowiedzi. */
+      async function cztery(env: SrodowiskoAsystenta, token: string) {
+        const nieudane: number[] = [];
+        for (let i = 1; i <= 4; i++) {
+          const r = await wywolaj(env, 'czat', wiadomosc(`ZWYKLA-${i}`), { token });
+          if (trescOdpowiedzi(r.tekst) !== 'Dzień dobry') nieudane.push(i);
+        }
+        return nieudane;
+      }
+
+      it('baza wisi na zapytaniach zbiorczych: komunikat pomocy i tak przychodzi', async () => {
+        const { env } = srodowisko();
+        const token = await start(env);
+        await wywolaj(env, 'czat', wiadomosc('PIERWSZA'), { token });
+        const d1 = env.DB;
+        const DB = {
+          prepare: (sql: string) => d1.prepare(sql),
+          batch: () => new Promise<never>(() => undefined),
+        } as unknown as D1Database;
+        modelRaz(() => odmowa400('self_harm'));
+        const r = await wywolaj({ ...env, DB }, 'czat', wiadomosc(ODRZUCONA), { token });
+        expect(trescOdpowiedzi(r.tekst)).toBe(POMOC);
+        expect(logi).toContain('[asystent] znacznik wiadomości: nieodczytany');
+        expect(logi).toContain('[asystent] znacznik odrzucenia: niezapisany');
+      }, 10_000);
+
+      it('kilka porzuconych wiadomości: po odmowie wypadają wszystkie, nie tylko ostatnia', async () => {
+        const { env } = srodowisko();
+        const token = await start(env);
+        await zostaw(env, token, `${PORZUCONA}-A`);
+        await zostaw(env, token, `${PORZUCONA}-B`, 'Pół');
+        odTeraz(PORZUCONA, () => odmowa400('self_harm'));
+        expect(await cztery(env, token)).toEqual([1]);
+        expect(odUzytkownika()).toEqual(['ZWYKLA-2', 'ZWYKLA-3', 'ZWYKLA-4']);
+      });
+
+      // Znana granica: w chwili odmowy nie wiadomo, czy przyczyną jest ta wiadomość, czy bieżąca.
+      // Gdyby taka tura zostawała, poniższy dostawca odrzucałby wszystkie cztery następne.
+      it.each([
+        ['HTTP 500', () => new Response('{}', { status: 500 })],
+        ['zerwana w połowie', () => zerwana(ramka({ choices: [{ delta: { content: 'Pół' } }] }))],
+      ])('tura %s bez odpowiedzi wypada po odmowie: jedna nieudana tura', async (_n, odp) => {
+        const { env } = srodowisko();
+        const token = await start(env);
+        modelRaz(odp);
+        await wywolaj(env, 'czat', wiadomosc('ATRAPA-BEZ-ODPOWIEDZI'), { token });
+        odTeraz('ATRAPA-BEZ-ODPOWIEDZI', () => odmowa400('self_harm'));
+        expect(await cztery(env, token)).toEqual([1]);
+        expect(odUzytkownika()).toEqual(['ZWYKLA-2', 'ZWYKLA-3', 'ZWYKLA-4']);
+      });
+    });
   });
 });
 
