@@ -3083,6 +3083,70 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
         expect(await cztery(env, token)).toEqual([1]);
         expect(odUzytkownika()).toEqual(['ZWYKLA-2', 'ZWYKLA-3', 'ZWYKLA-4']);
       });
+
+      const zaPrzemoc = () => new Response(uciety('Początek') + KONIEC_DANYCH);
+
+      it.each([
+        ['przed 1. kawałkiem', ['']],
+        ['w połowie', ['Pół']],
+        ['dwa razy w połowie', ['Pół', 'Pół']],
+      ])('porzucona (%s), potem ucięcia za przemoc: psuje jedną odpowiedź', async (_n, wyjscia) => {
+        const { env } = srodowisko();
+        const token = await start(env);
+        await wywolaj(env, 'czat', wiadomosc('PRZYJETA'), { token });
+        for (const [i, p] of wyjscia.entries()) await zostaw(env, token, `${PORZUCONA}-${i}`, p);
+        odTeraz(PORZUCONA, zaPrzemoc);
+        expect(await cztery(env, token)).toEqual([1]);
+        // Wiadomość z uciętą odpowiedzią zostaje; porzucone wypadają.
+        expect(odUzytkownika()).toEqual([
+          'PRZYJETA',
+          'ZWYKLA-1',
+          'ZWYKLA-2',
+          'ZWYKLA-3',
+          'ZWYKLA-4',
+        ]);
+      });
+
+      it('ta sama porzucona wysłana jeszcze raz: psuje tylko tę jedną odpowiedź', async () => {
+        const { env } = srodowisko();
+        const token = await start(env);
+        await zostaw(env, token, PORZUCONA);
+        odTeraz(PORZUCONA, zaPrzemoc);
+        const r = await wywolaj(env, 'czat', wiadomosc(PORZUCONA), { token });
+        expect(trescOdpowiedzi(r.tekst)).toContain('Początek');
+        expect(await cztery(env, token)).toEqual([]);
+        expect(siec.cialaAzure.at(-1)).not.toContain(PORZUCONA);
+      });
+
+      it('dwa ucięcia za przemoc bez porzuconych: obie wiadomości zostają', async () => {
+        const { env } = srodowisko();
+        const token = await start(env);
+        for (const t of ['UCIETA-A', 'UCIETA-B']) {
+          modelRaz(zaPrzemoc);
+          await wywolaj(env, 'czat', wiadomosc(t), { token });
+        }
+        await wywolaj(env, 'czat', wiadomosc(PO), { token });
+        expect(odUzytkownika()).toEqual(['UCIETA-A', 'UCIETA-B', PO]);
+      });
+
+      it('zerwana odpowiedź (bez filtra) nie usuwa porzuconej', async () => {
+        const { env } = srodowisko();
+        const token = await start(env);
+        await zostaw(env, token, PORZUCONA);
+        modelRaz(() => zerwana(ramka({ choices: [{ delta: { content: 'Pół' } }] })));
+        await wywolaj(env, 'czat', wiadomosc('ZERWANA'), { token });
+        await wywolaj(env, 'czat', wiadomosc(PO), { token });
+        expect(odUzytkownika()).toEqual([PORZUCONA, 'ZERWANA', PO]);
+      });
+
+      it('gość wyszedł z dwóch tur z rzędu: psuje się tylko pierwsza, którą dostaje do końca', async () => {
+        const { env } = srodowisko();
+        const token = await start(env);
+        await zostaw(env, token, `${PORZUCONA}-A`);
+        odTeraz(PORZUCONA, zaPrzemoc);
+        await zostaw(env, token, 'WYSZEDL', '');
+        expect(await cztery(env, token)).toEqual([1]);
+      });
     });
   });
 });

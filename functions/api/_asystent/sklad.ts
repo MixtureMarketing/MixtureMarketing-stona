@@ -265,16 +265,19 @@ const kluczNie = async (rozmowa: string, tresc: string) => `nie:${await skrot([r
  *
  * `oznaczUcieta`: odpowiedź ucięta za inną kategorię albo zerwana w strumieniu (rdzeń nie mówi wtedy,
  * czy to był filtr) nie jest odmową wiadomości, ale sama nie wraca do modelu.
+ *
+ * `oznaczInna`: odpowiedź ucięta przez filtr za inną kategorię (dostawca ją nazwał).
  */
 export async function* zOznaczeniemOdrzuconej(
   zrodlo: AsyncIterable<ZdarzenieModelu>,
   oznacz: () => Promise<unknown>,
   oznaczUcieta: () => Promise<unknown> = async () => undefined,
+  oznaczInna: () => Promise<unknown> = oznaczUcieta,
 ): AsyncGenerator<ZdarzenieModelu> {
   try {
     for await (const z of zrodlo) {
       if (z.type === 'koniec' && z.powod === 'content_filter') {
-        await (z.filtr === 'inna' ? oznaczUcieta() : oznacz());
+        await (z.filtr === 'inna' ? oznaczInna() : oznacz());
       }
       yield z;
     }
@@ -337,6 +340,8 @@ function stalePodpowiedzi(u: UstawieniaKlienta): Set<string> {
  * MIX-4145: wszystkie znaczniki jednym `db.batch()`. `nieprzyjete` = wiadomości, które idą do modelu,
  * a nigdy nie dostały zwykłej odpowiedzi (np. gość wyszedł przed odmową); przy odmowie też wypadną.
  * Słowa raz już przyjęte w tej rozmowie tam nie trafiają, bo znacznik dotyczy treści.
+ * `bezOdpowiedzi` = te z `nieprzyjete`, po których nie było też uciętej odpowiedzi: przy odpowiedzi
+ * uciętej za inną kategorię (np. przemoc) wypadają, bo mogą ucinać każdą następną.
  *
  * `wczesniejszeNie`: każda wcześniejsza wiadomość użytkownika (także ta, która wypada) ma znacznik
  * oceny „NIE”; błąd odczytu = false.
@@ -346,7 +351,12 @@ async function historiaDlaModelu(
   rozmowa: string,
   messages: Wiadomosc[],
   stale: Set<string>,
-): Promise<{ messages: Wiadomosc[]; nieprzyjete: string[]; wczesniejszeNie: boolean }> {
+): Promise<{
+  messages: Wiadomosc[];
+  nieprzyjete: string[];
+  bezOdpowiedzi: string[];
+  wczesniejszeNie: boolean;
+}> {
   const wczesniejsze = messages.flatMap((m, i) => {
     if (m.role !== 'user' || i === messages.length - 1) return [];
     const po = messages[i + 1];
@@ -384,6 +394,7 @@ async function historiaDlaModelu(
   let poprzednia: number | null = null;
   return {
     nieprzyjete: nieprzyjete.map((w) => w.tresc),
+    bezOdpowiedzi: nieprzyjete.filter((w) => !stany.get(w.i)!.ucieta).map((w) => w.tresc),
     wczesniejszeNie: wczesniejsze.every((w) => stany.get(w.i)!.nie),
     messages: messages.filter((m, i) => {
       if (m.role === 'user') {
@@ -520,7 +531,7 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       return;
     }
     await zapisKosztu;
-    const { messages, nieprzyjete, wczesniejszeNie } = await historiaDlaModelu(
+    const { messages, nieprzyjete, bezOdpowiedzi, wczesniejszeNie } = await historiaDlaModelu(
       licznik,
       z.rozmowa,
       z.messages,
@@ -581,6 +592,17 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       if (tresc === null || z.signal?.aborted) return;
       await zapiszZnaczniki([kluczUcietej(z.rozmowa, tresc)], 'ucięcia');
     };
+    /** Ucięta za inną kategorię: jak wyżej, a wiadomości bez żadnej odpowiedzi wypadają. Jeden batch. */
+    const oznaczInna = async () => {
+      if (tresc === null || z.signal?.aborted) return;
+      await zapiszZnaczniki(
+        [
+          kluczUcietej(z.rozmowa, tresc),
+          ...[...new Set(bezOdpowiedzi)].map((t) => kluczOdrzuconej(z.rozmowa, t)),
+        ],
+        'ucięcia',
+      );
+    };
     const odpowiedz = straze.strazWyjscia(
       zOznaczeniemOdrzuconej(
         petla.strumien({
@@ -594,6 +616,7 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
         }),
         oznaczOdrzucona,
         oznaczUcieta,
+        oznaczInna,
       ),
     );
     const zKartami = zKartamiOferty(odpowiedz, () => {
