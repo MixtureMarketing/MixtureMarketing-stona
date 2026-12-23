@@ -434,3 +434,60 @@ describe('K5: bez klucza i wartości w błędach i logach', () => {
     }
   });
 });
+
+describe('MIX-4145: wiele kluczy jednym batchem', () => {
+  function zBatchem(wynik?: unknown) {
+    const b = baza();
+    const paczki: number[] = [];
+    const d1 = {
+      prepare: (sql: string) => b.d1.prepare(sql),
+      batch: async (ss: { first(): Promise<unknown> }[]) => {
+        paczki.push(ss.length);
+        if (wynik !== undefined) return wynik;
+        const wyniki = [];
+        for (const s of ss) {
+          const w = await s.first();
+          wyniki.push({ results: w ? [w] : [] });
+        }
+        return wyniki;
+      },
+    } as unknown as CounterDb;
+    return { ...b, d1, paczki };
+  }
+
+  it('zapis i odczyt dają to samo co pojedyncze, w kolejności kluczy', async () => {
+    const { d1, paczki } = zBatchem();
+    const { l } = licznik(d1);
+    await l.zwieksz('a', 60);
+    await l.zwiekszWiele(['a', 'b'], 60);
+    expect(await l.odczytajWiele(['b', 'brak', 'a'])).toEqual([1, 0, 2]);
+    expect(await l.odczytaj('a')).toBe(2);
+    expect(paczki).toEqual([2, 3]);
+  });
+
+  it('wygasły klucz to 0', async () => {
+    const { d1 } = zBatchem();
+    const { l, zegar } = licznik(d1);
+    await l.zwiekszWiele(['a'], 60);
+    zegar.ms += 61_000;
+    expect(await l.odczytajWiele(['a'])).toEqual([0]);
+  });
+
+  it.each([
+    ['nie lista', {}],
+    ['za krótka', []],
+    ['bez results', [{}]],
+    ['dwa wiersze', [{ results: [{}, {}] }]],
+    ['uszkodzony wiersz', [{ results: [{ n: 'x', exp: S0 + 60 }] }]],
+  ])('zły wynik batcha (%s) rzuca', async (_n, wynik) => {
+    const { l } = licznik(zBatchem(wynik).d1);
+    await expect(l.odczytajWiele(['a'])).rejects.toMatchObject({ name: 'CounterError' });
+    await expect(l.zwiekszWiele(['a'], 60)).rejects.toMatchObject({ name: 'CounterError' });
+  });
+
+  it('baza bez batch i zły ttl rzucają', async () => {
+    const { l } = licznik(baza().d1);
+    await expect(l.odczytajWiele(['a'])).rejects.toMatchObject({ message: 'błąd' });
+    await expect(l.zwiekszWiele(['a'], 0)).rejects.toThrow(RangeError);
+  });
+});

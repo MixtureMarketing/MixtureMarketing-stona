@@ -43,7 +43,7 @@ import {
   turnstileMode,
 } from '../_shared/turnstileMode';
 import { utworzKosztD1 } from './licznikKosztuD1';
-import { utworzLicznikD1, type LicznikAtomowy } from './licznikD1';
+import { utworzLicznikD1, type LicznikAtomowy, type LicznikZbiorczy } from './licznikD1';
 import { utworzPoliczWidelki } from './policzWidelki';
 import { narzedzieArtykulow, narzedzieRealizacji, STRONA_PRODUKCYJNA, type Strona } from './tresci';
 import { HOSTY_PREVIEW, wygladDlaHosta } from './ustawieniaPubliczne';
@@ -249,30 +249,61 @@ const kluczSprawdzonej = async (rozmowa: string, tresc: string) =>
   `przeszla:${await skrot([rozmowa, tresc])}`;
 const kluczOdrzuconej = async (rozmowa: string, tresc: string) =>
   `odrzucona:${await skrot([rozmowa, tresc])}`;
+const kluczUcietej = async (rozmowa: string, tresc: string) =>
+  `ucieta:${await skrot([rozmowa, tresc])}`;
+const kluczPary = async (rozmowa: string, tresc: string, odpowiedz: string) =>
+  `para:${await skrot([rozmowa, tresc, odpowiedz])}`;
 
 /**
  * Odmowę dostawcy widać tu PONIŻEJ strażnika wyjścia: HTTP 400, błąd filtra albo odpowiedź ucięta przez
  * filtr (warunki jak w strażniku rdzenia). Drugi znacznik jest zapisany, zanim strażnik dostanie tę
  * informację, czyli przed pierwszym znakiem komunikatu pomocy: gość, który zamknie czat, już go nie
  * cofnie. Zwykłe zdarzenia i błędy przechodzą bez czekania.
+ *
+ * `oznaczUcieta`: odpowiedź ucięta za inną kategorię albo zerwana w strumieniu (rdzeń nie mówi wtedy,
+ * czy to był filtr) nie jest odmową wiadomości, ale sama nie wraca do modelu.
  */
 export async function* zOznaczeniemOdrzuconej(
   zrodlo: AsyncIterable<ZdarzenieModelu>,
   oznacz: () => Promise<unknown>,
+  oznaczUcieta: () => Promise<unknown> = async () => undefined,
 ): AsyncGenerator<ZdarzenieModelu> {
   try {
     for await (const z of zrodlo) {
-      if (z.type === 'koniec' && z.powod === 'content_filter' && z.filtr !== 'inna') await oznacz();
+      if (z.type === 'koniec' && z.powod === 'content_filter') {
+        await (z.filtr === 'inna' ? oznaczUcieta() : oznacz());
+      }
       yield z;
     }
   } catch (e) {
-    if (
-      e instanceof BladModelu &&
-      (e.status === 400 || e.kod === 'filtr_samookaleczenie' || e.kod === 'filtr_nieznany')
-    ) {
-      await oznacz();
+    if (e instanceof BladModelu) {
+      if (e.status === 400 || e.kod === 'filtr_samookaleczenie' || e.kod === 'filtr_nieznany') {
+        await oznacz();
+      } else if (e.kod === 'strumien') {
+        await oznaczUcieta();
+      }
     }
     throw e;
+  }
+}
+
+/**
+ * MIX-4145: po zwykle zakończonej turze (nie `straz:*`, nie filtr, nie błąd, nie rozłączenie) `oznacz`
+ * dostaje całą odpowiedź, taką jaką rdzeń zapisze w historii, przed zdarzeniem końca.
+ */
+export async function* zeZnacznikiemPary(
+  zrodlo: AsyncIterable<ZdarzenieModelu>,
+  signal: AbortSignal | undefined,
+  oznacz: (odpowiedz: string) => Promise<unknown>,
+): AsyncGenerator<ZdarzenieModelu> {
+  let odpowiedz = '';
+  for await (const z of zrodlo) {
+    if (z.type === 'tekst') odpowiedz += z.delta;
+    if (z.type === 'koniec' && !signal?.aborted) {
+      const powod = (z as Koniec).powod ?? '';
+      if (!powod.startsWith('straz:') && powod !== 'content_filter') await oznacz(odpowiedz);
+    }
+    yield z;
   }
 }
 
@@ -295,39 +326,67 @@ function stalePodpowiedzi(u: UstawieniaKlienta): Set<string> {
 /**
  * Rdzeń zapisuje wiadomość w historii PRZED strażnikiem, więc allowlista: z wcześniejszych wiadomości
  * użytkownika do modelu idą tylko te, które mają znacznik „przeszła strażnika” dla tej rozmowy i nie
- * mają znacznika „odrzucona przez dostawcę”. Brak pierwszego albo błąd odczytu któregokolwiek =
- * wiadomość wypada, a z nią odpowiedź asystenta po niej (niedokończona może ją cytować), chyba że to
- * stały tekst. Ostatnia (bieżąca) właśnie przeszła.
+ * mają znacznika „odrzucona przez dostawcę”. Brak pierwszego albo błąd odczytu = wiadomość wypada, a z
+ * nią odpowiedź asystenta po niej (niedokończona może ją cytować), chyba że to stały tekst albo para
+ * (wiadomość, odpowiedź) ma znacznik zwykle zakończonej tury. Odpowiedź ucięta przez filtr wypada bez
+ * wiadomości. Ostatnia (bieżąca) właśnie przeszła.
+ *
+ * MIX-4145: wszystkie znaczniki jednym `db.batch()`. `nieprzyjete` = wiadomości, które idą do modelu,
+ * a nigdy nie dostały zwykłej odpowiedzi (np. gość wyszedł przed odmową); przy odmowie też wypadną.
+ * Słowa raz już przyjęte w tej rozmowie tam nie trafiają, bo znacznik dotyczy treści.
  */
 async function historiaDlaModelu(
-  licznik: LicznikAtomowy,
+  licznik: LicznikZbiorczy,
   rozmowa: string,
   messages: Wiadomosc[],
   stale: Set<string>,
-): Promise<Wiadomosc[]> {
-  const biezaca = messages.length - 1;
-  const zostaje = await Promise.all(
-    messages.map(async (m, i) => {
-      if (m.role !== 'user' || i === biezaca) return true;
-      try {
-        if (!((await licznik.odczytaj(await kluczSprawdzonej(rozmowa, m.content))) >= 1)) {
-          return false;
-        }
-        return (await licznik.odczytaj(await kluczOdrzuconej(rozmowa, m.content))) === 0;
-      } catch {
-        console.error('[asystent] znacznik wiadomości: nieodczytany');
-        return false;
-      }
+): Promise<{ messages: Wiadomosc[]; nieprzyjete: string[] }> {
+  const wczesniejsze = messages.flatMap((m, i) => {
+    if (m.role !== 'user' || i === messages.length - 1) return [];
+    const po = messages[i + 1];
+    return [{ i, tresc: m.content, odpowiedz: po?.role === 'assistant' ? (po.content ?? '') : '' }];
+  });
+  let znaczniki: number[] | null = null;
+  if (wczesniejsze.length > 0) {
+    try {
+      const klucze = await Promise.all(
+        wczesniejsze.map(({ tresc, odpowiedz }) =>
+          Promise.all([
+            kluczSprawdzonej(rozmowa, tresc),
+            kluczOdrzuconej(rozmowa, tresc),
+            kluczUcietej(rozmowa, tresc),
+            kluczPary(rozmowa, tresc, odpowiedz),
+          ]),
+        ),
+      );
+      znaczniki = await licznik.odczytajWiele(klucze.flat());
+    } catch {
+      console.error('[asystent] znacznik wiadomości: nieodczytany');
+    }
+  }
+  const stany = new Map(
+    wczesniejsze.map((w, n) => {
+      const [przeszla, odrzucona, ucieta, para] = znaczniki?.slice(n * 4, n * 4 + 4) ?? [];
+      const zostaje = (przeszla ?? 0) >= 1 && odrzucona === 0;
+      return [w.i, { zostaje, ucieta: (ucieta ?? 0) >= 1, para: (para ?? 0) >= 1 }];
     }),
   );
-  let poUsunietej = false;
-  return messages.filter((m, i) => {
-    if (m.role === 'user') {
-      poUsunietej = !zostaje[i];
-      return zostaje[i];
-    }
-    return !(poUsunietej && m.role === 'assistant' && !stale.has(m.content ?? ''));
-  });
+  const przyjete = new Set(wczesniejsze.filter((w) => stany.get(w.i)!.para).map((w) => w.tresc));
+  const nieprzyjete = wczesniejsze.filter((w) => stany.get(w.i)!.zostaje && !przyjete.has(w.tresc));
+  let poprzednia: number | null = null;
+  return {
+    nieprzyjete: nieprzyjete.map((w) => w.tresc),
+    messages: messages.filter((m, i) => {
+      if (m.role === 'user') {
+        poprzednia = i;
+        return stany.get(i)?.zostaje ?? true;
+      }
+      const stan = poprzednia === null ? undefined : stany.get(poprzednia);
+      if (m.role !== 'assistant' || !stan || stale.has(m.content ?? '')) return true;
+      if (stan.para && i === poprzednia! + 1) return true;
+      return stan.zostaje && !stan.ucieta;
+    }),
+  };
 }
 
 interface Zadanie {
@@ -409,7 +468,12 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       };
       return;
     }
-    const messages = await historiaDlaModelu(licznik, z.rozmowa, z.messages, stale);
+    const { messages, nieprzyjete } = await historiaDlaModelu(
+      licznik,
+      z.rozmowa,
+      z.messages,
+      stale,
+    );
     if (ostatnia?.role === 'user') {
       // Dopiero po strażniku. Niezapisany = ta wiadomość wypadnie z historii w następnych turach.
       await licznik
@@ -431,19 +495,35 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
         z.onNarzedzie?.(nazwa);
       },
     });
-    const oznaczOdrzucona = async () => {
-      if (ostatnia?.role !== 'user') return;
+    /** Znaczniki jednym zapytaniem; zapis kończy się także wtedy, gdy gość rozłączy się w jego trakcie. */
+    const zapiszZnaczniki = async (klucze: Promise<string>[], nazwa: string) => {
       const zapis = licznik
-        .zwieksz(await kluczOdrzuconej(z.rozmowa, ostatnia.content), TTL_ROZMOWY_S)
-        .catch(() => console.error('[asystent] znacznik odrzucenia: niezapisany'));
-      // Zapis kończy się także wtedy, gdy gość rozłączy się w jego trakcie.
+        .zwiekszWiele(await Promise.all(klucze), TTL_ROZMOWY_S)
+        .catch(() => console.error(`[asystent] znacznik ${nazwa}: niezapisany`));
       waitUntil(zapis);
       await zapis;
     };
+    const tresc = ostatnia?.role === 'user' ? ostatnia.content : null;
+    const oznaczOdrzucona = async () => {
+      if (tresc === null) return;
+      const odrzucone = [...new Set([...nieprzyjete, tresc])];
+      await zapiszZnaczniki(
+        odrzucone.map((t) => kluczOdrzuconej(z.rozmowa, t)),
+        'odrzucenia',
+      );
+    };
+    const oznaczUcieta = async () => {
+      if (tresc === null || z.signal?.aborted) return;
+      await zapiszZnaczniki([kluczUcietej(z.rozmowa, tresc)], 'ucięcia');
+    };
     const odpowiedz = straze.strazWyjscia(
-      zOznaczeniemOdrzuconej(petla.strumien({ messages, signal: z.signal }), oznaczOdrzucona),
+      zOznaczeniemOdrzuconej(
+        petla.strumien({ messages, signal: z.signal }),
+        oznaczOdrzucona,
+        oznaczUcieta,
+      ),
     );
-    yield* zKartamiOferty(odpowiedz, () => {
+    const zKartami = zKartamiOferty(odpowiedz, () => {
       // Pytanie o realizacje albo artykuły ma swoje karty (albo uczciwy ich brak).
       const inneZrodlo = NARZEDZIA_TRESCI.some((n) => wolane.has(n));
       if (!u.moduly.szukaj_w_ofercie || inneZrodlo || ostatnia?.role !== 'user') return [];
@@ -452,6 +532,11 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
         ...k,
         grupa: NAGLOWEK_OFERTY,
       }));
+    });
+    yield* zeZnacznikiemPary(zKartami, z.signal, async (calosc) => {
+      if (tresc !== null) {
+        await zapiszZnaczniki([kluczPary(z.rozmowa, tresc, calosc)], 'pary');
+      }
     });
   }
 

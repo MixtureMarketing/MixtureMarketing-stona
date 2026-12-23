@@ -116,10 +116,15 @@ function doDopytania(arg: Record<string, unknown>, defs: PublicQuestionDef[]): s
   return czesci.join(' ');
 }
 
-async function policz(db: D1Database, arg: Record<string, unknown>): Promise<string> {
-  const rawLib = await loadRawLibrary(db);
+const czytajBiblioteke = (db: D1Database) =>
+  Promise.all([loadRawLibrary(db), loadPublicQuestionDefs(db)]);
+
+async function policz(
+  biblioteka: ReturnType<typeof czytajBiblioteke>,
+  arg: Record<string, unknown>,
+): Promise<string> {
+  const [rawLib, defs] = await biblioteka;
   const config = parsePublicConfig(rawLib.params);
-  const defs = await loadPublicQuestionDefs(db);
   const sprawdzone = sanitizePublicAnswers(arg, defs);
   if (sprawdzone.errors.length > 0) return doDopytania(arg, defs);
   const { min, max } = computePublicQuote(rawLib, sprawdzone.answers, config).priceRange;
@@ -134,6 +139,9 @@ export async function utworzPoliczWidelki({
 }: {
   db: D1Database;
 }): Promise<Narzedzie<Record<string, unknown>>> {
+  // MIX-4145: fabryka powstaje osobno w każdym żądaniu, więc odczyt biblioteki (także nieudany) jest jeden
+  // na żądanie i wspólny dla jego wywołań; między żądaniami nic nie zostaje.
+  let biblioteka: ReturnType<typeof czytajBiblioteke> | undefined;
   return {
     definicja: {
       name: NAZWA_NARZEDZIA,
@@ -150,7 +158,7 @@ export async function utworzPoliczWidelki({
     },
     async wykonaj(arg) {
       try {
-        return { dlaModelu: await policz(db, arg) };
+        return { dlaModelu: await policz((biblioteka ??= czytajBiblioteke(db)), arg) };
       } catch (e) {
         // Treść wyjątku nie trafia ani do modelu, ani do logu.
         console.error(`[czat-widelki] wycena: błąd ${e instanceof Error ? e.name : 'nieznany'}`);
