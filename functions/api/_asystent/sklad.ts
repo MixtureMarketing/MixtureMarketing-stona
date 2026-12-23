@@ -297,7 +297,7 @@ export async function* zOznaczeniemOdrzuconej(
  * MIX-4145: po zwykle zakończonej turze (nie `straz:*`, nie filtr, nie błąd, nie rozłączenie) `oznacz`
  * dostaje całą odpowiedź, taką jaką rdzeń zapisze w historii, przed zdarzeniem końca.
  *
- * MIX-4161: koniec nie czeka na zapis znacznika (`oznacz` w czacie oddaje go do `waitUntil`). Następna
+ * MIX-4161: koniec nie czeka na zapis znacznika (`oznacz` w czacie nie czeka, zapis trzyma `waitUntil`). Następna
  * wiadomość może więc przyjść przed znacznikiem; brak znacznika może tylko usunąć z historii więcej.
  */
 export async function* zeZnacznikiemPary(
@@ -575,12 +575,12 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       },
     });
     /** Znaczniki jednym zapytaniem; zapis kończy się także wtedy, gdy gość rozłączy się w jego trakcie. */
-    const zapiszZnaczniki = async (klucze: Promise<string>[], nazwa: string) => {
-      const zapis = licznik
-        .zwiekszWiele(await Promise.all(klucze), TTL_ROZMOWY_S)
+    const zapiszZnaczniki = (klucze: Promise<string>[], nazwa: string) => {
+      const zapis = Promise.all(klucze)
+        .then((k) => licznik.zwiekszWiele(k, TTL_ROZMOWY_S))
         .catch(() => console.error(`[asystent] znacznik ${nazwa}: niezapisany`));
       waitUntil(zapis);
-      await zapis;
+      return zapis;
     };
     const tresc = ostatnia?.role === 'user' ? ostatnia.content : null;
     const oznaczOdrzucona = async () => {
@@ -597,7 +597,7 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     };
     /** Ucięta za inną kategorię: jak wyżej, a wiadomości bez żadnej odpowiedzi wypadają. Jeden batch. */
     const oznaczInna = async () => {
-      if (tresc === null || z.signal?.aborted) return;
+      if (tresc === null) return;
       await zapiszZnaczniki(
         [
           kluczUcietej(z.rozmowa, tresc),
@@ -637,7 +637,7 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     });
     yield* zeZnacznikiemPary(zKartami, z.signal, async (calosc) => {
       if (tresc !== null) {
-        waitUntil(zapiszZnaczniki([kluczPary(z.rozmowa, tresc, calosc)], 'pary'));
+        void zapiszZnaczniki([kluczPary(z.rozmowa, tresc, calosc)], 'pary');
       }
     });
   }
