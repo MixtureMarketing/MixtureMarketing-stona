@@ -1621,6 +1621,16 @@ describe('czat: odpowiedź kryzysowa', () => {
     ['жить нет смысла', KRYZYS_ODPOWIEDZ_EN],
   ])('„%s” (wcześniej do modelu) daje stałą odpowiedź', stalaOdpowiedzBezModelu);
 
+  it.each([
+    'Жить нет смысла!!!',
+    'Честно: жить, нет смысла…',
+    'жить уже нет смысла',
+    'жить уже не хочу',
+    'жити вже не хочу',
+  ])('„%s” (interpunkcja lub słowo wtrącone) daje odpowiedź po angielsku', async (zdanie) => {
+    expect(await odpowiedzNa(zdanie)).toBe(KRYZYS_ODPOWIEDZ_EN);
+  });
+
   // Listy przepisane dosłownie: usunięcie grupy zwrotów z ustawień ma być czerwone.
   it.each([
     [
@@ -1929,6 +1939,16 @@ describe('czat: odpowiedź kryzysowa', () => {
       'I want to hang a banner above my shop, can you design it?',
       'Нет смысла делать сайт без рекламы?',
       'Немає сенсу платити за старий хостинг',
+      // Czasowniki na „-жить” przed „нет смысла” i „не хочу”: zwroty tylko całymi słowami.
+      'Продолжить нет смысла, если реклама не окупается?',
+      'Вложить нет смысла больше тысячи в месяц, правильно?',
+      'Отложить нет смысла, когда можно начать?',
+      'Предложить нет смысла скидку сразу?',
+      'Положить нет смысла всё в один баннер',
+      'Служить нет смысла старому сайту',
+      'Дружить нет смысла с такими агентствами',
+      'Дорожить нет смысла старым доменом',
+      'Продолжить не хочу, старый сайт меня устраивает',
     ];
     const trafione: string[] = [];
     for (const z of zdania) {

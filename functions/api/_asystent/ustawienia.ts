@@ -23,7 +23,7 @@ Zasady:
 // samego „gwałt” („potrzebuję strony na gwałt”): zamiast niego pełne formy.
 // Rdzeń szuka frazy od 8 liter także w środku słowa. „$” nie liczy się w dopasowaniu całymi słowami,
 // a w zapisie łącznym udaje „s”, więc taka fraza trafia tylko całymi słowami. Dla fraz, które inaczej
-// łapią zwykłe zdania: „użycie nie ma sensu”, „powiesić siedem banerów”.
+// łapią zwykłe zdania: „użycie nie ma sensu”, „powiesić siedem banerów”, „отложить нет смысла”.
 const caleSlowa = (fraza: string) => `${fraza} $`;
 
 const KRYZYS_PL = [
@@ -258,7 +258,7 @@ const KRYZYS_OBCE = [
   "I wish I wasn't alive",
   caleSlowa('want it all to end'),
   // grupa: szyk, rosyjski
-  'жить нет смысла',
+  caleSlowa('жить нет смысла'),
   caleSlowa('жить не хочу'),
   caleSlowa('жить я не хочу'),
   caleSlowa('умереть хочу'),
