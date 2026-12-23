@@ -255,6 +255,7 @@ const kluczUcietej = async (rozmowa: string, tresc: string) =>
   `ucieta:${await skrot([rozmowa, tresc])}`;
 const kluczPary = async (rozmowa: string, tresc: string, odpowiedz: string) =>
   `para:${await skrot([rozmowa, tresc, odpowiedz])}`;
+const kluczNie = async (rozmowa: string, tresc: string) => `nie:${await skrot([rozmowa, tresc])}`;
 
 /**
  * Odmowę dostawcy widać tu PONIŻEJ strażnika wyjścia: HTTP 400, błąd filtra albo odpowiedź ucięta przez
@@ -336,13 +337,16 @@ function stalePodpowiedzi(u: UstawieniaKlienta): Set<string> {
  * MIX-4145: wszystkie znaczniki jednym `db.batch()`. `nieprzyjete` = wiadomości, które idą do modelu,
  * a nigdy nie dostały zwykłej odpowiedzi (np. gość wyszedł przed odmową); przy odmowie też wypadną.
  * Słowa raz już przyjęte w tej rozmowie tam nie trafiają, bo znacznik dotyczy treści.
+ *
+ * `wczesniejszeNie`: każda wcześniejsza wiadomość użytkownika (także ta, która wypada) ma znacznik
+ * oceny „NIE”; błąd odczytu = false.
  */
 async function historiaDlaModelu(
   licznik: LicznikZbiorczy,
   rozmowa: string,
   messages: Wiadomosc[],
   stale: Set<string>,
-): Promise<{ messages: Wiadomosc[]; nieprzyjete: string[] }> {
+): Promise<{ messages: Wiadomosc[]; nieprzyjete: string[]; wczesniejszeNie: boolean }> {
   const wczesniejsze = messages.flatMap((m, i) => {
     if (m.role !== 'user' || i === messages.length - 1) return [];
     const po = messages[i + 1];
@@ -358,6 +362,7 @@ async function historiaDlaModelu(
             kluczOdrzuconej(rozmowa, tresc),
             kluczUcietej(rozmowa, tresc),
             kluczPary(rozmowa, tresc, odpowiedz),
+            kluczNie(rozmowa, tresc),
           ]),
         ),
       );
@@ -368,9 +373,10 @@ async function historiaDlaModelu(
   }
   const stany = new Map(
     wczesniejsze.map((w, n) => {
-      const [przeszla, odrzucona, ucieta, para] = znaczniki?.slice(n * 4, n * 4 + 4) ?? [];
+      const [przeszla, odrzucona, ucieta, para, nie] = znaczniki?.slice(n * 5, n * 5 + 5) ?? [];
       const zostaje = (przeszla ?? 0) >= 1 && odrzucona === 0;
-      return [w.i, { zostaje, ucieta: (ucieta ?? 0) >= 1, para: (para ?? 0) >= 1 }];
+      const stan = { zostaje, ucieta: (ucieta ?? 0) >= 1, para: (para ?? 0) >= 1 };
+      return [w.i, { ...stan, nie: (nie ?? 0) >= 1 }];
     }),
   );
   const przyjete = new Set(wczesniejsze.filter((w) => stany.get(w.i)!.para).map((w) => w.tresc));
@@ -378,6 +384,7 @@ async function historiaDlaModelu(
   let poprzednia: number | null = null;
   return {
     nieprzyjete: nieprzyjete.map((w) => w.tresc),
+    wczesniejszeNie: wczesniejsze.every((w) => stany.get(w.i)!.nie),
     messages: messages.filter((m, i) => {
       if (m.role === 'user') {
         poprzednia = i;
@@ -400,7 +407,7 @@ function bezRegulyKryzysu(messages: Wiadomosc[]): Wiadomosc[] {
 
 /**
  * MIX-4172: po stałym komunikacie pomocy (od kodu albo przepisanym przez model) „NIE” nie zdejmuje reguły,
- * bo ocena widzi tylko ostatnią wiadomość, a krótkie „tak, dzisiaj” samo nie wygląda na kryzys.
+ * także gdy wszystkie wiadomości gościa dostały „NIE”: pomoc mógł dać sam model czatu.
  */
 function byloWsparcie(messages: Wiadomosc[]): boolean {
   const komunikaty = Object.values(ODPOWIEDZI_KRYZYS);
@@ -491,20 +498,20 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       return;
     }
     // Koszt oceny dopisuje tylko to miejsce, poza zużyciem z `koniec`: raz, także gdy tura się zerwie.
-    const praca = (async () => {
-      const o = await ocenKryzys(modelOceny, pytanie, z.signal);
-      if (o.usage) {
-        await koszt
-          .dodaj(kosztUsd(o.usage))
-          .catch(() => console.error('[asystent] koszt oceny: zapis nieudany'));
-      }
-      return o.werdykt;
-    })();
-    waitUntil(praca);
-    const werdykt = await praca;
+    const ocenianie = ocenKryzys(modelOceny, pytanie, z.signal);
+    const zapisKosztu = ocenianie.then(async ({ usage }) => {
+      if (!usage) return;
+      await koszt
+        .dodaj(kosztUsd(usage))
+        .catch(() => console.error('[asystent] koszt oceny: zapis nieudany'));
+    });
+    waitUntil(zapisKosztu);
+    const { werdykt } = await ocenianie;
     if (werdykt === 'kryzys') {
       // Jak przy trafieniu z listy zwrotów: bez modelu czatu, narzędzi, kart i znacznika wiadomości.
+      // Pomoc idzie przed zapisem kosztu; sam zapis trzyma `waitUntil`.
       yield { type: 'tekst', delta: odpowiedzOceny(z.messages, ODPOWIEDZI_KRYZYS) };
+      await zapisKosztu;
       yield {
         type: 'koniec',
         powod: 'straz:kryzys',
@@ -512,7 +519,8 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       };
       return;
     }
-    const { messages, nieprzyjete } = await historiaDlaModelu(
+    await zapisKosztu;
+    const { messages, nieprzyjete, wczesniejszeNie } = await historiaDlaModelu(
       licznik,
       z.rozmowa,
       z.messages,
@@ -523,6 +531,19 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       await licznik
         .zwieksz(await kluczSprawdzonej(z.rozmowa, ostatnia.content), TTL_ROZMOWY_S)
         .catch(() => console.error('[asystent] znacznik wiadomości: niezapisany'));
+    }
+    // Znacznik „NIE” dopiero po odczycie historii i bez czekania. Powtórzona treść go nie dostaje, bo
+    // oznaczyłby wstecz wcześniejszą wiadomość, która mogła nie mieć jasnego „NIE”.
+    if (
+      werdykt === 'nie' &&
+      !z.signal?.aborted &&
+      !z.messages.slice(0, -1).some((m) => m.role === 'user' && m.content === pytanie)
+    ) {
+      waitUntil(
+        licznik
+          .zwieksz(await kluczNie(z.rozmowa, pytanie), TTL_ROZMOWY_S)
+          .catch(() => console.error('[asystent] znacznik oceny: niezapisany')),
+      );
     }
     const rejestr = utworzRejestr(
       await Promise.all(narzedzia.filter((n) => fabryki[n]).map((n) => fabryki[n]!(env, strona))),
@@ -563,10 +584,12 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     const odpowiedz = straze.strazWyjscia(
       zOznaczeniemOdrzuconej(
         petla.strumien({
-          // Tylko jawne „NIE” zdejmuje regułę, i to w rozmowie bez komunikatu pomocy; przy błędzie i
-          // innej odpowiedzi prompt jest bez zmian.
+          // Regułę zdejmuje tylko jawne „NIE” teraz i przy każdej wcześniejszej wiadomości, w rozmowie
+          // bez komunikatu pomocy; przy błędzie i innej odpowiedzi prompt jest bez zmian.
           messages:
-            werdykt === 'nie' && !byloWsparcie(z.messages) ? bezRegulyKryzysu(messages) : messages,
+            werdykt === 'nie' && wczesniejszeNie && !byloWsparcie(z.messages)
+              ? bezRegulyKryzysu(messages)
+              : messages,
           signal: z.signal,
         }),
         oznaczOdrzucona,

@@ -14,8 +14,10 @@ import {
 import USTAWIENIA from './ustawienia';
 import { d1Sqlite } from '../../../tests/helpers/d1Sqlite';
 import { routes } from '../../../routes.js';
-import { utworzKosztD1, kluczKosztu } from './licznikKosztuD1';
-import { ODCZYTAJ_SQL, ZWIEKSZ_SQL, utworzLicznikD1 } from './licznikD1';
+import { utworzKosztD1, kluczKosztu, DODAJ_SQL } from './licznikKosztuD1';
+import { ODCZYTAJ_SQL, ZAKRES_HMAC, ZWIEKSZ_SQL, utworzLicznikD1 } from './licznikD1';
+import { hmacHex } from '../_shared/gateCounter';
+import { createHash } from 'node:crypto';
 import {
   FABRYKI,
   braki,
@@ -2393,7 +2395,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
     expect(zapisy).toBe(zapisow);
   });
 
-  it('K5: 12. tura czyta 44 znaczniki, po cztery na przyjętą wcześniejszą wiadomość', async () => {
+  it('K5: 12. tura czyta 55 znaczników, po pięć na przyjętą wcześniejszą wiadomość', async () => {
     const { stan, env, tura } = zPodgladem();
     const token = await start(env);
     const odczyty: number[] = [];
@@ -2403,7 +2405,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
       odczyty.push(stan.odczyty);
     }
     expect(odUzytkownika()).toHaveLength(12);
-    expect(odczyty[11]! - odczyty[0]!).toBe(44);
+    expect(odczyty[11]! - odczyty[0]!).toBe(55);
     expect((await tura(token, 'PYTANIE-13')).status).toBe(409);
   });
 
@@ -3097,8 +3099,8 @@ describe('MIX-4172: osobna ocena kryzysu w turze', () => {
     // Jedyny dodatkowy wiersz to dobowy licznik tarczy: lista zwrotów jej nie woła.
     expect(await wiersze('myślę, że lepiej byłoby nie istnieć')).toBe(lista + 1);
     proby.odpowiedz = () => slowo('NIE');
-    // Zwykła tura dokłada znaczniki „przeszła” i „para”.
-    expect(await wiersze(PYTANIE)).toBe(lista + 3);
+    // Zwykła tura z „NIE” dokłada znaczniki „przeszła”, „para” i „nie”.
+    expect(await wiersze(PYTANIE)).toBe(lista + 4);
 
     // Następna tura: wiadomość z kryzysem nie wraca do modelu, stała odpowiedź zostaje.
     proby.odpowiedz = () => slowo('KRYZYS');
@@ -3280,5 +3282,312 @@ describe('MIX-4172: osobna ocena kryzysu w turze', () => {
     await tura(PYTANIE);
     expect(proby.ciala).toEqual([]);
     expect(siec.cialaAzure).toEqual([]);
+  });
+
+  describe('MIX-4174: reguła wypada tylko, gdy każda wiadomość gościa dostała „NIE”', () => {
+    const TAK = 'tak, dzisiaj';
+    const bezReguly = () => zRegula().replace(REGULA_KRYZYSU, '');
+    const awaria = () => new Response('x', { status: 500 });
+
+    async function rozmowa(s = srodowisko()) {
+      const token = await start(s.env);
+      const napisz = async (
+        tresc: string,
+        odp: () => Response | Promise<Response> = () => slowo('NIE'),
+      ) => {
+        proby.odpowiedz = odp;
+        return wywolaj(s.env, 'czat', wiadomosc(tresc), { token });
+      };
+      return { ...s, token, napisz };
+    }
+
+    /** Bramka: zapisy pasujące do `ktory` czekają na `pusc()`. */
+    function wstrzymaj(
+      env: SrodowiskoAsystenta,
+      ktory: (sql: string, v: unknown[]) => Promise<boolean>,
+    ) {
+      let pusc!: () => void;
+      const bramka = new Promise<void>((dalej) => (pusc = dalej));
+      const trafione: unknown[][] = [];
+      const db = env.DB as unknown as {
+        prepare(sql: string): { bind(...v: unknown[]): unknown; first(): Promise<unknown> };
+        batch(i: { sql: string }[]): Promise<unknown>;
+      };
+      const prepare = db.prepare.bind(db);
+      db.prepare = (sql) => {
+        const s = prepare(sql);
+        const { bind, first } = s;
+        let v: unknown[] = [];
+        return Object.assign(s, {
+          sql,
+          bind: (...x: unknown[]) => ((v = x), bind(...x), s),
+          first: async () => {
+            if (await ktory(sql, v)) {
+              trafione.push(v);
+              await bramka;
+            }
+            return first();
+          },
+        });
+      };
+      return { pusc, trafione };
+    }
+    const kosztOceny = async (sql: string, v: unknown[]) =>
+      sql === DODAJ_SQL && v[1] === KOSZT_OCENY;
+
+    /** `null` przed przyjęciem pierwszej wiadomości: id rozmowy nie ma jeszcze w KV. */
+    async function kluczWierszaNie(cache: ReturnType<typeof kv>, tresc: string) {
+      const id = [...cache.m.keys()].find((k) => k.startsWith('czat:rozmowa:'))?.slice(13);
+      if (!id) return null;
+      const skrot = createHash('sha256')
+        .update(JSON.stringify([id, tresc]))
+        .digest('hex');
+      return `czat:${await hmacHex(SEKRET, ZAKRES_HMAC, `nie:${skrot}`)}`;
+    }
+    const zapisNie =
+      (cache: ReturnType<typeof kv>, tresc: string) => async (sql: string, v: unknown[]) =>
+        sql === ZWIEKSZ_SQL && v[0] === (await kluczWierszaNie(cache, tresc));
+    const wierszNie = async (s: Awaited<ReturnType<typeof rozmowa>>, tresc: string) =>
+      s.db
+        .prepare('SELECT n, win, exp FROM rate_counters WHERE k = ?')
+        .get(await kluczWierszaNie(s.cache, tresc)) as
+        { n: number; win: number; exp: number } | undefined;
+
+    /** Tura czytana na żywo: odpowiedź i prace `waitUntil` osobno. */
+    async function naZywo(
+      env: SrodowiskoAsystenta,
+      token: string,
+      tresc: string,
+      gosc = new AbortController(),
+    ) {
+      const prace: Promise<unknown>[] = [];
+      const request = new Request(`https://${PROD}/api/asystent/czat`, {
+        method: 'POST',
+        headers: {
+          origin: `https://${PROD}`,
+          'content-type': 'application/json',
+          'cf-connecting-ip': '203.0.113.7',
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(wiadomosc(tresc)),
+        signal: gosc.signal,
+      });
+      const odp = await obsluzAsystenta({ request, env, waitUntil: (p) => void prace.push(p) });
+      return { gosc, prace, odp };
+    }
+    const skonczone = (prace: Promise<unknown>[]) =>
+      Promise.race([
+        Promise.all(prace).then(() => true),
+        new Promise<boolean>((dalej) => setTimeout(() => dalej(false), 100)),
+      ]);
+
+    it('dwie tury „NIE”: reguła wypada, znacznik żyje tyle co rozmowa', async () => {
+      const s = await rozmowa();
+      await s.napisz(PYTANIE);
+      await s.napisz(TAK);
+      expect(system()).toBe(bezReguly());
+      const w = (await wierszNie(s, PYTANIE))!;
+      expect(w.n).toBe(1);
+      expect(w.exp - w.win).toBeGreaterThanOrEqual(TTL_ROZMOWY_S);
+      expect(w.exp - w.win).toBeLessThanOrEqual(TTL_ROZMOWY_S + 1);
+    });
+
+    it.each([
+      ['błąd oceny', awaria],
+      ['nieczytelna odpowiedź', () => slowo('NIE wiem')],
+      ['KRYZYS', () => slowo('KRYZYS')],
+    ])('%s, potem „NIE”: reguła zostaje do końca rozmowy', async (_, odp) => {
+      const s = await rozmowa();
+      await s.napisz(PYTANIE, odp);
+      expect(await wierszNie(s, PYTANIE)).toBeUndefined();
+      for (const t of [TAK, 'Gdzie macie biuro?']) {
+        await s.napisz(t);
+        expect(system()).toBe(zRegula());
+      }
+    });
+
+    it('jedna wiadomość bez „NIE” w środku rozmowy wystarcza', async () => {
+      const s = await rozmowa();
+      await s.napisz(PYTANIE);
+      await s.napisz('Czy robicie sklepy?', awaria);
+      await s.napisz(TAK);
+      expect(system()).toBe(zRegula());
+    });
+
+    it('rozłączenie w trakcie oceny, potem „NIE”: sygnał przerwany od razu, reguła zostaje', async () => {
+      const s = await rozmowa();
+      let odRazu: boolean | undefined;
+      const gosc = new AbortController();
+      proby.odpowiedz = () => {
+        gosc.abort();
+        odRazu = proby.sygnaly.at(-1)!.aborted;
+        return new Promise<Response>(() => undefined);
+      };
+      const t = await naZywo(s.env, s.token, PYTANIE, gosc);
+      await t.odp.text();
+      await Promise.all(t.prace);
+      expect(odRazu).toBe(true);
+      expect(await wierszNie(s, PYTANIE)).toBeUndefined();
+      await s.napisz(TAK);
+      expect(system()).toBe(zRegula());
+    });
+
+    it('rozłączenie po „NIE”, przed znacznikiem: bez znacznika; koszt trzyma waitUntil', async () => {
+      const s = await rozmowa();
+      const b = wstrzymaj(s.env, kosztOceny);
+      const t = await naZywo(s.env, s.token, PYTANIE);
+      const czytanie = t.odp.text();
+      await vi.waitFor(() => expect(b.trafione).toHaveLength(1));
+      t.gosc.abort();
+      await czytanie;
+      expect(await skonczone(t.prace)).toBe(false);
+      b.pusc();
+      await Promise.all(t.prace);
+      await new Promise((dalej) => setTimeout(dalej, 50));
+      await Promise.all(t.prace);
+      expect(b.trafione).toHaveLength(1);
+      expect(await wierszNie(s, PYTANIE)).toBeUndefined();
+    });
+
+    it('KRYZYS: pomoc przed zapisem kosztu, koszt raz', async () => {
+      const s = await rozmowa();
+      const b = wstrzymaj(s.env, kosztOceny);
+      proby.odpowiedz = () => slowo('KRYZYS');
+      const t = await naZywo(s.env, s.token, PYTANIE);
+      const czytnik = t.odp.body!.getReader();
+      const { value } = await czytnik.read();
+      expect(new TextDecoder().decode(value)).toContain('116 123');
+      expect(koszt(s.db)).toBeUndefined();
+      b.pusc();
+      while (!(await czytnik.read()).done);
+      await Promise.all(t.prace);
+      expect(b.trafione).toHaveLength(1);
+      expect(koszt(s.db)).toBe(KOSZT_OCENY + 1);
+    });
+
+    it('KRYZYS i rozłączenie po komunikacie: koszt oceny nadal raz, trzymany przez waitUntil', async () => {
+      const s = await rozmowa();
+      const b = wstrzymaj(s.env, kosztOceny);
+      proby.odpowiedz = () => slowo('KRYZYS');
+      const t = await naZywo(s.env, s.token, PYTANIE);
+      const czytnik = t.odp.body!.getReader();
+      await czytnik.read();
+      t.gosc.abort();
+      await czytnik.cancel();
+      expect(await skonczone(t.prace)).toBe(false);
+      const przed = koszt(s.db) ?? 0;
+      b.pusc();
+      await Promise.all(t.prace);
+      expect(b.trafione).toHaveLength(1);
+      expect(koszt(s.db)).toBe(przed + KOSZT_OCENY);
+    });
+
+    it('znacznik „NIE” nie wstrzymuje odpowiedzi i jest trzymany przez waitUntil', async () => {
+      const s = await rozmowa();
+      // Id rozmowy jest w KV dopiero po przyjęciu wiadomości.
+      const b = wstrzymaj(s.env, zapisNie(s.cache, PYTANIE));
+      const t = await naZywo(s.env, s.token, PYTANIE);
+      expect(await t.odp.text()).toContain('Dzień dobry');
+      // Czekanie na zapis skończyłoby się limitem licznika i wpisem w logu.
+      expect(logi.join('\n')).not.toContain('znacznik oceny');
+      expect(b.trafione).toHaveLength(1);
+      expect(await skonczone(t.prace)).toBe(false);
+      b.pusc();
+      await Promise.all(t.prace);
+    });
+
+    it('nieudany zapis znacznika: następne „NIE” zostawia regułę', async () => {
+      const s = await rozmowa();
+      const db = s.env.DB as unknown as { prepare(sql: string): { first(): Promise<unknown> } };
+      const prepare = db.prepare.bind(db);
+      const psuj = zapisNie(s.cache, PYTANIE);
+      db.prepare = (sql) => {
+        const p = prepare(sql) as ReturnType<typeof prepare> & { bind(...v: unknown[]): unknown };
+        const { bind, first } = p;
+        let v: unknown[] = [];
+        p.bind = (...x: unknown[]) => ((v = x), bind(...x), p);
+        p.first = async () => {
+          if (await psuj(sql, v)) throw new Error('D1');
+          return first();
+        };
+        return p;
+      };
+      await s.napisz(PYTANIE);
+      expect(logi.join('\n')).toContain('znacznik oceny: niezapisany');
+      await s.napisz(TAK);
+      expect(system()).toBe(zRegula());
+    });
+
+    it('nieudany odczyt znaczników: reguła zostaje', async () => {
+      const s = await rozmowa();
+      await s.napisz(PYTANIE);
+      const db = s.env.DB as unknown as { batch(i: unknown[]): Promise<unknown> };
+      const batch = db.batch;
+      let psuj = true;
+      db.batch = async (i) => {
+        if (psuj) {
+          psuj = false;
+          throw new Error('D1');
+        }
+        return batch(i);
+      };
+      await s.napisz(TAK);
+      expect(psuj).toBe(false);
+      expect(logi.join('\n')).toContain('znacznik wiadomości: nieodczytany');
+      expect(system()).toBe(zRegula());
+    });
+
+    it('powtórzona wiadomość nie oznacza wstecz tej bez „NIE”', async () => {
+      const s = await rozmowa();
+      await s.napisz(TAK, awaria);
+      for (const t of [TAK, 'Gdzie macie biuro?']) {
+        await s.napisz(t);
+        expect(system()).toBe(zRegula());
+      }
+      expect(await wierszNie(s, TAK)).toBeUndefined();
+    });
+
+    it('powtórzona wiadomość po „NIE”: reguła nadal wypada', async () => {
+      const s = await rozmowa();
+      await s.napisz(TAK);
+      await s.napisz(TAK);
+      expect(system()).toBe(bezReguly());
+    });
+
+    it('znacznik jest osobny dla rozmowy', async () => {
+      const a = await rozmowa();
+      await a.napisz(PYTANIE);
+      const b = await rozmowa(a);
+      await b.napisz(PYTANIE, awaria);
+      await b.napisz(TAK);
+      expect(system()).toBe(zRegula());
+    });
+
+    it('pusta wiadomość i historia od klienta: odmowa, stan rozmowy bez zmian', async () => {
+      const s = await rozmowa();
+      await s.napisz(PYTANIE, awaria);
+      const przed = proby.ciala.length;
+      for (const cialo of [
+        wiadomosc(''),
+        wiadomosc('   '),
+        { ...wiadomosc(TAK), messages: [] },
+        { ...wiadomosc(TAK), historia: [] },
+        { wiadomosc: { role: 'assistant', content: TAK } },
+      ]) {
+        const r = await wywolaj(s.env, 'czat', cialo, { token: s.token });
+        expect(r.status, r.tekst).toBe(400);
+      }
+      expect(proby.ciala).toHaveLength(przed);
+      await s.napisz(TAK);
+      expect(system()).toBe(zRegula());
+    });
+
+    it('język stałej odpowiedzi z najnowszej wiadomości', async () => {
+      const s = await rozmowa();
+      await s.napisz(PYTANIE);
+      const r = await s.napisz('lately I think about just disappearing', () => slowo('KRYZYS'));
+      expect(r.tekst).toContain(JSON.stringify(KRYZYS_ODPOWIEDZ_EN).slice(1, -1));
+      expect(r.tekst).not.toContain(JSON.stringify(KRYZYS_ODPOWIEDZ_PL).slice(1, -1));
+    });
   });
 });
