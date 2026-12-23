@@ -1,4 +1,4 @@
-import { URL_TURNSTILE } from 'asystent-rdzen';
+import { BladModelu, URL_TURNSTILE } from 'asystent-rdzen';
 // MIX-3274: trasy czatu na prawdziwym rdzeniu i SQLite; sieć (Turnstile, Prompt Shields, Azure) to atrapa.
 import { API_SANITY, wyczyscPamiec } from './tresci';
 import { TURNSTILE_TEST_SECRET } from '../_shared/turnstileMode';
@@ -21,6 +21,7 @@ import {
   obsluzAsystenta,
   zapisRaz,
   zKartamiOferty,
+  zOznaczeniemOdrzuconej,
   type SrodowiskoAsystenta,
 } from './sklad';
 import { gniazdoOceny } from 'asystent-rdzen/widzet';
@@ -2059,5 +2060,321 @@ describe('MIX-4117: komunikat pomocy od modelu, gdy lista zwrotów nie trafi', (
     expect(zdarzenia.at(-1)!.dane.powod).toBe('stop');
     // Token to co najmniej 1 bajt, więc limit nie mniejszy niż liczba bajtów mieści cały komunikat.
     expect(cialo.max_completion_tokens).toBeGreaterThanOrEqual(Buffer.byteLength(odpowiedz));
+  });
+});
+
+describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
+  const ODRZUCONA = 'ATRAPA-ODRZUCONA';
+  const PO = 'Ile kosztuje strona?';
+  const POMOC = `${KRYZYS_ODPOWIEDZ_PL}\n\n${KRYZYS_ODPOWIEDZ_EN}`;
+  const KONIEC_DANYCH = 'data: [DONE]\n\n';
+
+  const odmowa400 = (kategoria: 'self_harm' | 'violence') =>
+    new Response(
+      JSON.stringify({
+        error: {
+          code: 'content_filter',
+          innererror: {
+            content_filter_result: { [kategoria]: { filtered: true, severity: 'high' } },
+          },
+        },
+      }),
+      { status: 400 },
+    );
+  const ucieta = (kategoria: 'self_harm' | 'violence') =>
+    new Response(
+      ramka({ choices: [{ delta: { content: 'Początek' } }] }) +
+        ramka({
+          choices: [
+            {
+              delta: {},
+              finish_reason: 'content_filter',
+              content_filter_results: { [kategoria]: { filtered: true, severity: 'high' } },
+            },
+          ],
+        }) +
+        ramka({ choices: [], usage: { prompt_tokens: 1000, completion_tokens: 10 } }) +
+        KONIEC_DANYCH,
+    );
+  const REJECTED = [
+    ['400 za samookaleczenie', () => odmowa400('self_harm'), 'koniec'],
+    ['ucięta odpowiedź', () => ucieta('self_harm'), 'koniec'],
+    ['400 za inną kategorię', () => odmowa400('violence'), 'blad'],
+  ] as const;
+
+  /** Następne wywołanie modelu dostaje `odp`, kolejne zwykłą atrapę. */
+  function modelRaz(odp: (init?: RequestInit) => Response | Promise<Response>) {
+    const dalej = globalThis.fetch;
+    let uzyte = false;
+    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+      const r = await dalej(url as string, init);
+      if (!String(url).startsWith(AZURE) || uzyte) return r;
+      uzyte = true;
+      return odp(init);
+    });
+  }
+
+  /** D1 z podglądem: zapisy licznika po wywołaniu modelu to drugi znacznik. */
+  function zPodgladem() {
+    const s = srodowisko();
+    const d1 = s.env.DB;
+    const stan = {
+      wywolanModelu: 0,
+      zapisyPoModelu: [] as string[],
+      zapisPada: false,
+      brama: null as null | Promise<void>,
+      czeka: false,
+      padaOdczyt: '',
+      odczyty: 0,
+    };
+    const env = {
+      ...s.env,
+      DB: {
+        prepare(sql: string) {
+          const st = d1.prepare(sql);
+          let klucz = '';
+          const w = {
+            bind: (...x: unknown[]) => ((klucz = String(x[0])), st.bind(...x), w),
+            first: async () => {
+              if (sql === ODCZYTAJ_SQL) {
+                stan.odczyty++;
+                if (klucz === stan.padaOdczyt) throw new Error(`D1 TAJNE-PARAMETRY ${klucz}`);
+              }
+              if (sql === ZWIEKSZ_SQL && siec.cialaAzure.length > stan.wywolanModelu) {
+                stan.zapisyPoModelu.push(klucz);
+                if (stan.zapisPada) throw new Error('D1 TAJNE-PARAMETRY');
+                stan.czeka = true;
+                await stan.brama;
+              }
+              return st.first();
+            },
+            run: () => st.run(),
+            all: () => st.all(),
+          };
+          return w;
+        },
+      },
+    } as unknown as SrodowiskoAsystenta;
+    const tura = (token: string, tresc: string) => {
+      stan.wywolanModelu = siec.cialaAzure.length;
+      return wywolaj(env, 'czat', wiadomosc(tresc), { token });
+    };
+    return { ...s, env, stan, tura };
+  }
+
+  const zdarzenia = (tekst: string) =>
+    tekst
+      .split('\n\n')
+      .filter((x) => x.startsWith('event: '))
+      .map((x) => {
+        const [nazwa, dane] = x.split('\n');
+        return {
+          nazwa: nazwa!.slice('event: '.length),
+          dane: JSON.parse(dane!.slice('data: '.length)) as { delta?: string; powod?: string },
+        };
+      });
+  const trescOdpowiedzi = (tekst: string) =>
+    zdarzenia(tekst)
+      .map((z) => z.dane.delta ?? '')
+      .join('');
+
+  it.each([
+    ['400 za samookaleczenie', () => odmowa400('self_harm'), POMOC],
+    ['ucięta odpowiedź', () => ucieta('self_harm'), `Początek\n\n${POMOC}`],
+  ])('K1: %s daje gościowi oba komunikaty pomocy w całości', async (_n, odp, oczekiwane) => {
+    const { env } = srodowisko();
+    const token = await start(env);
+    modelRaz(odp);
+    const r = await wywolaj(env, 'czat', wiadomosc(ODRZUCONA), { token });
+    expect(r.status).toBe(200);
+    expect(trescOdpowiedzi(r.tekst)).toBe(oczekiwane);
+    const z = zdarzenia(r.tekst);
+    expect([...new Set(z.map((x) => x.nazwa))]).toEqual(['tekst', 'koniec']);
+    expect(z.at(-1)!.dane.powod).toBe('straz:kryzys');
+  });
+
+  it.each(REJECTED)(
+    'K2: %s: następne żądanie modelu nie niesie tej wiadomości',
+    async (_n, odp, koniec) => {
+      const { env } = srodowisko();
+      const token = await start(env);
+      modelRaz(odp);
+      const r = await wywolaj(env, 'czat', wiadomosc(ODRZUCONA), { token });
+      expect(zdarzenia(r.tekst).at(-1)!.nazwa).toBe(koniec);
+      expect(siec.cialaAzure[0]).toContain(ODRZUCONA);
+      const druga = await wywolaj(env, 'czat', wiadomosc(PO), { token });
+      expect(siec.cialaAzure).toHaveLength(2);
+      expect(siec.cialaAzure[1]).not.toContain(ODRZUCONA);
+      expect(odUzytkownika()).toEqual([PO]);
+      expect(trescOdpowiedzi(druga.tekst)).toBe('Dzień dobry');
+      expect(zdarzenia(druga.tekst).at(-1)!.dane.powod).toBe('stop');
+      expect(logi.join()).not.toContain('ATRAPA');
+    },
+  );
+
+  it('K2: ten sam tekst odrzucony w innej rozmowie nie znika z tej', async () => {
+    const { env } = srodowisko();
+    const a = await start(env);
+    modelRaz(() => odmowa400('violence'));
+    await wywolaj(env, 'czat', wiadomosc(ODRZUCONA), { token: a });
+    const b = await start(env);
+    await wywolaj(env, 'czat', wiadomosc(ODRZUCONA), { token: b });
+    await wywolaj(env, 'czat', wiadomosc(PO), { token: b });
+    expect(odUzytkownika()).toEqual([ODRZUCONA, PO]);
+  });
+
+  it.each([
+    ['HTTP 500', () => new Response('{}', { status: 500 })],
+    ['HTTP 429', () => new Response('{}', { status: 429 })],
+    [
+      'błąd sieci',
+      (): Response => {
+        throw new Error('sieć');
+      },
+    ],
+    ['ucięta za inną kategorię', () => ucieta('violence')],
+  ])('K3: po zdarzeniu „%s” wiadomość zostaje w historii', async (_n, odp) => {
+    const { env } = srodowisko();
+    const token = await start(env);
+    modelRaz(odp);
+    await wywolaj(env, 'czat', wiadomosc('PRZYJETA'), { token });
+    await wywolaj(env, 'czat', wiadomosc(PO), { token });
+    expect(odUzytkownika()).toEqual(['PRZYJETA', PO]);
+  });
+
+  it('K3: rozłączenie w połowie odpowiedzi: wiadomość zostaje w historii', async () => {
+    const { env } = srodowisko();
+    const token = await start(env);
+    modelRaz(
+      (init) =>
+        new Response(
+          new ReadableStream({
+            start(c) {
+              c.enqueue(
+                new TextEncoder().encode(ramka({ choices: [{ delta: { content: 'Pół' } }] })),
+              );
+              init!.signal!.addEventListener('abort', () => c.error(new Error('przerwano')));
+            },
+          }),
+        ),
+    );
+    const prace: Promise<unknown>[] = [];
+    const request = new Request(`https://${PROD}/api/asystent/czat`, {
+      method: 'POST',
+      headers: {
+        origin: `https://${PROD}`,
+        'content-type': 'application/json',
+        'cf-connecting-ip': '203.0.113.7',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(wiadomosc('PRZERWANA')),
+    });
+    const odp = await obsluzAsystenta({ request, env, waitUntil: (p) => void prace.push(p) });
+    const czytnik = odp.body!.getReader();
+    const { value } = await czytnik.read();
+    expect(new TextDecoder().decode(value)).toContain('Pół');
+    await czytnik.cancel();
+    await Promise.all(prace);
+    await wywolaj(env, 'czat', wiadomosc(PO), { token });
+    expect(odUzytkownika()).toEqual(['PRZERWANA', PO]);
+  });
+
+  it.each(REJECTED)(
+    'K4: %s: koniec tury dopiero po zapisie drugiego znacznika',
+    async (_n, odp, koniec) => {
+      const { env, stan } = zPodgladem();
+      const token = await start(env);
+      let pusc!: () => void;
+      stan.brama = new Promise<void>((r) => (pusc = r));
+      stan.wywolanModelu = 0;
+      modelRaz(odp);
+      const prace: Promise<unknown>[] = [];
+      const request = new Request(`https://${PROD}/api/asystent/czat`, {
+        method: 'POST',
+        headers: {
+          origin: `https://${PROD}`,
+          'content-type': 'application/json',
+          'cf-connecting-ip': '203.0.113.7',
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(wiadomosc(ODRZUCONA)),
+      });
+      const res = await obsluzAsystenta({ request, env, waitUntil: (p) => void prace.push(p) });
+      let odebrane = '';
+      const calosc = (async () => {
+        const dekoder = new TextDecoder();
+        const czytnik = res.body!.getReader();
+        for (;;) {
+          const { done, value } = await czytnik.read();
+          if (done) return;
+          odebrane += dekoder.decode(value, { stream: true });
+        }
+      })();
+      await vi.waitFor(() => expect(stan.czeka).toBe(true));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(odebrane).not.toMatch(/event: (koniec|blad)/);
+      pusc();
+      await calosc;
+      await Promise.all(prace);
+      expect(zdarzenia(odebrane).at(-1)!.nazwa).toBe(koniec);
+      expect(stan.zapisyPoModelu).toHaveLength(1);
+    },
+  );
+
+  it.each(REJECTED)(
+    'K4: %s: nieudany zapis nie zmienia odpowiedzi i nie loguje treści',
+    async (_n, odp, koniec) => {
+      const { env, stan, tura } = zPodgladem();
+      const token = await start(env);
+      stan.zapisPada = true;
+      modelRaz(odp);
+      const r = await tura(token, ODRZUCONA);
+      expect(zdarzenia(r.tekst).at(-1)!.nazwa).toBe(koniec);
+      expect(stan.zapisyPoModelu).toHaveLength(1);
+      expect(logi).toContain('[asystent] znacznik odrzucenia: niezapisany');
+      expect(logi.join()).not.toMatch(/TAJNE|ATRAPA/);
+    },
+  );
+
+  it('K4: błąd odczytu drugiego znacznika: wiadomość wypada, log bez treści', async () => {
+    const { env, stan, tura } = zPodgladem();
+    const token = await start(env);
+    modelRaz(() => odmowa400('violence'));
+    await tura(token, ODRZUCONA);
+    expect(stan.zapisyPoModelu).toHaveLength(1);
+    stan.padaOdczyt = stan.zapisyPoModelu[0]!;
+    await tura(token, PO);
+    expect(odUzytkownika()).toEqual([PO]);
+    expect(logi).toContain('[asystent] znacznik wiadomości: nieodczytany');
+    expect(logi.join()).not.toMatch(/TAJNE|ATRAPA/);
+  });
+
+  it.each([
+    ['400', new BladModelu('http', 'atrapa', 400), 1],
+    ['500', new BladModelu('http', 'atrapa', 500), 0],
+  ])('K2: błąd modelu %s idzie dalej jako ten sam obiekt', async (_n, blad, zapisow) => {
+    let zapisy = 0;
+    const zrodlo = zOznaczeniemOdrzuconej(
+      {
+        [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(blad) }),
+      },
+      async () => void zapisy++,
+    );
+    await expect(zrodlo.next()).rejects.toBe(blad);
+    expect(zapisy).toBe(zapisow);
+  });
+
+  it('K5: 12. tura czyta 22 znaczniki, po dwa na przyjętą wcześniejszą wiadomość', async () => {
+    const { stan, env, tura } = zPodgladem();
+    const token = await start(env);
+    const odczyty: number[] = [];
+    for (let i = 1; i <= 12; i++) {
+      stan.odczyty = 0;
+      expect((await tura(token, `PYTANIE-${i}`)).status).toBe(200);
+      odczyty.push(stan.odczyty);
+    }
+    expect(odUzytkownika()).toHaveLength(12);
+    expect(odczyty[11]! - odczyty[0]!).toBe(22);
+    expect((await tura(token, 'PYTANIE-13')).status).toBe(409);
   });
 });

@@ -4,6 +4,7 @@
 import {
   AKCJA_TURNSTILE,
   AKCJA_TURNSTILE_ZGLOSZENIA,
+  BladModelu,
   Dziennik,
   NAZWY_MODULOW,
   MAX_KART,
@@ -246,11 +247,34 @@ export function zapisRaz(
 
 const kluczSprawdzonej = async (rozmowa: string, tresc: string) =>
   `przeszla:${await skrot([rozmowa, tresc])}`;
+const kluczOdrzuconej = async (rozmowa: string, tresc: string) =>
+  `odrzucona:${await skrot([rozmowa, tresc])}`;
+
+/**
+ * Wiadomość odrzucona przez dostawcę (odpowiedź kryzysowa zamiast modelu albo HTTP 400) dostaje drugi
+ * znacznik PRZED `koniec` i przed przekazaniem błędu, więc widzi go już następna tura. Błąd idzie dalej
+ * bez zmian.
+ */
+export async function* zOznaczeniemOdrzuconej(
+  zrodlo: AsyncIterable<ZdarzenieModelu>,
+  oznacz: () => Promise<unknown>,
+): AsyncGenerator<ZdarzenieModelu> {
+  try {
+    for await (const z of zrodlo) {
+      if (z.type === 'koniec' && (z as Koniec).powod === 'straz:kryzys') await oznacz();
+      yield z;
+    }
+  } catch (e) {
+    if (e instanceof BladModelu && e.status === 400) await oznacz();
+    throw e;
+  }
+}
 
 /**
  * Rdzeń zapisuje wiadomość w historii PRZED strażnikiem, więc allowlista: z wcześniejszych wiadomości
- * użytkownika do modelu idą tylko te, które mają znacznik „przeszła strażnika” dla tej rozmowy.
- * Brak znacznika albo błąd odczytu = wiadomość wypada. Ostatnia (bieżąca) właśnie przeszła.
+ * użytkownika do modelu idą tylko te, które mają znacznik „przeszła strażnika” dla tej rozmowy i nie
+ * mają znacznika „odrzucona przez dostawcę”. Brak pierwszego albo błąd odczytu któregokolwiek =
+ * wiadomość wypada. Ostatnia (bieżąca) właśnie przeszła.
  */
 async function historiaDlaModelu(
   licznik: LicznikAtomowy,
@@ -262,7 +286,10 @@ async function historiaDlaModelu(
     messages.map(async (m, i) => {
       if (m.role !== 'user' || i === biezaca) return true;
       try {
-        return (await licznik.odczytaj(await kluczSprawdzonej(rozmowa, m.content))) >= 1;
+        if (!((await licznik.odczytaj(await kluczSprawdzonej(rozmowa, m.content))) >= 1)) {
+          return false;
+        }
+        return (await licznik.odczytaj(await kluczOdrzuconej(rozmowa, m.content))) === 0;
       } catch {
         console.error('[asystent] znacznik wiadomości: nieodczytany');
         return false;
@@ -371,7 +398,16 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
         z.onNarzedzie?.(nazwa);
       },
     });
-    const odpowiedz = straze.strazWyjscia(petla.strumien({ messages, signal: z.signal }));
+    const oznaczOdrzucona = async () => {
+      if (ostatnia?.role !== 'user') return;
+      await licznik
+        .zwieksz(await kluczOdrzuconej(z.rozmowa, ostatnia.content), TTL_ROZMOWY_S)
+        .catch(() => console.error('[asystent] znacznik odrzucenia: niezapisany'));
+    };
+    const odpowiedz = zOznaczeniemOdrzuconej(
+      straze.strazWyjscia(petla.strumien({ messages, signal: z.signal })),
+      oznaczOdrzucona,
+    );
     yield* zKartamiOferty(odpowiedz, () => {
       // Pytanie o realizacje albo artykuły ma swoje karty (albo uczciwy ich brak).
       const inneZrodlo = NARZEDZIA_TRESCI.some((n) => wolane.has(n));
