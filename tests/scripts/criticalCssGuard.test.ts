@@ -219,6 +219,90 @@ describe('czerwono: strona bez krytycznego CSS albo nie do sprawdzenia', () => {
   });
 });
 
+describe('kryterium 1: !important i końcówka .HTML', () => {
+  // Zielone na bazie z natury; czerwienieją po usunięciu `!important` z klucza deklaracji.
+  it('kryterium 1: reguła z !important to inna reguła niż bez niego', () => {
+    write('o-nas/index.html', styled(`${COPY}.r0{order:0!important}`));
+    expectGreen();
+  });
+
+  it('kryterium 1: dwie kopie reguły z !important z arkusza to powtórka', () => {
+    write('assets/i.css', `.i{top:0!important}${SHEET}`);
+    write('o-nas/index.html', styled(`.i{top:0!important}${COPY}`, '.i{top:0 !important}'));
+    expectRepeated();
+  });
+
+  // Czerwienieją, gdy htmlFiles przestaje sprowadzać nazwę do małych liter.
+  it('kryterium 1: strona .HTML z dwiema kopiami jest czerwona', () => {
+    write('o-nas/index.HTML', styled(COPY, COPY));
+    const { rc, out } = run();
+    expect(out).toContain('❌ o-nas/index.HTML: powtórzony krytyczny CSS: 23 reguł, do 2 kopii');
+    expect(out).toContain('1 z 2 stron z błędem');
+    expect(rc).toBe(1);
+  });
+
+  it('kryterium 1: strona .HTML z jedną kopią jest liczona i zielona', () => {
+    write('o-nas/index.HTML', styled(COPY));
+    expectGreen();
+  });
+});
+
+describe('kryterium 2: powtórka zawinięta w @media all albo @layer', () => {
+  // Obie kopie całe: 23 powtórzone jednostki, po 2 kopie.
+  const expectDoubled = () => {
+    const { rc, out } = run();
+    expect(out).toContain('❌ o-nas/index.html: powtórzony krytyczny CSS: 23 reguł, do 2 kopii');
+    expect(out).toContain('1 z 2 stron z błędem');
+    expect(out).not.toContain('❌ index.html');
+    expect(rc).toBe(1);
+  };
+
+  it.each([
+    ['@media all', `@media all{${COPY}}`],
+    ['@layer x', `@layer x{${COPY}}`],
+    ['anonimowy @layer', `@layer{${COPY}}`],
+    ['@layer w @media all', `@media all{@layer x{${COPY}}}`],
+    ['@media all w @layer', `@layer x{@media all{${COPY}}}`],
+    ['@MEDIA ALL wielkimi literami', `@MEDIA ALL{${COPY}}`],
+  ])('kryterium 2: druga kopia w %s', (_name, wrapped) => {
+    write('o-nas/index.html', styled(COPY, wrapped));
+    expectDoubled();
+  });
+
+  it.each([
+    ['bez warstwy', COPY],
+    ['w innej warstwie', `@layer other{${COPY}}`],
+    ['w anonimowej warstwie', `@layer{${COPY}}`],
+  ])('kryterium 2: arkusz w @layer, druga kopia %s', (_name, second) => {
+    write('assets/i.css', `@layer base{${SHEET}}`);
+    write('index.html', styled(`@layer base{${COPY}}`));
+    write('o-nas/index.html', styled(`@layer base{${COPY}}`, second));
+    expectDoubled();
+  });
+
+  it('kryterium 2: jedna kopia w @layer jak w arkuszu jest zielona', () => {
+    write('assets/i.css', `@layer base{${SHEET}}`);
+    write('index.html', styled(`@layer base{${COPY}}`));
+    write('o-nas/index.html', styled(`@layer base{${COPY}}`));
+    expectGreen();
+  });
+
+  it('kryterium 2: ta sama reguła w dwóch warstwach arkusza i wierna kopia są zielone', () => {
+    write('assets/i.css', `@layer a{${SHEET}}@layer b{${HEAD}}`);
+    write('index.html', styled(`@layer a{${COPY}}@layer b{${HEAD}}`));
+    write('o-nas/index.html', styled(`@layer a{${COPY}}@layer b{${HEAD}}`));
+    expectGreen();
+  });
+
+  it.each(['@media print', '@media not all', '@media (min-width:640px)'])(
+    'kryterium 2: %s to nadal inny kontekst',
+    (context) => {
+      write('o-nas/index.html', styled(COPY, `${context}{${HEAD}}`));
+      expectGreen();
+    },
+  );
+});
+
 describe('wpięcie w build', () => {
   it('npm run build woła strażnika po prerenderze, łańcuchem &&', () => {
     const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
