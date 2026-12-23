@@ -6,12 +6,22 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import CalculatorResult from './CalculatorResult';
 import { HANDOFF_VERSION, handoffState, type CalculatorHandoff } from './calculatorHandoff';
-import BookingEmbed, { BOOKING_LOAD_TIMEOUT_MS, CALENDAR_PROBE_SRC } from './BookingEmbed';
+import BookingEmbed, {
+  BLOCKED_LOAD_WINDOW_MS,
+  BOOKING_LOAD_TIMEOUT_MS,
+  CALENDAR_PROBE_SRC,
+} from './BookingEmbed';
 
 const probe = vi.fn();
 const reachable = () => probe.mockResolvedValue(undefined);
 const blocked = () => probe.mockRejectedValue(new TypeError('Failed to fetch'));
 const hanging = () => probe.mockReturnValue(new Promise(() => {}));
+/** Sonda, której błąd test wywołuje w wybranej chwili. */
+const later = () => {
+  let fail: (e: Error) => void = () => {};
+  probe.mockReturnValue(new Promise((_r, reject) => (fail = reject)));
+  return () => act(async () => fail(new TypeError('Failed to fetch')));
+};
 
 const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 const callLink = () => screen.queryByRole('link', { name: 'Umów rozmowę' });
@@ -78,12 +88,15 @@ describe('kalendarz włączony i widoczny', () => {
 });
 
 describe('kalendarz się nie ładuje', () => {
-  it('zablokowany przed `load` ramki: przycisk, bez pustej ramki, jedna kolumna', async () => {
-    let fail: (e: Error) => void = () => {};
-    probe.mockReturnValue(new Promise((_r, reject) => (fail = reject)));
+  it.each([
+    ['przed `load` ramki', false],
+    ['po `load` ramki (strona błędu przeglądarki)', true],
+  ])('zablokowany %s: przycisk, bez pustej ramki, jedna kolumna', async (_n, loadFirst) => {
+    const fail = later();
     await show({ handoff: true });
+    if (loadFirst) load();
     expect(callLink()).toBeNull();
-    await act(async () => fail(new TypeError('Failed to fetch')));
+    await fail();
     expect(callLink()).toHaveAttribute('href', '/contact/');
     expect(screen.getByTestId('calc-result').textContent).toContain('przeniesiemy');
     expect(frame()).toBeNull();
@@ -176,18 +189,34 @@ describe('droga zapasowa przy widocznym kalendarzu', () => {
     expect(callLink()).not.toBeNull();
   });
 
-  // MIX-4092 (K3): błąd sondy przed limitem czasu przy załadowanym już kalendarzu.
-  it.each([0, 4000, BOOKING_LOAD_TIMEOUT_MS - 1])(
-    'sonda pada po %i ms (przed limitem), załadowana ramka zostaje, przycisk od razu',
+  it('okno blokady to 1 s', () => {
+    expect(BLOCKED_LOAD_WINDOW_MS).toBe(1000);
+  });
+
+  it.each([0, 50, 999, BLOCKED_LOAD_WINDOW_MS])(
+    'sonda pada %i ms po `load`: ramka znika, przycisk jest',
     async (ms) => {
-      let fail: (e: Error) => void = () => {};
-      probe.mockReturnValue(new Promise((_r, reject) => (fail = reject)));
+      const fail = later();
+      await show();
+      load();
+      await tick(ms);
+      expect(callLink()).toBeNull();
+      await fail();
+      expect(frame()).toBeNull();
+      expect(screen.queryByTestId('calc-booking-block')).toBeNull();
+      expect(callLink()).toHaveAttribute('href', '/contact/');
+    },
+  );
+
+  it.each([BLOCKED_LOAD_WINDOW_MS + 1, 4000, BOOKING_LOAD_TIMEOUT_MS - 1, 10000])(
+    'sonda pada %i ms po `load`: ta sama ramka zostaje, przycisk obok',
+    async (ms) => {
+      const fail = later();
       await show();
       load();
       const loaded = frame();
       await tick(ms);
-      expect(callLink()).toBeNull();
-      await act(async () => fail(new TypeError('Failed to fetch')));
+      await fail();
       expect(frame()).toBe(loaded);
       expect(screen.getByTestId('calc-booking-block')).toBeInTheDocument();
       expect(callLink()).toHaveAttribute('href', '/contact/');
@@ -196,6 +225,45 @@ describe('droga zapasowa przy widocznym kalendarzu', () => {
       expect(callLink()).not.toBeNull();
     },
   );
+
+  it('okno liczy się od `load`, nie od pokazania wyniku', async () => {
+    const fail = later();
+    await show();
+    await tick(4000);
+    load();
+    await tick(50);
+    await fail();
+    expect(frame()).toBeNull();
+    expect(callLink()).not.toBeNull();
+  });
+
+  it('kolejny `load` (nawigacja w kalendarzu) nie otwiera okna od nowa', async () => {
+    const fail = later();
+    await show();
+    load();
+    const loaded = frame();
+    await tick(3000);
+    load();
+    await tick(50);
+    await fail();
+    expect(frame()).toBe(loaded);
+    load();
+    await tick();
+    expect(frame()).toBe(loaded);
+    expect(callLink()).not.toBeNull();
+  });
+
+  it('`load` po błędzie sondy, zanim ramka zniknęła: też `failed`', async () => {
+    const fail = later();
+    const status = vi.fn();
+    render(<BookingEmbed onStatus={status} />);
+    await fail();
+    expect(status).toHaveBeenLastCalledWith('failed');
+    await tick(BLOCKED_LOAD_WINDOW_MS * 3);
+    load();
+    await tick();
+    expect(status).toHaveBeenLastCalledWith('failed');
+  });
 
   it('sonda padła przed `load`: ramka znika i spóźniony `load` jej nie wraca', async () => {
     blocked();
@@ -215,6 +283,7 @@ describe('droga zapasowa przy widocznym kalendarzu', () => {
     const layout = () =>
       Array.from(box.children, (el) => [el, el.getAttribute('class'), el.hasAttribute('hidden')]);
     const before = layout();
+    const boxClass = box.getAttribute('class');
     expect(before).toHaveLength(2);
     const slot = box.children[0] as HTMLAnchorElement;
     expect(slot.textContent).toBe('Umów rozmowę');
@@ -225,6 +294,7 @@ describe('droga zapasowa przy widocznym kalendarzu', () => {
     expect(callLink()).toBe(slot);
     expect(slot.getAttribute('style') ?? '').toBe('');
     expect(layout()).toEqual(before);
+    expect(box.getAttribute('class')).toBe(boxClass);
   });
 
   // MIX-4092 (K4, mutant V8): ukryty odnośnik zapasowy zostaje w układzie.

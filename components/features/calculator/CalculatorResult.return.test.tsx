@@ -142,6 +142,27 @@ describe('MIX-4092 powrót ze strony kontaktu', () => {
     expect(price()).toBe(shown);
   });
 
+  it('Wstecz odtwarza też telefon', async () => {
+    start();
+    await screen.findByText('Jaki jest cel projektu?');
+    fireEvent.click(screen.getByRole('radio', { name: 'Portal' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dalej' }));
+    fireEvent.change(await screen.findByLabelText('Twój e-mail'), {
+      target: { value: 'jan@firma.pl' },
+    });
+    fireEvent.change(screen.getByLabelText('Telefon (opcjonalnie)'), {
+      target: { value: '600 700 800' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: SEND }));
+    await screen.findByTestId('calc-result');
+    await toContact();
+    await back();
+    fireEvent.click(screen.getByRole('button', { name: 'Policz jeszcze raz' }));
+    await screen.findByRole('radio', { name: 'Portal' });
+    fireEvent.click(screen.getByRole('button', { name: 'Dalej' }));
+    expect(await screen.findByLabelText('Telefon (opcjonalnie)')).toHaveValue('600 700 800');
+  });
+
   it('kalendarz włączony: droga zapasowa pod kalendarzem i powrót do wyniku z kalendarzem', async () => {
     vi.stubEnv('VITE_MM_BOOKING_EMBED', '1');
     start();
