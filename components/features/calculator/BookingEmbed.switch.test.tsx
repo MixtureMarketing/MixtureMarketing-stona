@@ -80,6 +80,11 @@ const flags = (booking: string | undefined, lead: string | undefined) => {
 };
 
 beforeEach(() => {
+  // MIX-3996: sonda kalendarza bez sieci.
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.resolve()),
+  );
   for (const f of [
     'VITE_MM_CONFIG_LINK',
     'VITE_MM_CONFIG_PREVIEW',
@@ -205,6 +210,32 @@ describe('K1/K2 włączony: harmonogram dopiero po kliknięciu i zapisie leada',
       submitPublicQuote.mockClear();
       unmount();
     }
+  });
+});
+
+describe('MIX-3996 włączony: jedna droga do rozmowy', () => {
+  it('kalendarz widoczny = bez przycisku „Umów rozmowę”', async () => {
+    flags('1', '1');
+    await toContact();
+    fireEvent.click(screen.getByRole('button', { name: BTN }));
+    fireEvent.load(await screen.findByTitle('Wolne terminy rozmowy (Kalendarz Google)'));
+    await act(async () => {});
+    expect(screen.queryByRole('link', { name: 'Umów rozmowę' })).toBeNull();
+    expect(screen.getByTestId('booking-embed')).toBeInTheDocument();
+  });
+
+  it('kalendarz zablokowany = przycisk zamiast ramki', async () => {
+    flags('1', '1');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
+    );
+    await toContact();
+    fireEvent.click(screen.getByRole('button', { name: BTN }));
+    const link = await screen.findByRole('link', { name: 'Umów rozmowę' });
+    expect(link).toHaveAttribute('href', '/contact/');
+    expect(document.querySelector('iframe')).toBeNull();
+    expect(screen.queryByTestId('booking-embed')).toBeNull();
   });
 });
 

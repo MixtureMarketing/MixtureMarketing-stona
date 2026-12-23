@@ -63,6 +63,11 @@ async function reachResult() {
 }
 
 beforeEach(() => {
+  // MIX-3996: sonda kalendarza bez sieci.
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.resolve()),
+  );
   for (const f of ['VITE_MM_CONFIG_LINK', 'VITE_MM_CONFIG_PREVIEW', 'VITE_MM_LIVE_PRICE_BAR'])
     vi.stubEnv(f, '');
   vi.stubEnv('VITE_MM_LEAD_CONFIG', '1');

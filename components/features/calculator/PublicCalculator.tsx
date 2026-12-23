@@ -152,7 +152,9 @@ const PublicCalculator: React.FC = () => {
           onReset={c.reset}
           timeline={isNewClientTimelineEnabled() ? <NewClientTimeline /> : null}
           // MIX-1814 (Z9): ramka harmonogramu dopiero na ekranie wyniku (po zapisie leada).
-          booking={isBookingEmbedEnabled() ? <BookingEmbed /> : null}
+          booking={
+            isBookingEmbedEnabled() ? (onStatus) => <BookingEmbed onStatus={onStatus} /> : null
+          }
           handoff={handoff}
         />
       )}

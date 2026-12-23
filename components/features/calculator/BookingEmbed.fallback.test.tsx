@@ -1,0 +1,134 @@
+// MIX-3996: po wysłaniu wyceny jedna droga do rozmowy. Kalendarz widoczny = bez przycisku
+// „Umów rozmowę”; wyłączony, zablokowany albo za wolny = przycisk.
+import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import CalculatorResult from './CalculatorResult';
+import { HANDOFF_VERSION, type CalculatorHandoff } from './calculatorHandoff';
+import BookingEmbed, { BOOKING_LOAD_TIMEOUT_MS, CALENDAR_PROBE_SRC } from './BookingEmbed';
+
+const probe = vi.fn();
+const reachable = () => probe.mockResolvedValue(undefined);
+const blocked = () => probe.mockRejectedValue(new TypeError('Failed to fetch'));
+const hanging = () => probe.mockReturnValue(new Promise(() => {}));
+
+const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+const callLink = () => screen.queryByRole('link', { name: 'Umów rozmowę' });
+const frame = () => document.querySelector('iframe');
+const load = () => fireEvent.load(frame()!);
+const HANDOFF: CalculatorHandoff = { v: HANDOFF_VERSION, email: 'jan@firma.pl', text: 'opis' };
+
+async function show({ on = true, timeline = false, handoff = false } = {}) {
+  render(
+    <MemoryRouter>
+      <CalculatorResult
+        priceRange={{ min: 1000, max: 2000 }}
+        onReset={() => {}}
+        booking={on ? (onStatus) => <BookingEmbed onStatus={onStatus} /> : null}
+        timeline={timeline ? <div data-testid="timeline" /> : null}
+        handoff={handoff ? HANDOFF : null}
+      />
+    </MemoryRouter>,
+  );
+  await tick();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  probe.mockReset();
+  reachable();
+  vi.stubGlobal('fetch', probe);
+});
+afterEach(() => vi.useRealTimers());
+
+describe('MIX-3996 przełącznik wyłączony', () => {
+  it('przycisk widoczny od razu, bez ramki i bez sondy', async () => {
+    await show({ on: false, handoff: true });
+    expect(callLink()).toHaveAttribute('href', '/contact/');
+    expect(screen.getByTestId('calc-result').textContent).toContain('przeniesiemy');
+    expect(frame()).toBeNull();
+    expect(probe).not.toHaveBeenCalled();
+  });
+});
+
+describe('MIX-3996 kalendarz włączony i widoczny', () => {
+  it('bez przycisku w trakcie ładowania, po załadowaniu i długo po limicie', async () => {
+    await show({ handoff: true });
+    expect(frame()).not.toBeNull();
+    expect(callLink()).toBeNull();
+    load();
+    await tick(BOOKING_LOAD_TIMEOUT_MS * 3);
+    expect(callLink()).toBeNull();
+    expect(screen.getByTestId('calc-result').textContent).not.toContain('przeniesiemy');
+    expect(screen.getByTestId('booking-embed')).toBeInTheDocument();
+  });
+
+  it('sonda: no-cors, bez ciasteczek i bez adresu strony, na domenę kalendarza', async () => {
+    await show();
+    expect(probe.mock.calls).toEqual([
+      [
+        CALENDAR_PROBE_SRC,
+        { mode: 'no-cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' },
+      ],
+    ]);
+    expect(new URL(CALENDAR_PROBE_SRC).host).toBe('calendar.google.com');
+  });
+});
+
+describe('MIX-3996 kalendarz się nie ładuje', () => {
+  it.each([
+    ['przed `load` ramki', false],
+    ['po `load` ramki (strona błędu przeglądarki)', true],
+  ])('zablokowany %s: przycisk, bez pustej ramki, jedna kolumna', async (_n, loadFirst) => {
+    let fail: (e: Error) => void = () => {};
+    probe.mockReturnValue(new Promise((_r, reject) => (fail = reject)));
+    await show({ handoff: true });
+    if (loadFirst) load();
+    expect(callLink()).toBeNull();
+    await act(async () => fail(new TypeError('Failed to fetch')));
+    expect(callLink()).toHaveAttribute('href', '/contact/');
+    expect(screen.getByTestId('calc-result').textContent).toContain('przeniesiemy');
+    expect(frame()).toBeNull();
+    expect(screen.queryByTestId('calc-booking-block')).toBeNull();
+    expect(screen.getByTestId('calc-result').getAttribute('class')).toBeNull();
+  });
+
+  it('zablokowany przy włączonej osi czasu: oś zostaje, przycisk jest', async () => {
+    blocked();
+    await show({ timeline: true });
+    expect(callLink()).not.toBeNull();
+    expect(screen.queryByTestId('calc-booking-block')).toBeNull();
+    expect(screen.getByTestId('timeline')).toBeInTheDocument();
+    expect(screen.getByTestId('calc-result').children).toHaveLength(2);
+  });
+
+  it.each([
+    ['ramka bez `load`', reachable, false],
+    ['sonda bez odpowiedzi', hanging, true],
+    ['nic nie odpowiada', hanging, false],
+  ])('limit czasu (%s): przycisk dokładnie po limicie, ramka zostaje', async (_n, net, loads) => {
+    net();
+    await show();
+    if (loads) load();
+    await tick(BOOKING_LOAD_TIMEOUT_MS - 1);
+    expect(callLink()).toBeNull();
+    await tick(1);
+    expect(callLink()).toHaveAttribute('href', '/contact/');
+    expect(frame()).not.toBeNull();
+  });
+
+  it('kalendarz dojechał po limicie: przycisk znika', async () => {
+    await show();
+    await tick(BOOKING_LOAD_TIMEOUT_MS);
+    expect(callLink()).not.toBeNull();
+    load();
+    await tick();
+    expect(callLink()).toBeNull();
+    expect(frame()).not.toBeNull();
+  });
+
+  it('limit czasu to 6 s', () => {
+    expect(BOOKING_LOAD_TIMEOUT_MS).toBe(6000);
+  });
+});

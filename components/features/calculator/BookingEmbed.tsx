@@ -2,31 +2,76 @@
 // po formularzu kontaktu (`CALENDAR_IFRAME_SRC`). Komponent montuje się dopiero na ekranie wyniku po
 // udanym „Wyślij i umów rozmowę” (lead już zapisany), więc przed kliknięciem strona nie wysyła
 // żadnego żądania do calendar.google.com.
-import React from 'react';
+// MIX-3996: komponent zgłasza stan ładowania, żeby wynik pokazał przycisk „Umów rozmowę” tylko, gdy
+// kalendarza nie ma. Samo `load` ramki nie wystarcza (przeglądarka wysyła je też dla strony błędu
+// po zablokowaniu), a `error` ramki nie istnieje, więc obok idzie sonda `no-cors` do tej samej
+// domeny. Sonda nie może celować w adres ramki: ma on Cross-Origin-Resource-Policy: same-site.
+import React, { useEffect, useState } from 'react';
 import { CALENDAR_IFRAME_SRC } from '../contact/contactConfig';
 
-const BookingEmbed: React.FC = () => (
-  <section
-    aria-labelledby="booking-embed-title"
-    data-testid="booking-embed"
-    className="mt-8 text-left"
-  >
-    <h3 id="booking-embed-title" className="text-xl font-bold text-dark text-center">
-      Wybierz termin rozmowy
-    </h3>
-    <p className="mt-2 mb-4 text-sm text-gray-700 text-center">
-      Twoja konfiguracja jest już u nas. Kliknij wolny termin, a rozmowę dopiszemy do kalendarza.
-    </p>
-    <div className="w-full h-[600px] md:h-[640px] overflow-hidden rounded-2xl border border-gray-100 bg-white">
-      <iframe
-        src={CALENDAR_IFRAME_SRC}
-        title="Wolne terminy rozmowy (Kalendarz Google)"
-        width="100%"
-        height="100%"
-        style={{ border: 0 }}
-      />
-    </div>
-  </section>
-);
+/** Po tym czasie bez załadowanego kalendarza wynik pokazuje przycisk (ramka ładuje się dalej). */
+export const BOOKING_LOAD_TIMEOUT_MS = 6000;
+export const CALENDAR_PROBE_SRC = 'https://calendar.google.com/generate_204';
+
+/** `slow` = jeszcze się ładuje po limicie czasu; `failed` = domena kalendarza nieosiągalna. */
+export type BookingStatus = 'loading' | 'ready' | 'slow' | 'failed';
+
+interface BookingEmbedProps {
+  onStatus?: (status: BookingStatus) => void;
+}
+
+const BookingEmbed: React.FC<BookingEmbedProps> = ({ onStatus }) => {
+  const [loaded, setLoaded] = useState(false);
+  const [reachable, setReachable] = useState<boolean | null>(null);
+  const [late, setLate] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setLate(true), BOOKING_LOAD_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    fetch(CALENDAR_PROBE_SRC, {
+      mode: 'no-cors',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      cache: 'no-store',
+    }).then(
+      () => setReachable(true),
+      () => setReachable(false),
+    );
+  }, []);
+
+  let status: BookingStatus = late ? 'slow' : 'loading';
+  if (loaded && reachable) status = 'ready';
+  if (reachable === false) status = 'failed';
+  useEffect(() => {
+    onStatus?.(status);
+  }, [onStatus, status]);
+
+  return (
+    <section
+      aria-labelledby="booking-embed-title"
+      data-testid="booking-embed"
+      className="mt-8 text-left"
+    >
+      <h3 id="booking-embed-title" className="text-xl font-bold text-dark text-center">
+        Wybierz termin rozmowy
+      </h3>
+      <p className="mt-2 mb-4 text-sm text-gray-700 text-center">
+        Twoja konfiguracja jest już u nas. Kliknij wolny termin, a rozmowę dopiszemy do kalendarza.
+      </p>
+      <div className="w-full h-[600px] md:h-[640px] overflow-hidden rounded-2xl border border-gray-100 bg-white">
+        <iframe
+          src={CALENDAR_IFRAME_SRC}
+          title="Wolne terminy rozmowy (Kalendarz Google)"
+          width="100%"
+          height="100%"
+          style={{ border: 0 }}
+          onLoad={() => setLoaded(true)}
+        />
+      </div>
+    </section>
+  );
+};
 
 export default BookingEmbed;

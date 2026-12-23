@@ -4,7 +4,7 @@
 // harmonogram i oś czasu), poniżej lg jedna pod drugą. Widełki tym samym zapisem co pasek ceny,
 // „Umów rozmowę” niesie konfigurację do /contact/ (stan historii, gdy jest handoff), fokus na
 // nagłówku wyniku po pokazaniu ekranu (klawiatura, czytnik ekranu).
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import type { PriceRange } from '../../../services/calculatorService';
@@ -12,6 +12,7 @@ import { CALC_SHELL, CALC_UI } from './calcUi';
 import { handoffState, type CalculatorHandoff } from './calculatorHandoff';
 import { useHideCookieOver } from './useHideCookieOver';
 import { BookingBlock } from './CalculatorParts';
+import type { BookingStatus } from './BookingEmbed';
 
 const pln = (n: number) => new Intl.NumberFormat('pl-PL').format(Math.round(n));
 
@@ -20,8 +21,11 @@ interface CalculatorResultProps {
   onReset: () => void;
   /** Oś czasu nowego klienta (MIX-1816); brak = ekran bez osi. */
   timeline?: React.ReactNode;
-  /** MIX-1814 (Z9): harmonogram rozmów pod wynikiem; brak = ekran bez harmonogramu. */
-  booking?: React.ReactNode;
+  /**
+   * MIX-1814 (Z9): harmonogram rozmów pod wynikiem; brak = ekran bez harmonogramu.
+   * MIX-3996: dostaje zgłaszanie stanu ładowania, od którego zależy przycisk „Umów rozmowę”.
+   */
+  booking?: ((onStatus: (status: BookingStatus) => void) => React.ReactNode) | null;
   /**
    * MIX-1815 (VITE_MM_RESULT_CONTACT): konfiguracja dla /contact/. Podana = „Umów rozmowę” niesie
    * ją w stanie historii i ekran mówi, że odpowiedzi przejdą do formularza; brak = zwykły link.
@@ -44,7 +48,13 @@ const CalculatorResult: React.FC<CalculatorResultProps> = ({
     headRef.current?.focus();
   }, []);
 
-  const side = booking || timeline;
+  // MIX-3996: jedna droga do rozmowy. Kalendarz (ładuje się albo jest) = bez przycisku; wyłączony,
+  // nieosiągalny albo spóźniony = przycisk. Nieosiągalny znika w całości (bez pustej ramki).
+  const [bookingStatus, setBookingStatus] = useState<BookingStatus>('loading');
+  const calendar = booking && bookingStatus !== 'failed' ? booking(setBookingStatus) : null;
+  const showCall = !calendar || bookingStatus === 'slow';
+
+  const side = calendar || timeline;
   return (
     <div
       data-testid="calc-result"
@@ -73,19 +83,21 @@ const CalculatorResult: React.FC<CalculatorResultProps> = ({
             data-testid="calc-result-actions"
             className="flex flex-col justify-center gap-3 sm:flex-row"
           >
-            <Link
-              to="/contact/"
-              state={handoff ? handoffState(handoff) : undefined}
-              className={CALC_UI.btnPrimary}
-            >
-              Umów rozmowę
-              <ArrowRight size={18} aria-hidden="true" />
-            </Link>
+            {showCall && (
+              <Link
+                to="/contact/"
+                state={handoff ? handoffState(handoff) : undefined}
+                className={CALC_UI.btnPrimary}
+              >
+                Umów rozmowę
+                <ArrowRight size={18} aria-hidden="true" />
+              </Link>
+            )}
             <button type="button" onClick={onReset} className={CALC_UI.btnSecondary}>
               Policz jeszcze raz
             </button>
           </div>
-          {handoff && (
+          {showCall && handoff && (
             <p className="mx-auto max-w-md text-sm text-gray-700">
               Twoje odpowiedzi i widełki przeniesiemy do formularza kontaktu.
             </p>
@@ -94,7 +106,7 @@ const CalculatorResult: React.FC<CalculatorResultProps> = ({
       </div>
       {side && (
         <div className={`space-y-6 ${CALC_SHELL}`}>
-          {booking && <BookingBlock>{booking}</BookingBlock>}
+          {calendar && <BookingBlock>{calendar}</BookingBlock>}
           {timeline}
         </div>
       )}
