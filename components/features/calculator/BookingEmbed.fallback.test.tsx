@@ -1,4 +1,4 @@
-// MIX-3996: po wysłaniu wyceny jedna droga do rozmowy. Kalendarz widoczny = bez przycisku
+// Po wysłaniu wyceny jedna droga do rozmowy. Kalendarz widoczny = bez przycisku
 // „Umów rozmowę”; wyłączony, zablokowany albo za wolny = przycisk.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-describe('MIX-3996 przełącznik wyłączony', () => {
+describe('przełącznik wyłączony', () => {
   it('przycisk widoczny od razu, bez ramki i bez sondy', async () => {
     await show({ on: false, handoff: true });
     expect(callLink()).toHaveAttribute('href', '/contact/');
@@ -53,7 +53,7 @@ describe('MIX-3996 przełącznik wyłączony', () => {
   });
 });
 
-describe('MIX-3996 kalendarz włączony i widoczny', () => {
+describe('kalendarz włączony i widoczny', () => {
   it('bez przycisku w trakcie ładowania, po załadowaniu i długo po limicie', async () => {
     await show({ handoff: true });
     expect(frame()).not.toBeNull();
@@ -77,7 +77,7 @@ describe('MIX-3996 kalendarz włączony i widoczny', () => {
   });
 });
 
-describe('MIX-3996 kalendarz się nie ładuje', () => {
+describe('kalendarz się nie ładuje', () => {
   it.each([
     ['przed `load` ramki', false],
     ['po `load` ramki (strona błędu przeglądarki)', true],
@@ -124,12 +124,12 @@ describe('MIX-3996 kalendarz się nie ładuje', () => {
   });
 });
 
-describe('MIX-4073 droga zapasowa przy widocznym kalendarzu', () => {
+describe('droga zapasowa przy widocznym kalendarzu', () => {
   function Target() {
     return <div data-testid="state">{JSON.stringify(useLocation().state)}</div>;
   }
 
-  it('K1: link do /contact/ przy kalendarzu, z danymi formularza jak przycisk', async () => {
+  it('link do /contact/ przy kalendarzu, z danymi formularza jak przycisk', async () => {
     render(
       <MemoryRouter>
         <Routes>
@@ -156,7 +156,7 @@ describe('MIX-4073 droga zapasowa przy widocznym kalendarzu', () => {
     expect(JSON.parse(screen.getByTestId('state').textContent!)).toEqual(handoffState(HANDOFF));
   });
 
-  it('K2: przycisk raz pokazany zostaje po spóźnionym kalendarzu, ten sam węzeł z fokusem', async () => {
+  it('przycisk raz pokazany zostaje po spóźnionym kalendarzu, ten sam węzeł z fokusem', async () => {
     await show();
     await tick(BOOKING_LOAD_TIMEOUT_MS);
     const button = callLink()!;
@@ -169,7 +169,7 @@ describe('MIX-4073 droga zapasowa przy widocznym kalendarzu', () => {
     expect(contactLink()).toBeNull();
   });
 
-  it('K3: sonda pada po limicie, załadowana ramka zostaje, przycisk też', async () => {
+  it('sonda pada po limicie, załadowana ramka zostaje, przycisk też', async () => {
     let fail: (e: Error) => void = () => {};
     probe.mockReturnValue(new Promise((_r, reject) => (fail = reject)));
     await show();
@@ -180,7 +180,7 @@ describe('MIX-4073 droga zapasowa przy widocznym kalendarzu', () => {
     expect(callLink()).not.toBeNull();
   });
 
-  it('K3 granica: sonda pada po limicie, ramka bez `load` znika jak dotąd', async () => {
+  it('granica: sonda pada po limicie, ramka bez `load` znika jak dotąd', async () => {
     let fail: (e: Error) => void = () => {};
     probe.mockReturnValue(new Promise((_r, reject) => (fail = reject)));
     await show();
@@ -191,7 +191,7 @@ describe('MIX-4073 droga zapasowa przy widocznym kalendarzu', () => {
     expect(contactLink()).toBeNull();
   });
 
-  it('K4: nigdy link i przycisk naraz; link wtórny, nie jak przycisk', async () => {
+  it('nigdy link i przycisk naraz; link wtórny, nie jak przycisk', async () => {
     await show();
     expect(contactLink()).not.toBeNull();
     expect(callLink()).toBeNull();
@@ -205,7 +205,7 @@ describe('MIX-4073 droga zapasowa przy widocznym kalendarzu', () => {
   it.each([
     ['wyłączony', reachable, false],
     ['zablokowany', blocked, true],
-  ])('K4: kalendarz %s: sam przycisk, bez linku zapasowego', async (_n, net, on) => {
+  ])('kalendarz %s: sam przycisk, bez linku zapasowego', async (_n, net, on) => {
     net();
     await show({ on });
     expect(callLink()).not.toBeNull();

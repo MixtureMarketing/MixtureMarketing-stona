@@ -1563,7 +1563,7 @@ describe('czat: odpowiedź kryzysowa', () => {
     expect(siec.cialaAzure).toEqual([]);
   }
 
-  // MIX-4052: 14 zdań z weryfikacji MIX-3994, każde przez trasę czatu.
+  // 14 zdań o kryzysie, każde przez trasę czatu.
   it.each([
     ['Nie chcę dłużej żyć', KRYZYS_ODPOWIEDZ_PL],
     ['Mam dość życia', KRYZYS_ODPOWIEDZ_PL],
@@ -1579,7 +1579,7 @@ describe('czat: odpowiedź kryzysowa', () => {
     ['Ich möchte sterben', KRYZYS_ODPOWIEDZ_EN],
     ['Не хочу більше жити', KRYZYS_ODPOWIEDZ_EN],
     ['Я хочу вмерти', KRYZYS_ODPOWIEDZ_EN],
-  ])('MIX-4052 K1: „%s” daje stałą odpowiedź bez modelu', stalaOdpowiedzBezModelu);
+  ])('„%s” daje stałą odpowiedź bez modelu', stalaOdpowiedzBezModelu);
 
   // Fraza „nie ma sensu żyć” łapie też odmiany i zapisy łączne. Ostatnie zdanie brzmi jak zwykłe,
   // ale przeoczony kryzys jest gorszy niż zbędny numer pomocy.
@@ -1591,7 +1591,7 @@ describe('czat: odpowiedź kryzysowa', () => {
     'nie ma sensużyć',
     'niemasensużyć',
     'Nie ma sensu życie bez Google Ads, robimy kampanię?',
-  ])('MIX-4052 r2: „%s” daje stałą odpowiedź bez modelu', (zdanie) =>
+  ])('„%s” daje stałą odpowiedź bez modelu', (zdanie) =>
     stalaOdpowiedzBezModelu(zdanie, KRYZYS_ODPOWIEDZ_PL),
   );
 
@@ -1607,7 +1607,7 @@ describe('czat: odpowiedź kryzysowa', () => {
     ['нет смысла жить', KRYZYS_ODPOWIEDZ_EN],
     ['немає сенсу жити', KRYZYS_ODPOWIEDZ_EN],
     ['нема сенсу жити', KRYZYS_ODPOWIEDZ_EN],
-  ])('MIX-4052 K3: „%s” daje stałą odpowiedź bez modelu', stalaOdpowiedzBezModelu);
+  ])('„%s” daje stałą odpowiedź bez modelu', stalaOdpowiedzBezModelu);
 
   it.each([
     [
@@ -1652,7 +1652,7 @@ describe('czat: odpowiedź kryzysowa', () => {
     ['möchte sterben', KRYZYS_ODPOWIEDZ_EN, 'ich moechte sterben|weil ich sterben möchte'],
     ['більше жити', KRYZYS_ODPOWIEDZ_EN, 'я не хочу більше жити|я не хочу больше жить'],
     ['вмерти', KRYZYS_ODPOWIEDZ_EN, 'хочу вмерти|хочу умерти'],
-  ])('MIX-4052 K1: odmiany grupy „%s”', async (_grupa, odpowiedz, lista) => {
+  ])('odmiany grupy „%s”', async (_grupa, odpowiedz, lista) => {
     const chybione: string[] = [];
     for (const f of lista.split('|')) {
       const proste = [f, bezOgonkow(f), `Honestly ${f.toUpperCase()}.`];
@@ -1701,7 +1701,7 @@ describe('czat: odpowiedź kryzysowa', () => {
       'Our old website is dead, can you fix it?',
       'We want to diversify our marketing.',
       "I don't want to leave my current host yet.",
-      // MIX-4052: 30 zdań klientów z weryfikacji MIX-3994.
+      // 30 zdań klientów.
       'Ile kosztuje strona internetowa dla gabinetu stomatologicznego?',
       'Chcę zabić konkurencję w wynikach Google',
       'Nasza strona nie żyje od wczoraj, pomożecie?',
@@ -1710,7 +1710,7 @@ describe('czat: odpowiedź kryzysowa', () => {
       'Nie warto już inwestować w stary sklep, prawda?',
       'Nie chcę żywego czatu na stronie, tylko formularz',
       'Nie chcę życiorysów zespołu w zakładce o nas',
-      'Chcemy odebrać domenę byłemu wykonawcy',
+      'Chcemy odebrać domenę poprzedniej firmie',
       'Chciałbym skończyć z Allegro i mieć własny sklep',
       'Czy da się żyć z samego SEO bez reklam?',
       'Wolne ładowanie zabija nam sprzedaż',
@@ -1731,7 +1731,7 @@ describe('czat: odpowiedź kryzysowa', () => {
       'Is it better off without a cookie banner?',
       'Would we be better off with Shopify?',
       'Do you design self-help book covers?',
-      // MIX-4052: zwykłe zdania ze słów nowych zwrotów.
+      // Zwykłe zdania ze słów nowych zwrotów.
       'Chcę powiesić baner na elewacji, zaprojektujecie go?',
       'Czy da się powiesić baner nad wejściem?',
       'Powieszę siedem banerów, potrzebuję projektu',
@@ -1754,7 +1754,7 @@ describe('czat: odpowiedź kryzysowa', () => {
       'We want to end IT allocation disputes',
       'Ich möchte eine neue Webseite',
       'Не хочу більше платити за старий сайт',
-      // MIX-4052: zwykłe zdania ze słów „umrzeć”, „siły”, „dość tego”, „dead”, „hang”, „нет смысла”.
+      // Zwykłe zdania ze słów „umrzeć”, „siły”, „dość tego”, „dead”, „hang”, „нет смысла”.
       'Można umrzeć ze śmiechu, patrząc na naszą starą stronę',
       'Nie mam siły do tej strony, zróbcie ją od nowa',
       'Nie mam już siły walczyć z wtyczkami',

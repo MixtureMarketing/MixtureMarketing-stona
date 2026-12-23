@@ -1,4 +1,4 @@
-// MIX-3549: testy dopisane do gotowego strażnika szkiców (treść i ścieżka naraz, outDir wtyczki,
+// Testy dopisane do gotowego strażnika szkiców (treść i ścieżka naraz, outDir wtyczki,
 // formy ataku na ścieżkę, dowiązania). Znaki niewidoczne i nietypowe tylko jako ucieczki \uXXXX.
 // Bez dyrektywy środowiska node: tests/setup.ts wymaga `window`, a esbuild nie startuje w jsdom,
 // więc prawdziwy `build()` Vite idzie w osobnym procesie node.
@@ -56,7 +56,7 @@ afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-describe('K1: binarny szkic i tekst z ucieczkami CSS w jednym dist', () => {
+describe('binarny szkic i tekst z ucieczkami CSS w jednym dist', () => {
   const CSS = 'assets/styl.css';
   const obieDrogi = () => {
     zapisz(FOTO);
@@ -67,7 +67,7 @@ describe('K1: binarny szkic i tekst z ucieczkami CSS w jednym dist', () => {
   const straznik = (flaga?: string) =>
     dziecko(['scripts/check-szkice-dist.mjs', `--dist=${dir}`], flaga);
 
-  it('K1: znajdzSzkice zwraca dokładnie dwa wpisy z flagą', () => {
+  it('znajdzSzkice zwraca dokładnie dwa wpisy z flagą', () => {
     obieDrogi();
     expect(znajdzSzkice(dir, {})).toEqual([
       { plik: CSS, flaga: FLAGA },
@@ -76,7 +76,7 @@ describe('K1: binarny szkic i tekst z ucieczkami CSS w jednym dist', () => {
     expect(znajdzSzkice(dir, { [FLAGA]: '1' })).toEqual([]);
   });
 
-  it('K1: check-szkice-dist.mjs = rc 1, obie ścieżki i liczba 2', () => {
+  it('check-szkice-dist.mjs = rc 1, obie ścieżki i liczba 2', () => {
     obieDrogi();
     expect(straznik()).toEqual({
       rc: 1,
@@ -88,7 +88,7 @@ describe('K1: binarny szkic i tekst z ucieczkami CSS w jednym dist', () => {
     });
   });
 
-  it('K1: check-szkice-dist.mjs z przełącznikiem "1" = rc 0', () => {
+  it('check-szkice-dist.mjs z przełącznikiem "1" = rc 0', () => {
     obieDrogi();
     expect(straznik('1')).toEqual({
       rc: 0,
@@ -97,7 +97,7 @@ describe('K1: binarny szkic i tekst z ucieczkami CSS w jednym dist', () => {
     });
   });
 
-  it('K1: usunSzkiceZDist usuwa tylko binarny, tekst CSS nadal jest trafieniem', () => {
+  it('usunSzkiceZDist usuwa tylko binarny, tekst CSS nadal jest trafieniem', () => {
     obieDrogi();
     expect(usunSzkiceZDist(dir, {})).toEqual([FOTO]);
     expect(istnieje(FOTO)).toBe(false);
@@ -107,7 +107,7 @@ describe('K1: binarny szkic i tekst z ucieczkami CSS w jednym dist', () => {
   });
 });
 
-describe('K2: outDir wtyczki szkiceDistPlugin', () => {
+describe('outDir wtyczki szkiceDistPlugin', () => {
   const uruchom = (root: string, outDir: string, env: Record<string, string> = {}) => {
     const w = szkiceDistPlugin(env);
     w.configResolved({ root, build: { outDir } });
@@ -119,7 +119,7 @@ describe('K2: outDir wtyczki szkiceDistPlugin', () => {
     ['zagnieżdżony', () => 'build/out', 'projekt/build/out'],
     ['wychodzący z root', () => '../wyjscie', 'wyjscie'],
     ['bezwzględny', () => path.join(tmp, 'bezwzgledny'), 'bezwzgledny'],
-  ])('K2: outDir %s: szkic znika tylko z outDir', (_opis, outDir, gdzie) => {
+  ])('outDir %s: szkic znika tylko z outDir', (_opis, outDir, gdzie) => {
     const root = path.join(tmp, 'projekt');
     const cel = path.join(tmp, gdzie);
     const publiczny = path.join(root, 'public');
@@ -135,7 +135,7 @@ describe('K2: outDir wtyczki szkiceDistPlugin', () => {
     expect(istnieje(FOTO, staryDist)).toBe(true);
   });
 
-  it('K2: outDir z ai-q-plast we własnej ścieżce: czyste pliki zostają, szkic znika', () => {
+  it('outDir z ai-q-plast we własnej ścieżce: czyste pliki zostają, szkic znika', () => {
     const cel = path.join(tmp, 'ai-q-plast', 'wynik');
     zapisz('index.html', 'ok', cel);
     zapisz('portfolio/inna/x.webp', BAJTY, cel);
@@ -148,13 +148,13 @@ describe('K2: outDir wtyczki szkiceDistPlugin', () => {
     expect(istnieje(FOTO, cel)).toBe(false);
   });
 
-  it('K2: nieistniejący outDir = wyjątek ENOENT, nic nie wypisane', () => {
+  it('nieistniejący outDir = wyjątek ENOENT, nic nie wypisane', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(() => uruchom(tmp, 'nie-ma')).toThrow(expect.objectContaining({ code: 'ENOENT' }));
     expect(log.mock.calls).toEqual([]);
   });
 
-  describe('K2: prawdziwy Vite build', () => {
+  describe('prawdziwy Vite build', () => {
     const SKRYPT = `
       import { build } from 'vite';
       import { szkiceDistPlugin } from './scripts/lib/szkiceDist.mjs';
@@ -174,7 +174,7 @@ describe('K2: outDir wtyczki szkiceDistPlugin', () => {
       return { root, wynik: dziecko(['--input-type=module', '-e', SKRYPT, root], flaga) };
     };
 
-    it('K2: w wyniku nie ma szkicu, public/ nietknięte', () => {
+    it('w wyniku nie ma szkicu, public/ nietknięte', () => {
       const { root, wynik } = zbuduj();
       expect(wynik).toEqual({ rc: 0, stdout: `szkice: usuniety z dist ${FOTO}\n`, stderr: '' });
       expect(istnieje(`wynik/${FOTO}`, root)).toBe(false);
@@ -185,7 +185,7 @@ describe('K2: outDir wtyczki szkiceDistPlugin', () => {
       expect(istnieje('public/portfolio/inna/x.webp', root)).toBe(true);
     }, 30_000);
 
-    it('K2: z przełącznikiem "1" szkic zostaje w wyniku', () => {
+    it('z przełącznikiem "1" szkic zostaje w wyniku', () => {
       const { root, wynik } = zbuduj('1');
       expect(wynik).toEqual({ rc: 0, stdout: '', stderr: '' });
       expect(fs.readFileSync(path.join(root, 'wynik', FOTO))).toEqual(BAJTY);
@@ -194,7 +194,7 @@ describe('K2: outDir wtyczki szkiceDistPlugin', () => {
   });
 });
 
-describe('K2: formy ataku na ścieżkę', () => {
+describe('formy ataku na ścieżkę', () => {
   it.each([
     [
       'cała nazwa katalogu pełnej szerokości',
@@ -212,7 +212,7 @@ describe('K2: formy ataku na ścieżkę', () => {
     ['U+200B w środku słowa', 'portfolio/ai-q-pl\u200Bast/x.webp'],
     ['nazwa rozbita na dwa katalogi', 'portfolio/ai-q/plast/x.webp'],
     ['nazwa tylko w pliku w korzeniu dist', 'ai-q-plast-928.webp'],
-  ])('K2: %s = trafienie i usunięcie', (_opis, rel) => {
+  ])('%s = trafienie i usunięcie', (_opis, rel) => {
     zapisz(rel);
     expect(znajdzSzkice(dir, {})).toEqual([{ plik: rel, flaga: FLAGA }]);
     expect(usunSzkiceZDist(dir, {})).toEqual([rel]);
@@ -220,7 +220,7 @@ describe('K2: formy ataku na ścieżkę', () => {
     expect(fs.readdirSync(dir)).toEqual(['index.html']);
   });
 
-  it('K2: bliźniaki faq-plastik i protoplasta: bez trafienia i bez usunięcia', () => {
+  it('bliźniaki faq-plastik i protoplasta: bez trafienia i bez usunięcia', () => {
     const blizniaki = ['portfolio/faq-plastik/x.webp', 'portfolio/protoplasta/x.webp'];
     for (const rel of [...blizniaki, FOTO]) zapisz(rel);
     expect(znajdzSzkice(dir, {})).toEqual([{ plik: FOTO, flaga: FLAGA }]);
@@ -229,7 +229,7 @@ describe('K2: formy ataku na ścieżkę', () => {
     expect(znajdzSzkice(dir, {})).toEqual([]);
   });
 
-  it('K2: sprzątanie zostawia katalog z czystym plikiem razem z tym plikiem', () => {
+  it('sprzątanie zostawia katalog z czystym plikiem razem z tym plikiem', () => {
     zapisz('portfolio/galeria/ai-q-plast.webp');
     zapisz('portfolio/galeria/czysty.webp');
     expect(usunSzkiceZDist(dir, {})).toEqual(['portfolio/galeria/ai-q-plast.webp']);
@@ -237,7 +237,7 @@ describe('K2: formy ataku na ścieżkę', () => {
   });
 });
 
-describe('K2: dowiązania', () => {
+describe('dowiązania', () => {
   let zew: string;
   const dowiaz = (cel: string, rel: string) => {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
@@ -249,7 +249,7 @@ describe('K2: dowiązania', () => {
     fs.mkdirSync(zew);
   });
 
-  it('K2: dowiązanie o nazwie szkicu do katalogu: plik usunięty, dowiązanie i katalog zostają', () => {
+  it('dowiązanie o nazwie szkicu do katalogu: plik usunięty, dowiązanie i katalog zostają', () => {
     zapisz('t.webp', BAJTY, zew);
     dowiaz(zew, 'portfolio/ai-q-plast');
     const rel = 'portfolio/ai-q-plast/t.webp';
@@ -260,7 +260,7 @@ describe('K2: dowiązania', () => {
     expect(fs.statSync(zew).isDirectory()).toBe(true);
   });
 
-  it('K2: dowiązanie o nazwie szkicu do pliku: usuwane dowiązanie, plik docelowy zostaje', () => {
+  it('dowiązanie o nazwie szkicu do pliku: usuwane dowiązanie, plik docelowy zostaje', () => {
     zapisz('neutralny.webp', BAJTY, zew);
     const rel = 'portfolio/ai-q-plast.webp';
     dowiaz(path.join(zew, 'neutralny.webp'), rel);
@@ -270,7 +270,7 @@ describe('K2: dowiązania', () => {
     expect(fs.readFileSync(path.join(zew, 'neutralny.webp'))).toEqual(BAJTY);
   });
 
-  it('K2: głęboki szkic za dowiązaniem: sprzątanie kończy się na dowiązaniu, bez wyjątku', () => {
+  it('głęboki szkic za dowiązaniem: sprzątanie kończy się na dowiązaniu, bez wyjątku', () => {
     zapisz('a/ai-q-plast/b/t.webp', BAJTY, zew);
     dowiaz(zew, 'portfolio/neutralny');
     const rel = 'portfolio/neutralny/a/ai-q-plast/b/t.webp';
@@ -281,14 +281,14 @@ describe('K2: dowiązania', () => {
   });
 });
 
-describe('K1: outDir wtyczki z samymi plikami szkicu', () => {
+describe('outDir wtyczki z samymi plikami szkicu', () => {
   it.each([
     ['jeden szkic w korzeniu outDir', ['ai-q-plast.webp']],
     [
       'szkice w korzeniu i w podkatalogu',
       ['ai-q-plast.webp', 'portfolio/ai-q-plast/terminal-1856.webp', FOTO],
     ],
-  ])('K1: %s: wszystkie znikają, bez wyjątku, outDir zostaje pusty', (_opis, szkice) => {
+  ])('%s: wszystkie znikają, bez wyjątku, outDir zostaje pusty', (_opis, szkice) => {
     const root = path.join(tmp, 'projekt');
     const cel = path.join(root, 'wynik');
     for (const rel of szkice) zapisz(rel, BAJTY, cel);
@@ -303,12 +303,12 @@ describe('K1: outDir wtyczki z samymi plikami szkicu', () => {
 
 // Zapis dzisiejszego zachowania, nie ochrona: wzorzec nie zna liter cyrylicy podobnych do łacińskich
 // i dopuszcza najwyżej trzy separatory między "q" a "plast".
-describe('K2: litery cyrylicy i cztery separatory w ścieżce', () => {
+describe('litery cyrylicy i cztery separatory w ścieżce', () => {
   it.each([
     ['cztery separatory między q a "plast"', 'portfolio/ai-q----plast/x.webp'],
     ['U+0430 zamiast a w "plast"', 'portfolio/ai-q-plаst/x.webp'],
     ['U+051B zamiast q', 'portfolio/ai-ԛ-plast/x.webp'],
-  ])('K2: ryzyko przyjęte (MIX-2883): %s = brak trafienia, plik zostaje w dist', (_opis, rel) => {
+  ])('ryzyko przyjęte: %s = brak trafienia, plik zostaje w dist', (_opis, rel) => {
     zapisz(rel);
     expect(znajdzSzkice(dir, {})).toEqual([]);
     expect(usunSzkiceZDist(dir, {})).toEqual([]);
