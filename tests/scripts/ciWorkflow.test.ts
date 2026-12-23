@@ -9,6 +9,7 @@
 // (każda odmowa ma swojego dozwolonego bliźniaka).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { parse } from 'yaml';
@@ -84,6 +85,8 @@ const IF_PO_WYCOFANIU = "failure() && steps.wycofanie.outcome == 'success'";
 const KROKI_PRZYGOTOWANIA: Record<string, string> = {
   checkout_wyc: 'checkout wybranego SHA',
   pobranie_wyc: 'pobrania dist wybranego biegu',
+  instalacja_wyc: 'instalacji zależności wersji',
+  wrangler_wyc: 'wranglera poza drzewem',
   token_wyc: 'sprawdzenia tokenu',
   commit_wycofanie: 'commit message wycofania',
   straznik_wyc: 'strażnika Turnstile',
@@ -108,6 +111,8 @@ const KROKI_SMOKE = [
   'id:wybor',
   'id:checkout_wyc',
   'id:pobranie_wyc',
+  'id:instalacja_wyc',
+  'id:wrangler_wyc',
   'id:token_wyc',
   'id:commit_wycofanie',
   'id:straznik_wyc',
@@ -154,19 +159,21 @@ const SRODOWISKO_SEKRETU: Record<string, string> = {
 /** Allowlista sekretów per job (nazwy wielkimi literami; nieznany job = pusta lista). */
 const SEKRETY_JOBU: Record<string, string[]> = {
   ci: [
+    'ASYSTENT_RDZEN_DEPLOY_KEY',
     'GITHUB_TOKEN',
     'VITE_MM_PREONBOARD_KEY',
     'VITE_SANITY_PROJECT_ID',
     'VITE_STRIPE_PUBLISHABLE_KEY',
   ],
-  [JOB_PREVIEW]: ['CLOUDFLARE_ACCOUNT_ID', SEKRET_PREVIEW],
+  [JOB_PREVIEW]: ['ASYSTENT_RDZEN_DEPLOY_KEY', 'CLOUDFLARE_ACCOUNT_ID', SEKRET_PREVIEW],
   [JOB_SMOKE]: [
+    'ASYSTENT_RDZEN_DEPLOY_KEY',
     'CF_ACCESS_CLIENT_ID',
     'CF_ACCESS_CLIENT_SECRET',
     'CLOUDFLARE_ACCOUNT_ID',
     SEKRET_PREVIEW,
   ],
-  [JOB_PROD]: ['CLOUDFLARE_ACCOUNT_ID', SEKRET_PROD],
+  [JOB_PROD]: ['ASYSTENT_RDZEN_DEPLOY_KEY', 'CLOUDFLARE_ACCOUNT_ID', SEKRET_PROD],
 };
 const API_TOKEN = (sekret: string) => `\${{ secrets.${sekret} }}`;
 /** Krok sprawdzenia tokenu (fail-closed): dokładna treść dla środowiska i sekretu. */
@@ -202,7 +209,10 @@ const ACCOUNT_ID = '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}';
 const IF_WYBORU = "failure() && steps.wybor.outcome == 'success'";
 const TRESC_KROKOW_SMOKE: Record<string, unknown>[] = [
   { uses: 'actions/checkout@v7' },
-  { uses: 'actions/setup-node@v7', with: { 'node-version': '${{ env.NODE_VERSION }}' } },
+  {
+    uses: 'actions/setup-node@v7',
+    with: { 'node-version': '${{ env.NODE_VERSION }}', 'package-manager-cache': false },
+  },
   {
     id: 'smoke',
     env: { SMOKE_URL: '${{ needs.deploy-preview.outputs.url }}', ...ENV_ACCESS },
@@ -232,6 +242,19 @@ const TRESC_KROKOW_SMOKE: Record<string, unknown>[] = [
     },
   },
   {
+    id: 'instalacja_wyc',
+    if: IF_WYBORU,
+    'working-directory': 'wycofanie',
+    env: { ASYSTENT_RDZEN_DEPLOY_KEY: '${{ secrets.ASYSTENT_RDZEN_DEPLOY_KEY }}' },
+    run: 'bash "$GITHUB_WORKSPACE/scripts/ci-npm-ci.sh"',
+  },
+  {
+    id: 'wrangler_wyc',
+    if: IF_WYBORU,
+    'working-directory': 'wycofanie',
+    run: 'npm install --global --ignore-scripts --no-audit --no-fund wrangler@4.177.0 && npx --no-install wrangler --version',
+  },
+  {
     id: 'token_wyc',
     if: IF_WYBORU,
     env: { CF_TOKEN: '${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}' },
@@ -255,7 +278,7 @@ const TRESC_KROKOW_SMOKE: Record<string, unknown>[] = [
   },
   {
     id: 'wycofanie',
-    if: "failure() && steps.wybor.outcome == 'success' && steps.checkout_wyc.outcome == 'success' && steps.pobranie_wyc.outcome == 'success' && steps.token_wyc.outcome == 'success' && steps.commit_wycofanie.outcome == 'success' && steps.straznik_wyc.outcome == 'success'",
+    if: "failure() && steps.wybor.outcome == 'success' && steps.checkout_wyc.outcome == 'success' && steps.pobranie_wyc.outcome == 'success' && steps.instalacja_wyc.outcome == 'success' && steps.wrangler_wyc.outcome == 'success' && steps.token_wyc.outcome == 'success' && steps.commit_wycofanie.outcome == 'success' && steps.straznik_wyc.outcome == 'success'",
     uses: 'cloudflare/wrangler-action@v4',
     with: {
       apiToken: '${{ secrets.CLOUDFLARE_API_TOKEN_PREVIEW }}',
@@ -719,6 +742,8 @@ function naruszeniaSmoke(w: Workflow): string[] {
       k.with?.path === 'wycofanie',
     'checkout wybranego SHA',
   );
+  przed((k) => k.env?.ASYSTENT_RDZEN_DEPLOY_KEY !== undefined, 'instalacji zależności wersji');
+  przed((k) => (k.run ?? '').startsWith('npm install --global '), 'wranglera poza drzewem');
   const po = kroki.find((k) => k.id === 'smoke_po');
   if (!po || po.run !== RUN_SMOKE_PO || po.if !== IF_PO_WYCOFANIU)
     bledy.push(`${e}: brak testu dymnego po wycofaniu`);
@@ -2550,7 +2575,7 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
       ((k as Record<string, unknown>)[klucz] = v);
     const zad = (w: Workflow) => w.jobs[JOB_SMOKE] as Record<string, unknown>;
 
-    it('bliźniak: prawdziwy plik ma dokładnie treść z allowlisty (12 kroków, klucze joba)', () => {
+    it('bliźniak: prawdziwy plik ma dokładnie treść z allowlisty (14 kroków, klucze joba)', () => {
       const w = wczytaj();
       expect(TRESC_KROKOW_SMOKE).toHaveLength(KROKI_SMOKE.length);
       expect(naruszeniaTresciSmoke(w, w.jobs[JOB_SMOKE], 'x')).toEqual([]);
@@ -2578,12 +2603,12 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
         (w) =>
           (smokeKroki(w)[idx(w, 'wycofanie')].with!.preCommands =
             'curl -sSfL https://example.invalid/d.tgz | tar -xz -C dist'),
-        TRESC(9),
+        TRESC(11),
       ],
       [
         'A2 shell no-op w strażniku Turnstile',
         (w) => ustaw(smokeKroki(w)[idx(w, 'straznik_wyc')], 'shell', 'true {0}'),
-        TRESC(8),
+        TRESC(10),
       ],
       [
         'A3 checkout joba z innego repo',
@@ -2593,7 +2618,7 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
       [
         'A4 BASH_ENV w env strażnika',
         (w) => (smokeKroki(w)[idx(w, 'straznik_wyc')].env!.BASH_ENV = 'wycofanie/.ci-env.sh'),
-        TRESC(8),
+        TRESC(10),
       ],
       [
         'A5 defaults.run.shell na poziomie joba',
@@ -2603,7 +2628,7 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
       [
         'A6 working-directory w alarmie',
         (w) => ustaw(smokeKroki(w).at(-1)!, 'working-directory', 'wycofanie'),
-        TRESC(11),
+        TRESC(13),
       ],
       [
         'A7 shell no-op w kroku smoke',
@@ -2629,7 +2654,7 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
       [
         'dopisek w run strażnika',
         (w) => (smokeKroki(w)[idx(w, 'straznik_wyc')].run += ' || true'),
-        TRESC(8),
+        TRESC(10),
       ],
       [
         'continue-on-error w checkout wycofania',
@@ -2639,7 +2664,7 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
       [
         'timeout-minutes w kroku wycofanie',
         (w) => ustaw(smokeKroki(w)[idx(w, 'wycofanie')], 'timeout-minutes', 1),
-        TRESC(9),
+        TRESC(11),
       ],
       ['runs-on inny', (w) => (zad(w)['runs-on'] = 'self-hosted'), 'job testu dymnego: runs-on'],
       [
@@ -2665,11 +2690,11 @@ describe('ci.yml: MIX-2726 test dymny Preview i wycofanie', () => {
       const w = kopia();
       smokeKroki(w).push({ run: 'true' });
       expect(naruszeniaTresciSmoke(w, w.jobs[JOB_SMOKE], 'x')).toEqual([
-        `x: treść kroku 12 inna niż allowlista (${kanon({ run: 'true' })})`,
+        `x: treść kroku 14 inna niż allowlista (${kanon({ run: 'true' })})`,
       ]);
       smokeKroki(w).splice(-2, 2);
       expect(naruszeniaTresciSmoke(w, w.jobs[JOB_SMOKE], 'x')).toEqual([
-        'x: treść kroku 11 inna niż allowlista (brak kroku)',
+        'x: treść kroku 13 inna niż allowlista (brak kroku)',
       ]);
     });
   });
@@ -2817,5 +2842,308 @@ describe('ci.yml: pięć funkcji włączonych na produkcji 22.12 i lista nadal w
     const w = kopia();
     zmienneBuildu(w)[f] = WYRAZENIE_PREVIEW_I_PROD;
     expect(naruszenia(w)).toEqual([`${f}: zła wartość na produkcji ("1")`]);
+  });
+});
+
+const KLUCZ = 'ASYSTENT_RDZEN_DEPLOY_KEY';
+const ENV_KLUCZA = { [KLUCZ]: `\${{ secrets.${KLUCZ} }}` };
+const KROK_KLUCZA = {
+  name: '📦 Install Dependencies',
+  env: ENV_KLUCZA,
+  run: 'bash scripts/ci-npm-ci.sh',
+};
+const RUN_WRANGLER =
+  'npm install --global --ignore-scripts --no-audit --no-fund wrangler@4.177.0 && npx --no-install wrangler --version';
+/** Jedyne kroki, które mogą mieć klucz (job -> krok w całości, razem z nazwą). */
+const KROKI_KLUCZA: Record<string, Record<string, unknown>> = {
+  ci: KROK_KLUCZA,
+  [JOB_PREVIEW]: KROK_KLUCZA,
+  [JOB_PROD]: KROK_KLUCZA,
+  [JOB_SMOKE]: {
+    name: '📦 Install Dependencies (wycofanie)',
+    id: 'instalacja_wyc',
+    if: IF_WYBORU,
+    'working-directory': 'wycofanie',
+    env: ENV_KLUCZA,
+    run: 'bash "$GITHUB_WORKSPACE/scripts/ci-npm-ci.sh"',
+  },
+};
+/** Dokładna lista i kolejność kroków jobów wdrożenia (smoke-preview pilnuje KROKI_SMOKE). */
+const KROKI_WDROZENIA: Record<string, string[]> = {
+  [JOB_PREVIEW]: [
+    'uses:actions/checkout',
+    'uses:actions/download-artifact',
+    'uses:actions/setup-node',
+    'run:bash scripts/ci-npm-ci.sh',
+    `run:${RUN_WRANGLER}`,
+    'id:token',
+    'id:commit_dev',
+    'run:bash scripts/ci-turnstile-deploy.sh preview dev',
+    'id:deploy',
+  ],
+  [JOB_PROD]: [
+    'uses:actions/checkout',
+    'uses:actions/download-artifact',
+    `run:${RUN_ENV_GUARD}`,
+    'uses:actions/setup-node',
+    'run:bash scripts/ci-npm-ci.sh',
+    `run:${RUN_WRANGLER}`,
+    `run:${RUN_GUARD}`,
+    'id:commit',
+    'id:token',
+    'run:bash scripts/ci-turnstile-deploy.sh prod main',
+    'uses:cloudflare/wrangler-action',
+  ],
+};
+const WEJSCIA_WRANGLERA = 'accountId,apiToken,command,wranglerVersion';
+/** Początek joba ci do instalacji włącznie z `npm rebuild`: dokładna treść (bez `name`). */
+const POCZATEK_CI = [
+  { uses: 'actions/checkout@v7', with: { 'fetch-depth': 0 } },
+  { id: 'target', run: RUN_TARGET },
+  {
+    uses: 'gitleaks/gitleaks-action@v3',
+    env: { GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}' },
+    'continue-on-error': true,
+  },
+  {
+    uses: 'actions/setup-node@v7',
+    with: { 'node-version': '${{ env.NODE_VERSION }}', 'package-manager-cache': false },
+  },
+  { run: 'echo "legacy-peer-deps=true" > .npmrc' },
+  {
+    uses: 'actions/cache@v6',
+    with: {
+      path: '~/.cache/puppeteer',
+      key: "puppeteer-${{ runner.os }}-${{ hashFiles('package-lock.json') }}",
+      'restore-keys': 'puppeteer-${{ runner.os }}-',
+    },
+  },
+  { env: ENV_KLUCZA, run: KROK_KLUCZA.run },
+  { run: 'npm rebuild --no-audit --no-fund' },
+];
+const bezNazwy = (k: Krok) => JSON.stringify({ ...k, name: undefined });
+const wdrazaFunkcje = (k: Krok) =>
+  jestWdrozeniem(k) || /\bwrangler\b[^\n]*\s(deploy|publish)\b/.test(k.run ?? '');
+const INSTALUJE =
+  /\b(npm|pnpm|yarn|bun)\s+(ci|i|install|add|rebuild|exec)\b|\bnpx\s+(?!--no-install\b|tsc\b)|ci-npm-ci/;
+
+/** Allowlista (fail-closed): klucz tylko w nazwanych krokach instalacji, przed każdym wdrożeniem. */
+function naruszeniaKlucza(w: Workflow): string[] {
+  const bledy: string[] = [];
+  const zdarzenia = Object.keys(w.on).join(',');
+  if (zdarzenia !== 'workflow_dispatch,push,pull_request') bledy.push(`zdarzenia: ${zdarzenia}`);
+  const poczatek = w.jobs.ci.steps.slice(0, POCZATEK_CI.length);
+  POCZATEK_CI.forEach((wzor, i) => {
+    if (!poczatek[i] || bezNazwy(poczatek[i]) !== bezNazwy(wzor as unknown as Krok))
+      bledy.push(`krok ${i} joba ci inny niż na liście`);
+  });
+  const { jobs, ...reszta } = w;
+  const poza: unknown[] = [reszta];
+  for (const [id, zad] of Object.entries(jobs)) {
+    const { steps, ...pola } = zad;
+    poza.push(id, pola);
+    const kroki = steps ?? [];
+    const wzor = KROKI_KLUCZA[id];
+    const iKlucz = kroki.findIndex((k) => wzor !== undefined && kanon(k) === kanon(wzor));
+    const iWrangler = kroki.findIndex((k) => k.run === RUN_WRANGLER);
+    if (wzor && iKlucz < 0) bledy.push(`job „${id}”: brak kroku z kluczem w dozwolonej postaci`);
+    kroki.forEach((k, j) => {
+      if (wdrazaFunkcje(k)) {
+        if (iKlucz < 0 || j < iKlucz)
+          bledy.push(`job „${id}”: wdraża funkcje bez wcześniejszego kroku z kluczem`);
+        if (iWrangler < iKlucz || j < iWrangler)
+          bledy.push(`job „${id}”: brak wranglera poza drzewem przed wdrożeniem`);
+        const wejscia = Object.keys(k.with ?? {})
+          .filter((x) => !(id === JOB_SMOKE && x === 'workingDirectory'))
+          .sort()
+          .join();
+        if (wejscia !== WEJSCIA_WRANGLERA || k.with?.wranglerVersion !== '4')
+          bledy.push(`job „${id}”: inne wejścia wrangler-action (${wejscia})`);
+      }
+      if (j === iKlucz) return;
+      poza.push(k);
+      const znany =
+        k.run === RUN_WRANGLER || (id === 'ci' && k.run === 'npm rebuild --no-audit --no-fund');
+      if (!znany && INSTALUJE.test(k.run ?? '')) bledy.push(`druga instalacja: ${k.run}`);
+      if ((k.uses ?? '').startsWith('actions/cache') && !(id === 'ci' && j === 5))
+        bledy.push('druga pamięć podręczna');
+      if (k.with?.cache !== undefined) bledy.push('pamięć podręczna w setup');
+      if ((k.uses ?? '').startsWith('actions/setup-node') && !(id === 'ci' && j === 3))
+        if (String(k.with?.['package-manager-cache']) !== 'false')
+          bledy.push(`job „${id}”: setup-node z pamięcią npm`);
+      if (jestUploadem(k) && (id !== 'ci' || k.with?.path !== 'dist'))
+        bledy.push(`job „${id}”: przekazanie artefaktu inne niż dist z joba ci`);
+    });
+    if (KROKI_WDROZENIA[id] && kanon(kroki.map(podpisKroku)) !== kanon(KROKI_WDROZENIA[id]))
+      bledy.push(`job „${id}”: lista kroków inna niż allowlista`);
+  }
+  if (tekst(poza).toUpperCase().includes(KLUCZ)) bledy.push('klucz poza krokiem instalacji');
+  return bledy;
+}
+
+describe('ci.yml: klucz do prywatnego pakietu tylko w krokach instalacji', () => {
+  const ciKroki = (w: Workflow) => w.jobs.ci.steps;
+  const kroki = (w: Workflow, id: string) => w.jobs[id].steps;
+  const iKlucza = (w: Workflow, id: string) =>
+    kroki(w, id).findIndex((k) => k.env?.[KLUCZ] !== undefined);
+  const krokKlucza = (w: Workflow, id = 'ci') => kroki(w, id)[iKlucza(w, id)];
+  const usunKlucz = (w: Workflow, id: string) => kroki(w, id).splice(iKlucza(w, id), 1)[0];
+  const wd = (w: Workflow, id: string) => kroki(w, id).find(jestWdrozeniem)!;
+  const setup = (w: Workflow, id = 'ci') =>
+    kroki(w, id).find((k) => k.uses === 'actions/setup-node@v7')!;
+  const pamiec = (w: Workflow) => ciKroki(w).find((k) => k.uses === 'actions/cache@v6')!;
+  const wyr = `\${{ secrets.${KLUCZ} }}`;
+  const JOBY = ['ci', JOB_PREVIEW, JOB_SMOKE, JOB_PROD];
+
+  it('prawdziwy ci.yml: zero naruszeń', () => {
+    expect(naruszeniaKlucza(wczytaj())).toEqual([]);
+    expect(naruszeniaSekretow(wczytaj())).toEqual([]);
+  });
+
+  it('każdy job z wdrożeniem ma swój krok z kluczem', () => {
+    const w = wczytaj();
+    const wdrazajace = Object.keys(w.jobs).filter((id) => kroki(w, id).some(wdrazaFunkcje));
+    expect(wdrazajace.sort()).toEqual([JOB_PREVIEW, JOB_PROD, JOB_SMOKE].sort());
+    for (const id of wdrazajace) expect(iKlucza(w, id), id).toBeGreaterThanOrEqual(0);
+  });
+
+  it.each(JOBY)('%s bez sekretu: to samo zdanie, rc 1', (id) => {
+    const krok = krokKlucza(wczytaj(), id);
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'krok-'));
+    const bieg = spawnSync('bash', ['-c', krok.run!], {
+      cwd: id === JOB_SMOKE ? cwd : root,
+      env: { PATH: process.env.PATH, GITHUB_WORKSPACE: root, [KLUCZ]: '' } as NodeJS.ProcessEnv,
+      encoding: 'utf8',
+    });
+    fs.rmSync(cwd, { recursive: true, force: true });
+    expect(bieg.status).toBe(1);
+    expect(bieg.stdout.trim()).toMatch(
+      /^::error::Brak klucza do prywatnego pakietu asystent-rdzen: ustaw sekret [^\n]+$/,
+    );
+  });
+
+  it.each([JOB_PREVIEW, JOB_PROD])('%s: usunięty krok z kluczem = czerwono', (id) => {
+    const w = wczytaj();
+    usunKlucz(w, id);
+    const bledy = naruszeniaKlucza(w).join('\n');
+    expect(bledy).toMatch(`job „${id}”: brak kroku z kluczem`);
+    expect(bledy).toMatch(`job „${id}”: wdraża funkcje bez wcześniejszego kroku z kluczem`);
+  });
+
+  it('wycofanie: usunięty krok z kluczem = czerwono', () => {
+    const w = wczytaj();
+    usunKlucz(w, JOB_SMOKE);
+    expect(naruszeniaKlucza(w).join('\n')).toMatch(/smoke-preview”: wdraża funkcje bez/);
+  });
+
+  it.each<[string, (w: Workflow) => unknown, RegExp]>([
+    ['pull_request_target', (w) => Object.assign(w.on, { pull_request_target: {} }), /zdarzenia/],
+    ['env workflow', (w) => (w.env = { ...w.env, [KLUCZ]: wyr }), /poza krokiem/],
+    ['env joba', (w) => (w.jobs.ci.env = { X: wyr }), /poza krokiem/],
+    ['env joba Preview', (w) => (w.jobs[JOB_PREVIEW].env = { X: wyr }), /poza krokiem/],
+    ['env joba produkcji', (w) => (w.jobs[JOB_PROD].env = { X: wyr }), /poza krokiem/],
+    ['inny krok', (w) => ciKroki(w).push({ run: 'x', env: { X: wyr } }), /poza krokiem/],
+    ['mała litera', (w) => ciKroki(w).push({ run: wyr.toLowerCase() }), /poza krokiem/],
+    [
+      'klucz obok tokenu Cloudflare',
+      (w) => Object.assign(wd(w, JOB_PROD), { env: ENV_KLUCZA }),
+      /poza krokiem/,
+    ],
+    [
+      'token w kroku klucza',
+      (w) => (krokKlucza(w, JOB_PROD).env!.T = API_TOKEN(SEKRET_PROD)),
+      /deploy-prod”: brak kroku/,
+    ],
+    ['nowy job z kluczem', (w) => (w.jobs.nowy = { steps: [{ ...KROK_KLUCZA }] }), /poza krokiem/],
+    [
+      'nowy job wdraża',
+      (w) => (w.jobs.nowy = { steps: [{ run: 'wrangler pages deploy dist' }] }),
+      /nowy”: wdraża funkcje bez/,
+    ],
+    ['akcja z kluczem', (w) => ciKroki(w).push({ uses: 'a/b@v1', with: { k: wyr } }), /poza/],
+    [
+      'zmieniona nazwa kroku',
+      (w) => (krokKlucza(w, JOB_PROD).name = 'x'),
+      /deploy-prod”: brak kroku/,
+    ],
+    ['set -x w kroku', (w) => (krokKlucza(w).run = 'set -x; bash scripts/ci-npm-ci.sh'), /krok 6/],
+    [
+      'dopisek w kroku',
+      (w) => (krokKlucza(w, JOB_PREVIEW).run += '; env > dist/x'),
+      /deploy-preview”: brak kroku/,
+    ],
+    [
+      'continue-on-error',
+      (w) => (krokKlucza(w, JOB_PROD)['continue-on-error'] = true),
+      /deploy-prod”: brak kroku/,
+    ],
+    [
+      'warunek na instalacji',
+      (w) => (krokKlucza(w, JOB_PREVIEW).if = 'false'),
+      /deploy-preview”: brak kroku/,
+    ],
+    [
+      'wycofanie: inny katalog',
+      (w) => delete (krokKlucza(w, JOB_SMOKE) as Record<string, unknown>)['working-directory'],
+      /smoke-preview”: brak kroku/,
+    ],
+    ['akcja przed instalacją', (w) => ciKroki(w).splice(6, 0, { uses: 'a/b@v1' }), /krok 6/],
+    [
+      'akcja po instalacji w jobie produkcji',
+      (w) => kroki(w, JOB_PROD).splice(5, 0, { uses: 'a/b@v1' }),
+      /lista kroków/,
+    ],
+    [
+      'bez wranglera poza drzewem',
+      (w) => kroki(w, JOB_PROD).splice(iKlucza(w, JOB_PROD) + 1, 1),
+      /brak wranglera/,
+    ],
+    [
+      'wrangler ze skryptami',
+      (w) =>
+        (kroki(w, JOB_PREVIEW)[iKlucza(w, JOB_PREVIEW) + 1].run = RUN_WRANGLER.replace(
+          ' --ignore-scripts',
+          '',
+        )),
+      /druga instalacja/,
+    ],
+    ['preCommands w akcji', (w) => (wd(w, JOB_PROD).with!.preCommands = 'env'), /inne wejścia/],
+    [
+      'wranglerVersion latest',
+      (w) => (wd(w, JOB_PREVIEW).with!.wranglerVersion = 'latest'),
+      /inne wejścia/,
+    ],
+    [
+      'npm rebuild z tokenem',
+      (w) => kroki(w, JOB_PROD).push({ run: 'npm rebuild' }),
+      /druga instalacja/,
+    ],
+    ['cache npm w setup-node', (w) => (setup(w).with!.cache = 'npm'), /krok 3/],
+    [
+      'cache w jobie wdrożenia',
+      (w) => delete (setup(w, JOB_PROD).with as Record<string, unknown>)['package-manager-cache'],
+      /pamięcią npm/,
+    ],
+    ['node_modules w cache', (w) => (pamiec(w).with!.path = 'node_modules'), /krok 5/],
+    ['~/.ssh w cache', (w) => (pamiec(w).with!.path = '~/.ssh'), /krok 5/],
+    ['drugi cache', (w) => ciKroki(w).push({ uses: 'actions/cache@v6' }), /druga pamięć/],
+    ['cache w setup później', (w) => ciKroki(w).push({ with: { cache: 'npm' } }), /w setup/],
+    [
+      'artefakt z node_modules',
+      (w) => (artefaktPreview(w)!.with!.path = '.'),
+      /przekazanie artefaktu/,
+    ],
+    [
+      'artefakt z joba wdrożenia',
+      (w) =>
+        kroki(w, JOB_PROD).push({ uses: 'actions/upload-artifact@v7', with: { path: 'dist' } }),
+      /przekazanie artefaktu/,
+    ],
+    ['drugie npm ci', (w) => ciKroki(w).push({ run: 'npm ci' }), /druga instalacja/],
+    ['npm i w innym jobie', (w) => kroki(w, JOB_PROD).push({ run: 'npm i x' }), /druga/],
+  ])('psute: %s', (_n, zepsuj, komunikat) => {
+    const w = wczytaj();
+    zepsuj(w);
+    expect(naruszeniaKlucza(w).join('\n')).toMatch(komunikat);
   });
 });

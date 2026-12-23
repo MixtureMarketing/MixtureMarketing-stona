@@ -74,24 +74,30 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
+          # Bez pamięci podręcznej npm i node_modules: pull request (także z forka) odczytuje cache
+          # gałęzi bazowej, a byłby w nim kod prywatnego pakietu asystent-rdzen.
+          package-manager-cache: false
 
       - name: ⚙️ Configure NPM
         run: echo "legacy-peer-deps=true" > .npmrc
 
-      - name: 📦 Cache node_modules + puppeteer
-        id: cache-deps
+      - name: 📦 Cache puppeteer
         uses: actions/cache@v6
         with:
-          path: |
-            node_modules
-            ~/.cache/puppeteer
-          key: deps-${{ runner.os }}-node${{ env.NODE_VERSION }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: deps-${{ runner.os }}-node${{ env.NODE_VERSION }}-
+          path: ~/.cache/puppeteer
+          key: puppeteer-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: puppeteer-${{ runner.os }}-
 
+      # Klucz do prywatnego pakietu (wdrożeniowy, tylko odczyt): tylko w tym kroku i jego odpowiednikach
+      # w jobach, które budują functions/ (pilnuje tests/scripts/ciWorkflow.test.ts).
+      # Skrypty pakietów są tu wyłączone; biegną w następnym kroku, już bez klucza.
       - name: 📦 Install Dependencies
-        if: steps.cache-deps.outputs.cache-hit != 'true'
-        run: npm ci --prefer-offline --no-audit --no-fund
+        env:
+          ASYSTENT_RDZEN_DEPLOY_KEY: ${{ secrets.ASYSTENT_RDZEN_DEPLOY_KEY }}
+        run: bash scripts/ci-npm-ci.sh
+
+      - name: 🔧 Skrypty instalacyjne pakietów (bez klucza)
+        run: npm rebuild --no-audit --no-fund
 
       - name: 🎨 Linting & Formatting
         run: npm run lint
@@ -244,6 +250,24 @@ jobs:
           name: dist-preview
           path: dist
 
+      - name: 🟢 Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      # Pages Functions biorą prywatny pakiet z node_modules. Skrypty pakietów nie biegną tu wcale
+      # (--ignore-scripts w skrypcie, bez `npm rebuild`), bo ten job ma token Cloudflare.
+      - name: 📦 Install Dependencies
+        env:
+          ASYSTENT_RDZEN_DEPLOY_KEY: ${{ secrets.ASYSTENT_RDZEN_DEPLOY_KEY }}
+        run: bash scripts/ci-npm-ci.sh
+
+      # wrangler poza drzewem strony: bez tego wrangler-action robi w nim własne `npm i` (całe drzewo,
+      # ze skryptami pakietów). Akcja szuka go poleceniem `npx --no-install wrangler --version`.
+      - name: 📦 Wrangler (poza drzewem strony)
+        run: npm install --global --ignore-scripts --no-audit --no-fund wrangler@4.177.0 && npx --no-install wrangler --version
+
       # Fail-closed: pusty sekret środowiska (środowisko bez sekretu albo bieg spoza dev) = rc 1
       # z linią powodu. Token tylko przez env, wartość nigdy nie jest wypisywana.
       - name: 🔑 Token check (sekret środowiska preview)
@@ -312,6 +336,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
 
       - name: 🩺 Test dymny (nowa wersja)
         id: smoke
@@ -347,6 +372,21 @@ jobs:
           run-id: ${{ steps.wybor.outputs.run_id }}
           github-token: ${{ github.token }}
 
+      # Skrypt z bieżącego drzewa, pliki pakietów z wycofywanej wersji (starsza może nie mieć czatu).
+      - name: 📦 Install Dependencies (wycofanie)
+        id: instalacja_wyc
+        if: failure() && steps.wybor.outcome == 'success'
+        working-directory: wycofanie
+        env:
+          ASYSTENT_RDZEN_DEPLOY_KEY: ${{ secrets.ASYSTENT_RDZEN_DEPLOY_KEY }}
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-npm-ci.sh"
+
+      - name: 📦 Wrangler (poza drzewem strony, wycofanie)
+        id: wrangler_wyc
+        if: failure() && steps.wybor.outcome == 'success'
+        working-directory: wycofanie
+        run: npm install --global --ignore-scripts --no-audit --no-fund wrangler@4.177.0 && npx --no-install wrangler --version
+
       - name: 🔑 Token check (sekret środowiska preview, wycofanie)
         id: token_wyc
         if: failure() && steps.wybor.outcome == 'success'
@@ -380,7 +420,8 @@ jobs:
         id: wycofanie
         if: >-
           failure() && steps.wybor.outcome == 'success' && steps.checkout_wyc.outcome == 'success'
-          && steps.pobranie_wyc.outcome == 'success' && steps.token_wyc.outcome == 'success'
+          && steps.pobranie_wyc.outcome == 'success' && steps.instalacja_wyc.outcome == 'success'
+          && steps.wrangler_wyc.outcome == 'success' && steps.token_wyc.outcome == 'success'
           && steps.commit_wycofanie.outcome == 'success' && steps.straznik_wyc.outcome == 'success'
         uses: cloudflare/wrangler-action@v4
         with:
@@ -452,6 +493,24 @@ jobs:
         run: node scripts/ci-env-guard.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+      - name: 🟢 Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      # Pages Functions biorą prywatny pakiet z node_modules. Skrypty pakietów nie biegną tu wcale
+      # (--ignore-scripts w skrypcie, bez `npm rebuild`), bo ten job ma token Cloudflare.
+      - name: 📦 Install Dependencies
+        env:
+          ASYSTENT_RDZEN_DEPLOY_KEY: ${{ secrets.ASYSTENT_RDZEN_DEPLOY_KEY }}
+        run: bash scripts/ci-npm-ci.sh
+
+      # wrangler poza drzewem strony: bez tego wrangler-action robi w nim własne `npm i` (całe drzewo,
+      # ze skryptami pakietów). Akcja szuka go poleceniem `npx --no-install wrangler --version`.
+      - name: 📦 Wrangler (poza drzewem strony)
+        run: npm install --global --ignore-scripts --no-audit --no-fund wrangler@4.177.0 && npx --no-install wrangler --version
 
       # Strażnik powtórek (MIX-1613 r2): ponowne uruchomienie starego biegu (re-run, token z
       # Actions:write) ma SHA starego pusha na main. Wdrażamy wyłącznie SHA będące bieżącym końcem
