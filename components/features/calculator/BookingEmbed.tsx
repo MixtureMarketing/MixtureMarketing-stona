@@ -43,7 +43,9 @@ const BookingEmbed: React.FC<BookingEmbedProps> = ({ onStatus }) => {
 
   let status: BookingStatus = late ? 'slow' : 'loading';
   if (loaded && reachable) status = 'ready';
-  if (reachable === false) status = 'failed';
+  // MIX-4073: sonda, która pada dopiero po limicie czasu, nie zdejmuje załadowanej już ramki.
+  // Przed limitem `load` może być stroną błędu po blokadzie, więc wtedy sonda rozstrzyga.
+  if (reachable === false && !(loaded && late)) status = 'failed';
   useEffect(() => {
     onStatus?.(status);
   }, [onStatus, status]);

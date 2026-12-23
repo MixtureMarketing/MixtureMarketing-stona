@@ -163,6 +163,10 @@ describe('public/_headers — CSP Report-Only dla całej strony', () => {
     expect(csp['connect-src']).not.toContain('https://api.mixturemarketing.pl');
   });
 
+  it('MIX-4073: sonda kalendarza mieści się w connect-src (przed wymuszeniem)', () => {
+    expect(csp['connect-src']).toContain('https://calendar.google.com');
+  });
+
   it('nie dopuszcza schematów-wytrychów w script-src (http:, https:, *)', () => {
     for (const s of csp['script-src'] ?? [])
       expect(['*', 'http:', 'https:', 'data:']).not.toContain(s);

@@ -4,7 +4,7 @@
 // harmonogram i oś czasu), poniżej lg jedna pod drugą. Widełki tym samym zapisem co pasek ceny,
 // „Umów rozmowę” niesie konfigurację do /contact/ (stan historii, gdy jest handoff), fokus na
 // nagłówku wyniku po pokazaniu ekranu (klawiatura, czytnik ekranu).
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useReducer, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import type { PriceRange } from '../../../services/calculatorService';
@@ -50,7 +50,13 @@ const CalculatorResult: React.FC<CalculatorResultProps> = ({
 
   // MIX-3996: jedna droga do rozmowy. Kalendarz (ładuje się albo jest) = bez przycisku; wyłączony,
   // nieosiągalny albo spóźniony = przycisk. Nieosiągalny znika w całości (bez pustej ramki).
-  const [bookingStatus, setBookingStatus] = useState<BookingStatus>('loading');
+  // MIX-4073: pokazany przycisk zostaje (spóźnione `ready` nie cofa `slow`), bo jego zniknięcie
+  // gubi fokus i podsuwa pod palec „Policz jeszcze raz”.
+  const [bookingStatus, setBookingStatus] = useReducer(
+    (prev: BookingStatus, next: BookingStatus) =>
+      prev === 'slow' && next === 'ready' ? prev : next,
+    'loading',
+  );
   const calendar = booking && bookingStatus !== 'failed' ? booking(setBookingStatus) : null;
   const showCall = !calendar || bookingStatus === 'slow';
 
@@ -106,7 +112,25 @@ const CalculatorResult: React.FC<CalculatorResultProps> = ({
       </div>
       {side && (
         <div className={`space-y-6 ${CALC_SHELL}`}>
-          {calendar && <BookingBlock>{calendar}</BookingBlock>}
+          {calendar && (
+            <BookingBlock>
+              {calendar}
+              {/* MIX-4073: awarii samej ramki strona nie wykryje, więc obok kalendarza stoi stale
+                  droga zapasowa. Przy przycisku ukryta, ale trzyma miejsce (nic się nie przesuwa). */}
+              <p
+                className="mt-2 text-center"
+                style={showCall ? { visibility: 'hidden' } : undefined}
+              >
+                <Link
+                  to="/contact/"
+                  state={handoff ? handoffState(handoff) : undefined}
+                  className="inline-flex min-h-11 items-center text-sm text-secondary underline underline-offset-4"
+                >
+                  Przejdź do strony kontaktu
+                </Link>
+              </p>
+            </BookingBlock>
+          )}
           {timeline}
         </div>
       )}
