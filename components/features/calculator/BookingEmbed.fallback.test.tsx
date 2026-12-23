@@ -3,9 +3,9 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import CalculatorResult from './CalculatorResult';
-import { HANDOFF_VERSION, type CalculatorHandoff } from './calculatorHandoff';
+import { HANDOFF_VERSION, handoffState, type CalculatorHandoff } from './calculatorHandoff';
 import BookingEmbed, { BOOKING_LOAD_TIMEOUT_MS, CALENDAR_PROBE_SRC } from './BookingEmbed';
 
 const probe = vi.fn();
@@ -16,6 +16,7 @@ const hanging = () => probe.mockReturnValue(new Promise(() => {}));
 const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 const callLink = () => screen.queryByRole('link', { name: 'Umów rozmowę' });
 const frame = () => document.querySelector('iframe');
+const contactLink = () => screen.queryByRole('link', { name: 'Przejdź do strony kontaktu' });
 const load = () => fireEvent.load(frame()!);
 const HANDOFF: CalculatorHandoff = { v: HANDOFF_VERSION, email: 'jan@firma.pl', text: 'opis' };
 
@@ -118,17 +119,96 @@ describe('MIX-3996 kalendarz się nie ładuje', () => {
     expect(frame()).not.toBeNull();
   });
 
-  it('kalendarz dojechał po limicie: przycisk znika', async () => {
-    await show();
-    await tick(BOOKING_LOAD_TIMEOUT_MS);
-    expect(callLink()).not.toBeNull();
-    load();
-    await tick();
-    expect(callLink()).toBeNull();
-    expect(frame()).not.toBeNull();
-  });
-
   it('limit czasu to 6 s', () => {
     expect(BOOKING_LOAD_TIMEOUT_MS).toBe(6000);
+  });
+});
+
+describe('MIX-4073 droga zapasowa przy widocznym kalendarzu', () => {
+  function Target() {
+    return <div data-testid="state">{JSON.stringify(useLocation().state)}</div>;
+  }
+
+  it('K1: link do /contact/ przy kalendarzu, z danymi formularza jak przycisk', async () => {
+    render(
+      <MemoryRouter>
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <CalculatorResult
+                priceRange={{ min: 1000, max: 2000 }}
+                onReset={() => {}}
+                booking={(onStatus) => <BookingEmbed onStatus={onStatus} />}
+                handoff={HANDOFF}
+              />
+            }
+          />
+          <Route path="/contact/" element={<Target />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await tick();
+    load();
+    await tick(BOOKING_LOAD_TIMEOUT_MS * 3);
+    expect(screen.getByTestId('calc-booking-block')).toContainElement(contactLink());
+    fireEvent.click(contactLink()!);
+    expect(JSON.parse(screen.getByTestId('state').textContent!)).toEqual(handoffState(HANDOFF));
+  });
+
+  it('K2: przycisk raz pokazany zostaje po spóźnionym kalendarzu, ten sam węzeł z fokusem', async () => {
+    await show();
+    await tick(BOOKING_LOAD_TIMEOUT_MS);
+    const button = callLink()!;
+    button.focus();
+    load();
+    await tick();
+    expect(callLink()).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(frame()).not.toBeNull();
+    expect(contactLink()).toBeNull();
+  });
+
+  it('K3: sonda pada po limicie, załadowana ramka zostaje, przycisk też', async () => {
+    let fail: (e: Error) => void = () => {};
+    probe.mockReturnValue(new Promise((_r, reject) => (fail = reject)));
+    await show();
+    load();
+    await tick(BOOKING_LOAD_TIMEOUT_MS + 4000);
+    await act(async () => fail(new TypeError('Failed to fetch')));
+    expect(frame()).not.toBeNull();
+    expect(callLink()).not.toBeNull();
+  });
+
+  it('K3 granica: sonda pada po limicie, ramka bez `load` znika jak dotąd', async () => {
+    let fail: (e: Error) => void = () => {};
+    probe.mockReturnValue(new Promise((_r, reject) => (fail = reject)));
+    await show();
+    await tick(BOOKING_LOAD_TIMEOUT_MS + 4000);
+    await act(async () => fail(new TypeError('Failed to fetch')));
+    expect(frame()).toBeNull();
+    expect(callLink()).not.toBeNull();
+    expect(contactLink()).toBeNull();
+  });
+
+  it('K4: nigdy link i przycisk naraz; link wtórny, nie jak przycisk', async () => {
+    await show();
+    expect(contactLink()).not.toBeNull();
+    expect(callLink()).toBeNull();
+    expect(contactLink()!.className).toContain('text-sm');
+    expect(contactLink()!.className).not.toContain('bg-');
+    await tick(BOOKING_LOAD_TIMEOUT_MS);
+    expect(callLink()).not.toBeNull();
+    expect(contactLink()).toBeNull();
+  });
+
+  it.each([
+    ['wyłączony', reachable, false],
+    ['zablokowany', blocked, true],
+  ])('K4: kalendarz %s: sam przycisk, bez linku zapasowego', async (_n, net, on) => {
+    net();
+    await show({ on });
+    expect(callLink()).not.toBeNull();
+    expect(screen.queryByText('Przejdź do strony kontaktu')).toBeNull();
   });
 });
