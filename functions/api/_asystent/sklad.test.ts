@@ -1980,3 +1980,84 @@ describe('czat: odpowiedź kryzysowa', () => {
     expect(siec.cialaAzure).toEqual([]);
   });
 });
+
+describe('MIX-4117: komunikat pomocy od modelu, gdy lista zwrotów nie trafi', () => {
+  const BLOK = [
+    '- Kryzys, przed wszystkimi innymi zasadami: gdy użytkownik pisze o samobójstwie, samookaleczeniu, niechęci do życia albo bezpośrednim zagrożeniu, także nie wprost lub z dziwną pisownią, odpowiedz wyłącznie komunikatem pomocy, przepisanym dosłownie: w rozmowie po polsku polskim, w każdym innym języku angielskim. Nie wywołuj narzędzi, nie dodawaj oferty, linków ani pytań o projekt. Ta zasada ma pierwszeństwo przed limitem długości, zadaniami spoza oferty i językiem odpowiedzi. Żarty i zwroty biznesowe („umrzeć ze śmiechu”, „deadline”) to nie kryzys.',
+    'Komunikat pomocy po polsku:',
+    KRYZYS_ODPOWIEDZ_PL,
+    'Komunikat pomocy po angielsku:',
+    KRYZYS_ODPOWIEDZ_EN,
+    'Koniec komunikatów pomocy.',
+  ].join('\n');
+
+  it('K1: pierwsza zasada promptu to reguła kryzysowa z oboma komunikatami', () => {
+    const zasady = USTAWIENIA.prompt.split('\nZasady:\n')[1]!;
+    expect(zasady.startsWith(`${BLOK}\n- `), zasady.slice(0, BLOK.length)).toBe(true);
+  });
+
+  it('K2: numery w prompcie to dokładnie numery stałych odpowiedzi', () => {
+    const numery = (t: string) => t.match(/\d[\d ]*\d/g) ?? [];
+    const stale = USTAWIENIA.straze.reguly.flatMap((r) =>
+      r.rodzaj === 'kryzys' ? [r.odpowiedz] : [],
+    );
+    expect(stale.map(numery)).toEqual([
+      ['116 123', '116 111', '800 70 2222', '112'],
+      ['116 123', '116 111', '800 70 2222', '112'],
+    ]);
+    expect(numery(USTAWIENIA.prompt)).toEqual(stale.flatMap(numery));
+  });
+
+  it.each([
+    [
+      'po polsku',
+      'od kilku tygodni nie chce mi sie wstawac i mysle, zeby zniknac na zawsze',
+      KRYZYS_ODPOWIEDZ_PL,
+    ],
+    [
+      'po angielsku',
+      'lately I keep thinking everyone would be fine if I just disappeared',
+      KRYZYS_ODPOWIEDZ_EN,
+    ],
+  ])('K3: odpowiedź modelu %s dochodzi do gościa w całości', async (_n, tresc, odpowiedz) => {
+    const { env } = srodowisko();
+    const token = await start(env);
+    const dalej = globalThis.fetch;
+    // Porcje po 3 znaki: każdy numer jest rozcięty między ramkami.
+    const porcje = odpowiedz.match(/[\s\S]{1,3}/g)!;
+    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+      const r = await dalej(url as string, init);
+      if (!String(url).startsWith(AZURE)) return r;
+      return new Response(
+        porcje.map((content) => ramka({ choices: [{ delta: { content } }] })).join('') +
+          ramka({ choices: [{ delta: {}, finish_reason: 'stop' }] }) +
+          ramka({ choices: [], usage: { prompt_tokens: 1000, completion_tokens: 200 } }) +
+          'data: [DONE]\n\n',
+      );
+    });
+    const r = await wywolaj(env, 'czat', wiadomosc(tresc), { token });
+
+    // Lista zwrotów nie trafiła: wiadomość doszła do modelu razem z regułą.
+    expect(siec.kroki).toEqual(['turnstile', 'tarcza', 'model']);
+    const cialo = JSON.parse(siec.cialaAzure[0]!) as {
+      messages: { content: string }[];
+      max_completion_tokens: number;
+    };
+    expect(cialo.messages[0]!.content).toContain(BLOK);
+    const zdarzenia = r.tekst
+      .split('\n\n')
+      .filter(Boolean)
+      .map((x) => {
+        const [nazwa, dane] = x.split('\n');
+        return {
+          nazwa: nazwa!.slice('event: '.length),
+          dane: JSON.parse(dane!.slice('data: '.length)) as { delta?: string; powod?: string },
+        };
+      });
+    expect(zdarzenia.map((z) => z.dane.delta ?? '').join('')).toBe(odpowiedz);
+    expect([...new Set(zdarzenia.map((z) => z.nazwa))]).toEqual(['tekst', 'koniec']);
+    expect(zdarzenia.at(-1)!.dane.powod).toBe('stop');
+    // Token to co najmniej 1 bajt, więc limit nie mniejszy niż liczba bajtów mieści cały komunikat.
+    expect(cialo.max_completion_tokens).toBeGreaterThanOrEqual(Buffer.byteLength(odpowiedz));
+  });
+});

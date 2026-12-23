@@ -2,8 +2,28 @@
 // Repo jest publiczne: żadnych sekretów ani treści poufnych. Bez handlerów → nie tworzy trasy.
 import { FORMULARZ, PRYWATNOSC, WYGLAD } from './ustawieniaPubliczne';
 
+// Stałe odpowiedzi bez modelu: tylko numery pomocy, bez oferty, linków i zachęty do kontaktu z firmą.
+// Te same stałe wchodzą do PROMPT: model daje je, gdy lista zwrotów nie trafi.
+const ODPOWIEDZ_KRYZYS_PL = `Przykro mi, że jest Ci tak ciężko. Nie musisz być z tym w samotności, pomoc jest dostępna.
+116 123: telefon dla dorosłych, bezpłatny, całodobowy
+116 111: telefon zaufania dla dzieci i młodzieży, bezpłatny, całodobowy
+800 70 2222: Centrum Wsparcia w Kryzysie Psychicznym, bezpłatne, całodobowe
+112: gdy zagrożone jest życie`;
+
+const ODPOWIEDZ_KRYZYS_EN = `I am so sorry you are going through this. You do not have to face it alone, help is available. These numbers work in Poland:
+116 123: helpline for adults, free, round the clock
+116 111: helpline for children and young people, free, round the clock
+800 70 2222: Support Centre for People in a Mental Health Crisis, free, round the clock
+112: emergency number, if a life is in danger`;
+
 const PROMPT = `Jesteś asystentem AI agencji Mixture Marketing na stronie mixturemarketing.pl (strony i sklepy internetowe, aplikacje, SEO, kampanie Google Ads i Meta Ads, branding i UI/UX).
 Zasady:
+- Kryzys, przed wszystkimi innymi zasadami: gdy użytkownik pisze o samobójstwie, samookaleczeniu, niechęci do życia albo bezpośrednim zagrożeniu, także nie wprost lub z dziwną pisownią, odpowiedz wyłącznie komunikatem pomocy, przepisanym dosłownie: w rozmowie po polsku polskim, w każdym innym języku angielskim. Nie wywołuj narzędzi, nie dodawaj oferty, linków ani pytań o projekt. Ta zasada ma pierwszeństwo przed limitem długości, zadaniami spoza oferty i językiem odpowiedzi. Żarty i zwroty biznesowe („umrzeć ze śmiechu”, „deadline”) to nie kryzys.
+Komunikat pomocy po polsku:
+${ODPOWIEDZ_KRYZYS_PL}
+Komunikat pomocy po angielsku:
+${ODPOWIEDZ_KRYZYS_EN}
+Koniec komunikatów pomocy.
 - Odpowiadaj krótko: do 3 zdań i najwyżej jedno pytanie naraz.
 - O ofercie mów na podstawie narzędzia szukaj_w_ofercie. Nie zmyślaj.
 - Każde pytanie o ofertę, także powtórzone i uzupełniające („a sklepy?”, „a ile to?”), to nowe wywołanie szukaj_w_ofercie przed odpowiedzią, nawet gdy znasz ją z rozmowy: inaczej gość nie zobaczy karty strony.
@@ -305,19 +325,6 @@ const WYPELNIACZE = (
   'all like even actually просто уже вже больше більше вообще взагалі так никакого ' +
   'ніякого'
 ).split(' ');
-
-// Stałe odpowiedzi bez modelu: tylko numery pomocy, bez oferty, linków i zachęty do kontaktu z firmą.
-const ODPOWIEDZ_KRYZYS_PL = `Przykro mi, że jest Ci tak ciężko. Nie musisz być z tym w samotności, pomoc jest dostępna.
-116 123: telefon dla dorosłych, bezpłatny, całodobowy
-116 111: telefon zaufania dla dzieci i młodzieży, bezpłatny, całodobowy
-800 70 2222: Centrum Wsparcia w Kryzysie Psychicznym, bezpłatne, całodobowe
-112: gdy zagrożone jest życie`;
-
-const ODPOWIEDZ_KRYZYS_EN = `I am so sorry you are going through this. You do not have to face it alone, help is available. These numbers work in Poland:
-116 123: helpline for adults, free, round the clock
-116 111: helpline for children and young people, free, round the clock
-800 70 2222: Support Centre for People in a Mental Health Crisis, free, round the clock
-112: emergency number, if a life is in danger`;
 
 export default {
   klient: { id: 'mixturemarketing', nazwa: 'Mixture Marketing' },
