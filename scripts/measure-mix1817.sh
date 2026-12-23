@@ -7,6 +7,9 @@
 # MIX-2554 r3: surowy JSON Lighthouse (z ciasteczkiem Access w configSettings) tylko w $SUROWE poza
 # repo (chmod 700); do repo trafiają kopie oczyszczone (scripts/measure-mix1817-clean.mjs), a na
 # końcu skan całego $OUT; trafienie = rc 4.
+# MIX-2761: $SUROWE sprawdzany na samym początku, przed utworzeniem czegokolwiek (lista dozwolonych,
+# fail-closed: ścieżka bezwzględna, po rozwinięciu dowiązań i `..` poza katalogiem głównym repo).
+# Każda odmowa = jedna linia `measure-mix1817: ODMOWA: ...`, rc 2. Formy: docs/security/formy-ataku-pomiary.md.
 set -u
 set +x
 export PATH="$HOME/bin:$PATH"
@@ -16,6 +19,28 @@ OUT="tests/__pomiary__/mix1817"
 LH_VER="${LH_VER:-13.6.0}"
 SUROWE="${MIX1817_SUROWE:-/dane/mixture/karta-tmp/p7/mix1817-surowe}"
 KONF="${LSYS_KONF:-$HOME/.config/lsys}"
+
+odmow() { echo "measure-mix1817: ODMOWA: $1" >&2; exit 2; }
+w_repo() { case "$1/" in "${repo%/}/"*) odmow "katalog surowy Lighthouse w repo" ;; esac; }
+# zmienne, które przestawiają odkrywanie repo albo `cd`
+unset CDPATH GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_NAMESPACE GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+case "$SUROWE" in
+  /*) ;;
+  *) odmow "katalog surowy musi być ścieżką bezwzględną" ;;
+esac
+repo="$(git rev-parse --show-toplevel 2>/dev/null)" || repo=''
+[ -z "$repo" ] || repo="$(cd -- "$repo" 2>/dev/null && pwd -P)"
+[ -n "$repo" ] || odmow "nie można ustalić katalogu głównego repo (git rev-parse)"
+kat="$(realpath -m -- "$SUROWE" 2>/dev/null)" || kat=''
+[ -n "$kat" ] || odmow "nie można rozwinąć ścieżki katalogu surowego"
+[ "$kat" != / ] || odmow "katalog surowy nie może być katalogiem /"
+w_repo "$kat"
+if ! mkdir -p -- "$kat" 2>/dev/null || ! chmod 700 -- "$kat" 2>/dev/null; then
+  odmow "nie można utworzyć katalogu surowego z prawami 700 (MIX1817_SUROWE)"
+fi
+SUROWE="$(cd -- "$kat" 2>/dev/null && pwd -P)" || odmow "nie można wejść do katalogu surowego"
+w_repo "$SUROWE"
+
 wczytaj() { [ -r "$1" ] && tr -d '\r\n' < "$1" || true; }
 CF_ACCESS_CLIENT_ID="$(wczytaj "$KONF/cf-access-preview-id")"
 CF_ACCESS_CLIENT_SECRET="$(wczytaj "$KONF/cf-access-preview-secret")"
@@ -56,10 +81,6 @@ if [ "${POMIN_LH:-0}" != 1 ]; then
     echo "measure-mix1817: brak ciasteczka CF_Authorization po tokenie usługi — Lighthouse pominięty" >&2
     exit 3
   fi
-  mkdir -p "$SUROWE" && chmod 700 "$SUROWE" || exit 2
-  case "$(cd "$SUROWE" && pwd -P)/" in
-    "$(pwd -P)/"*) echo "measure-mix1817: ODMOWA: katalog surowy Lighthouse w repo" >&2; exit 2 ;;
-  esac
   BLOK='*/cdn-cgi/zaraz/*,*/cdn-cgi/rum*,*google-analytics.com*,*googletagmanager.com*,*cloudflareinsights.com*,*doubleclick.net*,*facebook.*,*clarity.ms*,*hotjar.*'
   for i in 1 2 3; do
     npx --yes "lighthouse@$LH_VER" "$URL" --quiet --only-categories=performance \

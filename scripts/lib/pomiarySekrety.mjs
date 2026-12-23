@@ -2,7 +2,8 @@
  * MIX-2554 r3: żadne dane Cloudflare Access w plikach pomiarów (tests/__pomiary__/).
  *  - znajdzSekrety(tekst)      → nazwy trafionych wzorców (ciasteczka Access, nagłówek cf-access-*, JWT, 64-hex)
  *  - skanujKatalog(katalog)    → [{ plik, wzorce }] dla każdego pliku z trafieniem (rekurencyjnie)
- *  - oczyscLighthouse(lhr)     → kopia raportu Lighthouse bez nagłówków/ciasteczek i bez napisów-sekretów
+ *  - oczyscLighthouse(lhr)     → kopia raportu Lighthouse bez nagłówków/ciasteczek i bez napisów-sekretów;
+ *                                undefined, gdy sam korzeń jest wpisem z danymi Access (nie zapisywać)
  * Moduł niczego nie wypisuje; zwraca tylko nazwy wzorców, nigdy trafionej treści.
  * MIX-3369: separator `-` albo `_` (CF_ACCESS_CLIENT_SECRET), kodowania JSON (\uXXXX, \xXX) i URL (%XX,
  * także wielokrotne), sam 64-znakowy hex (kształt sekretu usługi Access), fail-closed w skanie
@@ -11,6 +12,8 @@
  * albo sygnatura) = ARCHIWUM; plik inny niż tekst UTF-8 (także z bajtem NUL) = NIE_UTF8, chyba że ma
  * rozszerzenie i sygnaturę z jawnej listy DOZWOLONE_BINARNE (treść takiego pliku i tak jest skanowana);
  * ciasteczka Access CF_AppSession i CF_Binding jak CF_Authorization.
+ * MIX-2761: wpis nazwa-wartość (obiekt z polem name/key/header albo para [nazwa, wartość]) z trafioną
+ * nazwą albo nazwą cookie/set-cookie znika w całości, bo wartość bywa nieprzezroczysta.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -171,22 +174,39 @@ export function skanujKatalog(katalog) {
 }
 
 // Klucze, które w raporcie Lighthouse niosą nagłówki żądań/odpowiedzi albo ciasteczka.
-export const KLUCZE_NAGLOWKOW = /^(extraHeaders|headers|requestHeaders|responseHeaders|cookies?|set-cookie)$/i;
+export const KLUCZE_NAGLOWKOW =
+  /^(extraHeaders|headers|rawHeaders|headersText|requestHeaders|requestHeadersText|responseHeaders|responseHeadersText|cookies?|set-cookie)$/i;
 export const ZASTAPIENIE = '[USUNIETO-MIX2554]';
+
+// Pola wpisu nazwa-wartość i nazwy nagłówków, których wartość to ciasteczka.
+const POLA_NAZWY = /^(name|key|header)$/i;
+const NAZWY_CIASTECZEK = /^(set-)?cookie$/i;
+const USUN = Symbol('usun');
+
+function nazwaTrafiona(n) {
+  if (typeof n !== 'string') return false;
+  return warianty(n).some((t) => NAZWY_CIASTECZEK.test(t.trim())) || znajdzSekrety(n).length > 0;
+}
 
 export function oczyscLighthouse(lhr) {
   const czysc = (v) => {
     if (typeof v === 'string') return znajdzSekrety(v).length ? ZASTAPIENIE : v;
-    if (Array.isArray(v)) return v.map(czysc);
+    if (Array.isArray(v)) {
+      if (v.length === 2 && nazwaTrafiona(v[0])) return USUN;
+      return v.map(czysc).filter((x) => x !== USUN);
+    }
     if (v && typeof v === 'object') {
+      if (Object.entries(v).some(([k, w]) => POLA_NAZWY.test(k) && nazwaTrafiona(w))) return USUN;
       const o = {};
       for (const [k, w] of Object.entries(v)) {
         if (KLUCZE_NAGLOWKOW.test(k) || znajdzSekrety(k).length) continue;
-        o[k] = czysc(w);
+        const c = czysc(w);
+        if (c !== USUN) o[k] = c;
       }
       return o;
     }
     return v;
   };
-  return czysc(lhr);
+  const wynik = czysc(lhr);
+  return wynik === USUN ? undefined : wynik;
 }

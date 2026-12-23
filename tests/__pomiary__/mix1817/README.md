@@ -7,8 +7,11 @@ bieg L-SYS `bash scripts/measure-mix1817.sh` przez `ciezki-bieg` (etykieta mix-2
   `main-*` = b932d92, `int-*` = integracja + zmiany tej karty (bez zmian w kodzie strony). `-off` = przełączniki
   VITE_MM_* niezdefiniowane, `-on` = 8 przełączników konfiguratora = 1. `page_load_gzip` = wejście + statyczne
   domknięcie `components/pages/WycenaCalculator.tsx`; `total_gzip` = z importami dynamicznymi.
-  Para porównania K2: **int-on vs main-off** (konfigurator włączony wobec `main` bez niego) — najgorsza para:
-  `total_gzip` 1284997 − 1277475 = +7522 B; `page_load_gzip` 172811 − 172654 = +157 B (próg ≤ 10 kB).
+  Para porównania K2 (konfigurator włączony wobec `main` bez niego): **int-on vs main-off**:
+  `total_gzip` 1284997 − 1277735 = +7262 B; `page_load_gzip` 172811 − 172654 = +157 B (próg ≤ 10 kB).
+  Najgorsza para dla `total_gzip`: int-on vs main-on: `total_gzip` 1284997 − 1277475 = +7522 B.
+  Najgorsza para dla `page_load_gzip`: int-off vs main-off: `page_load_gzip` 172815 − 172654 = +161 B.
+  Liczby z 3.12: `git show 780d947:tests/__pomiary__/mix1817/bundle.jsonl` (obecny `bundle.jsonl` ma dane z 14.12).
 - `lighthouse.tsv` — K2, Lighthouse 13.6.0 ×3 mobile na `/wycena/`: wynik, TBT, LCP, FCP, CLS, JS na bieg + mediana.
 - `e2e/` — K1 i K3, lejek `wycena` (komputer + telefon) z `--wyslij-testowo`:
   `report.md` i `results.json` (18 sprawdzeń), `wycena-wysylka-{desktop,mobile}.json` (status POST public-quote,

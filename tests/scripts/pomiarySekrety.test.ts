@@ -153,10 +153,6 @@ describe('measure-mix1817.sh: Lighthouse zapisuje surowy JSON poza repo', () => 
     expect(sh).toMatch(/measure-mix1817-clean\.mjs "\$SUROWE" "\$OUT" lighthouse-1\.json/);
     expect(sh).toMatch(/measure-mix1817-clean\.mjs "\$SUROWE" "\$OUT" \|\| exit 4/);
   });
-  it('odmowa, gdy katalog surowy leży w repo (exit 2)', () => {
-    expect(sh).toMatch(
-      /"\$\(pwd -P\)\/"\*\) echo "measure-mix1817: ODMOWA: katalog surowy Lighthouse w repo" >&2; exit 2 ;;/,
-    );
-    expect(sh).toMatch(/chmod 700 "\$SUROWE" \|\| exit 2/);
-  });
+  // Odmowę dla katalogu surowego w repo sprawdza przez wykonanie skryptu
+  // pomiarySekrety.odbior-mix2761.test.ts (MIX-2761).
 });
