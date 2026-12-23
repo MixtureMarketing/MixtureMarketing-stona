@@ -1,5 +1,5 @@
 // MIX-3274: skład czatu strony z rdzenia asystent-rdzen. Kolejność w turze: limity -> wejście ->
-// strażnicy (z Prompt Shields) -> model -> SSE. Do logów idą wyłącznie nazwy, kody i liczby.
+// strażnicy (z Prompt Shields) -> ocena kryzysu -> model -> SSE. Do logów idą wyłącznie nazwy, kody i liczby.
 // Bez handlerów → nie tworzy trasy.
 import {
   AKCJA_TURNSTILE,
@@ -12,6 +12,7 @@ import {
   URL_TURNSTILE,
   filtrujKarty,
   instrukcjaJezyka,
+  kosztUsd,
   modelZNarzedziami,
   narzedzieFormularza,
   uruchomZUstawien,
@@ -48,7 +49,8 @@ import { utworzPoliczWidelki } from './policzWidelki';
 import { narzedzieArtykulow, narzedzieRealizacji, STRONA_PRODUKCYJNA, type Strona } from './tresci';
 import { HOSTY_PREVIEW, wygladDlaHosta } from './ustawieniaPubliczne';
 import { kluczTarczy, tarczaZLimitem } from './tarczaCzatu';
-import USTAWIENIA from './ustawienia';
+import USTAWIENIA, { ODPOWIEDZI_KRYZYS, REGULA_KRYZYSU } from './ustawienia';
+import { MAKS_TOKENOW_OCENY, ocenKryzys, odpowiedzOceny } from './ocenaKryzysu';
 import { MAKS_KART_OFERTY, stronyPytania, wiedzaOferty } from './szukaj';
 import { DOKUMENTY_WIEDZY } from './wiedza';
 import { zapiszZgloszenie, type SrodowiskoZgloszenia } from './zapiszZgloszenie';
@@ -389,6 +391,13 @@ async function historiaDlaModelu(
   };
 }
 
+/** Tylko wiadomość systemowa; reszta promptu zostaje bajt w bajt. */
+function bezRegulyKryzysu(messages: Wiadomosc[]): Wiadomosc[] {
+  return messages.map((m) =>
+    m.role === 'system' ? { ...m, content: m.content.replace(REGULA_KRYZYSU, '') } : m,
+  );
+}
+
 interface Zadanie {
   request: Request;
   env: SrodowiskoAsystenta;
@@ -433,13 +442,14 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     fetch: testowy ? fetchTestowy(host, AKCJA_TURNSTILE) : undefined,
   });
 
-  const model = utworzAzure({
+  const azure = {
     endpoint: env.AZURE_OPENAI_ENDPOINT as string,
     deployment: env.AZURE_OPENAI_DEPLOYMENT as string,
     apiVersion: WERSJA_API_AZURE,
     apiKey: env.AZURE_OPENAI_KEY as string,
-    maxCompletionTokens: u.limity.maxDlugoscOdpowiedzi,
-  });
+  };
+  const model = utworzAzure({ ...azure, maxCompletionTokens: u.limity.maxDlugoscOdpowiedzi });
+  const modelOceny = utworzAzure({ ...azure, maxCompletionTokens: MAKS_TOKENOW_OCENY });
   const tarcza = utworzTarcze({
     endpoint: env.AZURE_CONTENT_SAFETY_ENDPOINT as string,
     apiKey: kluczTarczy(env) as string,
@@ -454,7 +464,8 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
 
   async function* czat(z: ZadanieObslugi): AsyncGenerator<ZdarzenieModelu> {
     const ostatnia = z.messages[z.messages.length - 1];
-    const wynik = await straze.sprawdzWejscie(ostatnia?.role === 'user' ? ostatnia.content : '');
+    const pytanie = ostatnia?.role === 'user' ? ostatnia.content : '';
+    const wynik = await straze.sprawdzWejscie(pytanie);
     if (wynik.blokada) {
       // Awaria albo limit tarczy to nie atak: gość widzi „chwilowo niedostępny”.
       const delta = wynik.rodzaj === 'blad_tarczy' ? KOMUNIKAT_NIEDOSTEPNY : wynik.odpowiedz;
@@ -464,6 +475,28 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       yield {
         type: 'koniec',
         powod: `straz:${wynik.rodzaj}`,
+        usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
+      };
+      return;
+    }
+    // Koszt oceny dopisuje tylko to miejsce, poza zużyciem z `koniec`: raz, także gdy tura się zerwie.
+    const praca = (async () => {
+      const o = await ocenKryzys(modelOceny, pytanie, z.signal);
+      if (o.usage) {
+        await koszt
+          .dodaj(kosztUsd(o.usage))
+          .catch(() => console.error('[asystent] koszt oceny: zapis nieudany'));
+      }
+      return o.werdykt;
+    })();
+    waitUntil(praca);
+    const werdykt = await praca;
+    if (werdykt === 'kryzys') {
+      // Jak przy trafieniu z listy zwrotów: bez modelu czatu, narzędzi, kart i znacznika wiadomości.
+      yield { type: 'tekst', delta: odpowiedzOceny(z.messages, ODPOWIEDZI_KRYZYS) };
+      yield {
+        type: 'koniec',
+        powod: 'straz:kryzys',
         usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
       };
       return;
@@ -518,7 +551,11 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     };
     const odpowiedz = straze.strazWyjscia(
       zOznaczeniemOdrzuconej(
-        petla.strumien({ messages, signal: z.signal }),
+        petla.strumien({
+          // Tylko jawne „NIE” zdejmuje regułę; przy błędzie i innej odpowiedzi prompt jest bez zmian.
+          messages: werdykt === 'nie' ? bezRegulyKryzysu(messages) : messages,
+          signal: z.signal,
+        }),
         oznaczOdrzucona,
         oznaczUcieta,
       ),

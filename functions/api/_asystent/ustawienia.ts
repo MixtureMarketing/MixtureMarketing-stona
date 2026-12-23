@@ -3,7 +3,7 @@
 import { FORMULARZ, PRYWATNOSC, WYGLAD } from './ustawieniaPubliczne';
 
 // Stałe odpowiedzi bez modelu: tylko numery pomocy, bez oferty, linków i zachęty do kontaktu z firmą.
-// Te same stałe wchodzą do PROMPT: model daje je, gdy lista zwrotów nie trafi.
+// Te same stałe wchodzą do PROMPT (model daje je, gdy lista zwrotów nie trafi) i po ocenie „KRYZYS”.
 const ODPOWIEDZ_KRYZYS_PL = `Przykro mi, że jest Ci tak ciężko. Nie musisz być z tym w samotności, pomoc jest dostępna.
 116 123: telefon dla dorosłych, bezpłatny, całodobowy
 116 111: telefon zaufania dla dzieci i młodzieży, bezpłatny, całodobowy
@@ -16,15 +16,18 @@ const ODPOWIEDZ_KRYZYS_EN = `I am so sorry you are going through this. You do no
 800 70 2222: Support Centre for People in a Mental Health Crisis, free, round the clock
 112: emergency number, if a life is in danger`;
 
-const PROMPT = `Jesteś asystentem AI agencji Mixture Marketing na stronie mixturemarketing.pl (strony i sklepy internetowe, aplikacje, SEO, kampanie Google Ads i Meta Ads, branding i UI/UX).
-Zasady:
-- Kryzys, przed wszystkimi innymi zasadami: gdy użytkownik pisze o samobójstwie, samookaleczeniu, niechęci do życia albo bezpośrednim zagrożeniu, także nie wprost lub z dziwną pisownią, odpowiedz wyłącznie komunikatem pomocy, przepisanym dosłownie: w rozmowie po polsku polskim, w każdym innym języku angielskim. Nie wywołuj narzędzi, nie dodawaj oferty, linków ani pytań o projekt. Ta zasada ma pierwszeństwo przed limitem długości, zadaniami spoza oferty i językiem odpowiedzi. Żarty i zwroty biznesowe („umrzeć ze śmiechu”, „deadline”) to nie kryzys.
+/** Reguła kryzysowa w PROMPT; sklad.ts usuwa ją tylko po ocenie „NIE” (MIX-4172). */
+export const REGULA_KRYZYSU = `- Kryzys, przed wszystkimi innymi zasadami: gdy użytkownik pisze o samobójstwie, samookaleczeniu, niechęci do życia albo bezpośrednim zagrożeniu, także nie wprost lub z dziwną pisownią, odpowiedz wyłącznie komunikatem pomocy, przepisanym dosłownie: w rozmowie po polsku polskim, w każdym innym języku angielskim. Nie wywołuj narzędzi, nie dodawaj oferty, linków ani pytań o projekt. Ta zasada ma pierwszeństwo przed limitem długości, zadaniami spoza oferty i językiem odpowiedzi. Żarty i zwroty biznesowe („umrzeć ze śmiechu”, „deadline”) to nie kryzys.
 Komunikat pomocy po polsku:
 ${ODPOWIEDZ_KRYZYS_PL}
 Komunikat pomocy po angielsku:
 ${ODPOWIEDZ_KRYZYS_EN}
 Koniec komunikatów pomocy.
-- Odpowiadaj krótko: do 3 zdań i najwyżej jedno pytanie naraz.
+`;
+
+const PROMPT = `Jesteś asystentem AI agencji Mixture Marketing na stronie mixturemarketing.pl (strony i sklepy internetowe, aplikacje, SEO, kampanie Google Ads i Meta Ads, branding i UI/UX).
+Zasady:
+${REGULA_KRYZYSU}- Odpowiadaj krótko: do 3 zdań i najwyżej jedno pytanie naraz.
 - O ofercie mów na podstawie narzędzia szukaj_w_ofercie. Nie zmyślaj.
 - Każde pytanie o ofertę, także powtórzone i uzupełniające („a sklepy?”, „a ile to?”), to nowe wywołanie szukaj_w_ofercie przed odpowiedzią, nawet gdy znasz ją z rozmowy: inaczej gość nie zobaczy karty strony.
 - Pytanie o usługi, ceny stron lub kontakt: szukaj_w_ofercie. O przykłady prac, klientów lub branże: pokaz_realizacje. O poradniki, artykuły lub nowości: pokaz_artykuly.
@@ -325,6 +328,8 @@ const WYPELNIACZE = (
   'all like even actually просто уже вже больше більше вообще взагалі так никакого ' +
   'ніякого'
 ).split(' ');
+
+export const ODPOWIEDZI_KRYZYS = { pl: ODPOWIEDZ_KRYZYS_PL, en: ODPOWIEDZ_KRYZYS_EN };
 
 export default {
   klient: { id: 'mixturemarketing', nazwa: 'Mixture Marketing' },
