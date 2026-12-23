@@ -3147,6 +3147,57 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
         await zostaw(env, token, 'WYSZEDL', '');
         expect(await cztery(env, token)).toEqual([1]);
       });
+
+      /** Pierwsza tura z wstrzymanym zapisem znacznika pary; dalsze zapisy już nie czekają. */
+      async function zWstrzymanymZnacznikiem() {
+        const s = zPodgladem();
+        const token = await start(s.env);
+        let pusc!: () => void;
+        s.stan.brama = new Promise<void>((r) => (pusc = r));
+        const gosc = await otworz(s.env, token, 'PIERWSZA');
+        await gosc.doczytajDo('event: koniec');
+        await vi.waitFor(() => expect(s.stan.czeka).toBe(true));
+        s.stan.brama = null;
+        const zapisz = async () => {
+          pusc();
+          await Promise.all(gosc.prace);
+        };
+        return { ...s, token, gosc, zapisz };
+      }
+
+      it('koniec przychodzi przed zapisem znacznika pary; zapis trzyma waitUntil', async () => {
+        const { gosc, zapisz } = await zWstrzymanymZnacznikiem();
+        // Czekanie na zapis skończyłoby się limitem licznika i wpisem w logu.
+        expect(logi.join()).not.toContain('znacznik pary');
+        const skonczone = await Promise.race([
+          Promise.all(gosc.prace).then(() => true),
+          new Promise<boolean>((r) => setTimeout(() => r(false), 100)),
+        ]);
+        expect(skonczone).toBe(false);
+        await zapisz();
+        expect(logi.join()).not.toContain('znacznik pary');
+      });
+
+      it('następna wiadomość przed znacznikiem: poprzednia tura idzie do modelu cała', async () => {
+        const { token, tura, zapisz } = await zWstrzymanymZnacznikiem();
+        await tura(token, PO);
+        expect(odUzytkownika()).toEqual(['PIERWSZA', PO]);
+        expect(odAsystenta()).toEqual(['Dzień dobry']);
+        await zapisz();
+      });
+
+      it.each([
+        ['odmowa', () => odmowa400('violence')],
+        ['ucięcie za przemoc', zaPrzemoc],
+      ])('przed znacznikiem przychodzi %s: poprzednia wiadomość wypada', async (_n, odp) => {
+        const { token, tura, zapisz } = await zWstrzymanymZnacznikiem();
+        modelRaz(odp);
+        await tura(token, 'DRUGA');
+        await zapisz();
+        await tura(token, PO);
+        // Ze znacznikiem na czas zostałaby; bez niego do modelu idzie mniej, nigdy więcej.
+        expect(odUzytkownika()).not.toContain('PIERWSZA');
+      });
     });
   });
 });
@@ -3642,6 +3693,8 @@ describe('MIX-4172: osobna ocena kryzysu w turze', () => {
       const b = wstrzymaj(s.env, zapisNie(s.cache, PYTANIE));
       const t = await naZywo(s.env, s.token, PYTANIE);
       expect(await t.odp.text()).toContain('Dzień dobry');
+      // Koniec nie czeka też na znacznik pary, więc może przyjść, zanim zapis „NIE” ruszy.
+      await vi.waitFor(() => expect(b.trafione).toHaveLength(1));
       // Czekanie na zapis skończyłoby się limitem licznika i wpisem w logu.
       expect(logi.join('\n')).not.toContain('znacznik oceny');
       expect(b.trafione).toHaveLength(1);

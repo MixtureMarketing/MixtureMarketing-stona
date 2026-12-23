@@ -296,6 +296,9 @@ export async function* zOznaczeniemOdrzuconej(
 /**
  * MIX-4145: po zwykle zakończonej turze (nie `straz:*`, nie filtr, nie błąd, nie rozłączenie) `oznacz`
  * dostaje całą odpowiedź, taką jaką rdzeń zapisze w historii, przed zdarzeniem końca.
+ *
+ * MIX-4161: koniec nie czeka na zapis znacznika (`oznacz` w czacie oddaje go do `waitUntil`). Następna
+ * wiadomość może więc przyjść przed znacznikiem; brak znacznika może tylko usunąć z historii więcej.
  */
 export async function* zeZnacznikiemPary(
   zrodlo: AsyncIterable<ZdarzenieModelu>,
@@ -631,7 +634,7 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     });
     yield* zeZnacznikiemPary(zKartami, z.signal, async (calosc) => {
       if (tresc !== null) {
-        await zapiszZnaczniki([kluczPary(z.rozmowa, tresc, calosc)], 'pary');
+        waitUntil(zapiszZnaczniki([kluczPary(z.rozmowa, tresc, calosc)], 'pary'));
       }
     });
   }
