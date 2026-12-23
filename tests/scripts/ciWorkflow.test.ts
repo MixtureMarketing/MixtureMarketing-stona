@@ -3363,3 +3363,118 @@ describe('MIX-4091: pliki prywatnego pakietu nie trafiają do dist (job ci i skr
     ]);
   });
 });
+
+/**
+ * MIX-4091 (allowlista, fail-closed): joby wdrożenia mają dist i node_modules tuż przed wgraniem,
+ * więc dopisek w dowolnym kroku mógłby wgrać prywatny pakiet. Kroki porównane w całości bez `name`.
+ */
+const KLUCZE_JOBA_WDROZENIA =
+  'environment,if,name,needs,permissions,runs-on,steps,timeout-minutes'.split(',');
+const RUN_COMMIT = (galaz: string) =>
+  `SHORT_SHA=$(echo "\${{ github.sha }}" | cut -c1-7)\necho "msg=CI deploy $SHORT_SHA (${galaz})" >> $GITHUB_OUTPUT\n`;
+const WGRANIE = (sekret: string, command: string) => ({
+  uses: 'cloudflare/wrangler-action@v4',
+  with: { apiToken: API_TOKEN(sekret), accountId: ACCOUNT_ID, wranglerVersion: '4', command },
+});
+const TOKEN = (env: string, sekret: string) => ({
+  id: 'token',
+  env: { CF_TOKEN: API_TOKEN(sekret) },
+  run: RUN_TOKEN(env, sekret),
+});
+const TURNSTILE = (sekret: string, cel: string) => ({
+  env: { CF_API_TOKEN: API_TOKEN(sekret), CF_ACCOUNT_ID: ACCOUNT_ID },
+  run: `bash scripts/ci-turnstile-deploy.sh ${cel}`,
+});
+const CHECKOUT = { uses: 'actions/checkout@v7' };
+const POBRANIE_DIST = (name: string) => ({
+  uses: 'actions/download-artifact@v8',
+  with: { name, path: 'dist' },
+});
+const INSTALACJA = [
+  { uses: 'actions/setup-node@v7', with: POCZATEK_CI[3].with },
+  { env: ENV_KLUCZA, run: KROK_KLUCZA.run },
+  { run: RUN_WRANGLER },
+];
+const JOBY_WDROZENIA: Record<string, { klucze: string[]; kroki: unknown[] }> = {
+  [JOB_PREVIEW]: {
+    klucze: [...KLUCZE_JOBA_WDROZENIA, 'outputs'],
+    kroki: [
+      CHECKOUT,
+      POBRANIE_DIST(ARTEFAKT_PREVIEW),
+      ...INSTALACJA,
+      TOKEN('preview', SEKRET_PREVIEW),
+      { id: 'commit_dev', run: RUN_COMMIT('dev') },
+      TURNSTILE(SEKRET_PREVIEW, 'preview dev'),
+      { id: 'deploy', ...WGRANIE(SEKRET_PREVIEW, KOMENDA_DEV) },
+    ],
+  },
+  [JOB_PROD]: {
+    klucze: KLUCZE_JOBA_WDROZENIA,
+    kroki: [
+      CHECKOUT,
+      POBRANIE_DIST(ARTEFAKT),
+      { run: RUN_ENV_GUARD, env: { GITHUB_TOKEN: '${{ github.token }}' } },
+      ...INSTALACJA,
+      { run: RUN_GUARD },
+      { id: 'commit', run: RUN_COMMIT('main') },
+      TOKEN('production', SEKRET_PROD),
+      TURNSTILE(SEKRET_PROD, 'prod main'),
+      WGRANIE(SEKRET_PROD, KOMENDA_MAIN),
+    ],
+  },
+};
+
+function naruszeniaJobowWdrozen(w: Workflow): string[] {
+  const bledy: string[] = [];
+  for (const [id, wzor] of Object.entries(JOBY_WDROZENIA)) {
+    const z: Zadanie = w.jobs[id] ?? { steps: [] };
+    const klucze = Object.keys(z).sort();
+    if (kanon(klucze) !== kanon([...wzor.klucze].sort()))
+      bledy.push(`job ${id}: klucze joba inne niż allowlista (${klucze.join(', ')})`);
+    const n = Math.max(z.steps.length, wzor.kroki.length);
+    for (let j = 0; j < n; j++)
+      if (kanon(trescKroku(z.steps[j])) !== kanon(wzor.kroki[j]))
+        bledy.push(`job ${id}: treść kroku ${j} inna niż allowlista`);
+  }
+  return bledy;
+}
+
+describe('MIX-4091: pliki prywatnego pakietu nie trafiają do dist (joby wdrożenia)', () => {
+  const job = (w: Workflow, id: string) => w.jobs[id] as Record<string, unknown>;
+  const krok = (w: Workflow, id: string, krokId: string) =>
+    w.jobs[id].steps.find((k) => k.id === krokId)!;
+  const KOPIA = 'cp -r node_modules/asystent-rdzen dist/x\n';
+
+  it('prawdziwy ci.yml przechodzi, także z inną nazwą kroku', () => {
+    const w = kopia();
+    expect(naruszeniaJobowWdrozen(w)).toEqual([]);
+    krokiPreview(w)[0].name = 'Kod';
+    expect(naruszeniaJobowWdrozen(w)).toEqual([]);
+  });
+
+  it.each<[string, (w: Workflow) => unknown, string]>([
+    [
+      'kopia pakietu w commit_dev',
+      (w) => (krok(w, JOB_PREVIEW, 'commit_dev').run += KOPIA),
+      'job deploy-preview: treść kroku 6 inna',
+    ],
+    [
+      'kopia pakietu w commit',
+      (w) => (krok(w, JOB_PROD, 'commit').run += KOPIA),
+      'job deploy-prod: treść kroku 7 inna',
+    ],
+    [
+      'dodatkowe env kroku',
+      (w) => (krok(w, JOB_PREVIEW, 'commit_dev').env = { BASH_ENV: 'x' }),
+      'job deploy-preview: treść kroku 6 inna',
+    ],
+    ['env joba', (w) => (job(w, JOB_PREVIEW).env = { BASH_ENV: 'x' }), 'deploy-preview: klucze'],
+    ['krok na końcu', (w) => krokiProd(w).push({ run: 'echo x' }), 'deploy-prod: treść kroku 11'],
+    ['usunięty ostatni krok', (w) => krokiPreview(w).pop(), 'deploy-preview: treść kroku 8'],
+    ['brak joba', (w) => delete (w.jobs as Partial<Workflow['jobs']>)[JOB_PROD], 'prod: klucze'],
+  ])('psute: %s', (_n, zepsuj, komunikat) => {
+    const w = kopia();
+    zepsuj(w);
+    expect(naruszeniaJobowWdrozen(w).join('\n')).toMatch(komunikat);
+  });
+});
