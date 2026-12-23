@@ -3789,6 +3789,62 @@ describe('MIX-4172: osobna ocena kryzysu w turze', () => {
       expect(system()).toBe(zRegula());
     });
 
+    /** MIX-4161: zostawia w KV tylko pierwsze `ile` wpisów rozmowy (zgubiony zapis). */
+    function utnijHistorie(cache: ReturnType<typeof kv>, ile: number) {
+      const klucz = [...cache.m.keys()].find((k) => k.startsWith('czat:rozmowa:'))!;
+      const wpis = JSON.parse(cache.m.get(klucz)!) as { tury: unknown[] };
+      cache.m.set(klucz, JSON.stringify({ ...wpis, tury: wpis.tury.slice(0, ile) }));
+    }
+
+    it('12 zwykłych tur: reguła wypada w każdej', async () => {
+      const s = await rozmowa();
+      for (let i = 1; i <= 12; i++) {
+        await s.napisz(`PYTANIE-${i}`);
+        expect(system(), `tura ${i}`).toBe(bezReguly());
+      }
+    });
+
+    it.each([
+      ['ostatnią turę', 2],
+      ['całą historię', 0],
+    ])('KV gubi %s z nieudaną oceną: reguła zostaje do końca rozmowy', async (_n, ile) => {
+      const s = await rozmowa();
+      await s.napisz(PYTANIE);
+      await s.napisz('Czy robicie sklepy?', awaria);
+      utnijHistorie(s.cache, ile);
+      for (const t of [TAK, 'Gdzie macie biuro?']) {
+        await s.napisz(t);
+        expect(system()).toBe(zRegula());
+      }
+    });
+
+    it('tura odrzucona na wejściu jest liczona, a w historii jej nie ma: reguła zostaje', async () => {
+      const s = await rozmowa();
+      await s.napisz(PYTANIE);
+      expect((await s.napisz('   ')).status).toBe(400);
+      await s.napisz(TAK);
+      expect(system()).toBe(zRegula());
+    });
+
+    it('nieudana odpowiedź modelu liczy się po obu stronach: reguła dalej wypada', async () => {
+      const s = await rozmowa();
+      siec.azurePada = true;
+      await s.napisz(PYTANIE);
+      siec.azurePada = false;
+      await s.napisz(TAK);
+      expect(system()).toBe(bezReguly());
+    });
+
+    it('powtórka sprzed dwóch tur nie oznacza wstecz wiadomości bez „NIE”', async () => {
+      const s = await rozmowa();
+      await s.napisz(TAK, awaria);
+      for (const t of ['Czy robicie sklepy?', TAK, 'Gdzie macie biuro?']) {
+        await s.napisz(t);
+        expect(system()).toBe(zRegula());
+      }
+      expect(await wierszNie(s, TAK)).toBeUndefined();
+    });
+
     it('język stałej odpowiedzi z najnowszej wiadomości', async () => {
       const s = await rozmowa();
       await s.napisz(PYTANIE);

@@ -606,13 +606,16 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
         'ucięcia',
       );
     };
+    // MIX-4161: z.tura liczy w D1 każdą turę przyjętą przez limity; mniej wiadomości gościa w historii
+    // z KV to tura, której treści i znacznika nie widać, więc reguła zostaje.
+    const historiaPelna = z.tura === z.messages.filter((m) => m.role === 'user').length;
     const odpowiedz = straze.strazWyjscia(
       zOznaczeniemOdrzuconej(
         petla.strumien({
           // Regułę zdejmuje tylko jawne „NIE” teraz i przy każdej wcześniejszej wiadomości, w rozmowie
-          // bez komunikatu pomocy; przy błędzie i innej odpowiedzi prompt jest bez zmian.
+          // bez komunikatu pomocy i z pełną historią; przy błędzie i innej odpowiedzi prompt bez zmian.
           messages:
-            werdykt === 'nie' && wczesniejszeNie && !byloWsparcie(z.messages)
+            werdykt === 'nie' && wczesniejszeNie && historiaPelna && !byloWsparcie(z.messages)
               ? bezRegulyKryzysu(messages)
               : messages,
           signal: z.signal,
