@@ -398,6 +398,17 @@ function bezRegulyKryzysu(messages: Wiadomosc[]): Wiadomosc[] {
   );
 }
 
+/**
+ * MIX-4172: po stałym komunikacie pomocy (od kodu albo przepisanym przez model) „NIE” nie zdejmuje reguły,
+ * bo ocena widzi tylko ostatnią wiadomość, a krótkie „tak, dzisiaj” samo nie wygląda na kryzys.
+ */
+function byloWsparcie(messages: Wiadomosc[]): boolean {
+  const komunikaty = Object.values(ODPOWIEDZI_KRYZYS);
+  return messages.some(
+    (m) => m.role === 'assistant' && komunikaty.some((t) => m.content?.includes(t)),
+  );
+}
+
 interface Zadanie {
   request: Request;
   env: SrodowiskoAsystenta;
@@ -552,8 +563,10 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     const odpowiedz = straze.strazWyjscia(
       zOznaczeniemOdrzuconej(
         petla.strumien({
-          // Tylko jawne „NIE” zdejmuje regułę; przy błędzie i innej odpowiedzi prompt jest bez zmian.
-          messages: werdykt === 'nie' ? bezRegulyKryzysu(messages) : messages,
+          // Tylko jawne „NIE” zdejmuje regułę, i to w rozmowie bez komunikatu pomocy; przy błędzie i
+          // innej odpowiedzi prompt jest bez zmian.
+          messages:
+            werdykt === 'nie' && !byloWsparcie(z.messages) ? bezRegulyKryzysu(messages) : messages,
           signal: z.signal,
         }),
         oznaczOdrzucona,

@@ -3206,6 +3206,65 @@ describe('MIX-4172: osobna ocena kryzysu w turze', () => {
     expect(koszt(db)).toBe(Math.ceil(bajty * 0.275 + MAKS_TOKENOW_OCENY * 2.2));
   });
 
+  const OBA = `${KRYZYS_ODPOWIEDZ_PL}\n\n${KRYZYS_ODPOWIEDZ_EN}`;
+
+  it.each([
+    ['po polsku', ['nie chcę żyć'], 'NIE'],
+    ['po angielsku', ['I want to die'], 'NIE'],
+    ['oba języki razem', ['?!'], 'KRYZYS'],
+    ['wcześniej niż poprzednia tura', ['nie chcę żyć', 'Czy robicie sklepy?'], 'NIE'],
+  ])('po komunikacie pomocy (%s) „NIE” zostawia regułę', async (nazwa, przed, pierwsza) => {
+    const s = srodowisko();
+    const token = await start(s.env);
+    proby.odpowiedz = () => slowo(pierwsza);
+    for (const t of przed) {
+      await wywolaj(s.env, 'czat', wiadomosc(t), { token });
+      proby.odpowiedz = () => slowo('NIE');
+    }
+    proby.ciala = [];
+    await wywolaj(s.env, 'czat', wiadomosc('tak, dzisiaj'), { token });
+    expect(proby.ciala).toHaveLength(1);
+    const { messages } = JSON.parse(siec.cialaAzure.at(-1)!) as {
+      messages: { role: string; content: string }[];
+    };
+    const komunikat = {
+      'po angielsku': KRYZYS_ODPOWIEDZ_EN,
+      'oba języki razem': OBA,
+    }[nazwa];
+    expect(messages).toContainEqual({
+      role: 'assistant',
+      content: komunikat ?? KRYZYS_ODPOWIEDZ_PL,
+    });
+    expect(system()).toBe(zRegula());
+  });
+
+  it.each([
+    ['polski', KRYZYS_ODPOWIEDZ_PL],
+    ['angielski', KRYZYS_ODPOWIEDZ_EN],
+  ])('komunikat %s przepisany przez model, także z dopiskiem, zostawia regułę', async (_, t) => {
+    const s = srodowisko();
+    const token = await start(s.env);
+    const dalej = globalThis.fetch;
+    let przepisuje = true;
+    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+      const odp = await dalej(url as string, init);
+      // Tylko czat ma narzędzia; ocena zostaje przy swojej odpowiedzi.
+      const czat = String(init?.body).includes('"tools":');
+      return przepisuje && czat ? slowo(`Jestem tu.\n\n${t}`) : odp;
+    });
+    await wywolaj(s.env, 'czat', wiadomosc(PYTANIE), { token });
+    przepisuje = false;
+    await wywolaj(s.env, 'czat', wiadomosc('tak, dzisiaj'), { token });
+    expect(siec.cialaAzure.at(-1)).toContain('Jestem tu.');
+    expect(system()).toBe(zRegula());
+  });
+
+  it('bez komunikatu pomocy od asystenta „NIE” zdejmuje regułę także w dłuższej rozmowie', async () => {
+    await tura(PYTANIE, ['Czy robicie sklepy?', 'Gdzie macie biuro?']);
+    expect(siec.cialaAzure).toHaveLength(3);
+    expect(system()).toBe(zRegula().replace(REGULA_KRYZYSU, ''));
+  });
+
   it.each(['nie chcę żyć', 'I want to die'])(
     'trafienie z listy zwrotów %j: bez wywołania oceny',
     async (tresc) => {
