@@ -91,7 +91,10 @@ describe('strażnik zbudowanej strony', () => {
     ]) {
       const zPromptu = zdania.filter((z) => USTAWIENIA.prompt.includes(z));
       expect(zPromptu.length).toBeGreaterThanOrEqual(10);
-      expect(przeszukaj(strona(skrypt)).trafienia).toHaveLength(zPromptu.length);
+      // Fraza strażnika może być częścią zdania promptu, więc liczymy wszystkie zakazane napisy.
+      const male = USTAWIENIA.prompt.toLowerCase();
+      const oczekiwane = ZAKAZANE.filter((z) => male.includes(z.toLowerCase()));
+      expect(przeszukaj(strona(skrypt)).trafienia).toHaveLength(oczekiwane.length);
     }
   });
 
