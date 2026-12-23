@@ -323,3 +323,49 @@ describe('K4: tylko odczyt biblioteki', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('MIX-4145: biblioteka cen czytana raz na żądanie', () => {
+  const WIECEJ = { project_goal: 'x', custom_logic: true };
+  const powiedzNa = async (
+    n: Awaited<ReturnType<typeof narzedzie>>,
+    arg: Record<string, unknown>,
+  ) => (await n.wykonaj(n.waliduj(arg), kontekst)).dlaModelu;
+
+  it('wywołania jednego żądania dzielą odczyt, a wyniki są jak przy osobnych', async () => {
+    const { db, sqle } = makeDB();
+    const n = await narzedzie(db);
+    const przed = sqle.length;
+    const razem = await Promise.all([powiedzNa(n, { project_goal: 'x' }), powiedzNa(n, WIECEJ)]);
+    razem.push(await powiedzNa(n, { project_goal: 'x' }));
+    expect(sqle.length - przed).toBe(12);
+    expect(razem).toEqual([
+      await powiedz({ project_goal: 'x' }),
+      await powiedz(WIECEJ),
+      await powiedz({ project_goal: 'x' }),
+    ]);
+  });
+
+  it('nowe żądanie czyta od nowa', async () => {
+    const { db, sqle } = makeDB();
+    await powiedz({ project_goal: 'x' }, db);
+    const po = sqle.length;
+    await powiedz({ project_goal: 'x' }, db);
+    expect(sqle.length).toBe(po * 2);
+  });
+
+  it('nieudany odczyt nie jest ponawiany w tym samym żądaniu', async () => {
+    const { db } = makeDB();
+    let proby = 0;
+    const zla = {
+      prepare: (sql: string) => {
+        if (!sql.includes('est_params')) return db.prepare(sql);
+        proby++;
+        throw new Error('D1');
+      },
+    } as unknown as D1Database;
+    const n = await narzedzie(zla);
+    expect(await powiedzNa(n, { project_goal: 'x' })).toBe(BRAK_CENY);
+    expect(await powiedzNa(n, { project_goal: 'x' })).toBe(BRAK_CENY);
+    expect(proby).toBe(1);
+  });
+});

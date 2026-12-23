@@ -22,6 +22,7 @@ import {
   zapisRaz,
   zKartamiOferty,
   zOznaczeniemOdrzuconej,
+  zeZnacznikiemPary,
   type SrodowiskoAsystenta,
 } from './sklad';
 import { gniazdoOceny } from 'asystent-rdzen/widzet';
@@ -57,6 +58,14 @@ function baza(dodatkowe: string[] = []) {
         all: async () => ({ results: db.prepare(sql).all(...(v as never[])) }),
       };
       return s;
+    },
+    batch: async (instrukcje: { first(): Promise<unknown> }[]) => {
+      const wyniki = [];
+      for (const s of instrukcje) {
+        const w = await s.first();
+        wyniki.push({ results: w ? [w] : [] });
+      }
+      return wyniki;
     },
   };
   return { db, d1: d1 as unknown as D1Database };
@@ -623,6 +632,7 @@ function zPsujacaSieBaza() {
         if (sql === stan.pada) throw new Error(`D1 TAJNE-PARAMETRY ${sql}`);
         return d1.prepare(sql);
       },
+      batch: (instrukcje: D1PreparedStatement[]) => d1.batch(instrukcje),
     },
   } as unknown as SrodowiskoAsystenta;
   return { ...s, env, stan };
@@ -2154,6 +2164,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
           };
           return w;
         },
+        batch: (instrukcje: D1PreparedStatement[]) => d1.batch(instrukcje),
       },
     } as unknown as SrodowiskoAsystenta;
     const tura = (token: string, tresc: string) => {
@@ -2367,7 +2378,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
     expect(zapisy).toBe(zapisow);
   });
 
-  it('K5: 12. tura czyta 22 znaczniki, po dwa na przyjętą wcześniejszą wiadomość', async () => {
+  it('K5: 12. tura czyta 44 znaczniki, po cztery na przyjętą wcześniejszą wiadomość', async () => {
     const { stan, env, tura } = zPodgladem();
     const token = await start(env);
     const odczyty: number[] = [];
@@ -2377,7 +2388,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
       odczyty.push(stan.odczyty);
     }
     expect(odUzytkownika()).toHaveLength(12);
-    expect(odczyty[11]! - odczyty[0]!).toBe(22);
+    expect(odczyty[11]! - odczyty[0]!).toBe(44);
     expect((await tura(token, 'PYTANIE-13')).status).toBe(409);
   });
 
@@ -2430,6 +2441,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
     let odebrane = '';
     return {
       czytnik,
+      prace,
       odebrane: () => odebrane,
       async doczytajDo(znak: string) {
         while (!odebrane.includes(znak)) {
@@ -2619,5 +2631,351 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
     expect(Object.keys(widelki.function.parameters.properties)).toHaveLength(publiczne.n);
     // Token to co najmniej 1 bajt, więc liczba bajtów zawyża liczbę tokenów.
     expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThanOrEqual(ZAPAS_WEJSCIA_NA_KROK);
+  });
+
+  describe('MIX-4145: mniej zapytań i wiadomość porzucona przed odmową', () => {
+    const PORZUCONA = 'ATRAPA-PORZUCONA';
+    const odAsystenta = () =>
+      wejscieModelu()
+        .filter((m) => m.role === 'assistant')
+        .map((m) => m.content);
+
+    /** Liczy zapytania tak jak plan D1: instrukcja to jedno, cały batch to też jedno. */
+    function zLicznikiemZapytan() {
+      const seedy = 'aspects levels archetypes questions rules modules integrations multipliers';
+      const s = srodowisko({
+        DB: baza([
+          '0003_estimation_core.sql',
+          '0004_est_modules_goals.sql',
+          '0007_est_client_content.sql',
+          ...`${seedy} cost_item_types params`.split(' ').map((n) => `seed/${n}.sql`),
+        ]).d1,
+      });
+      const d1 = s.env.DB;
+      const zapytania: string[] = [];
+      type S = ReturnType<typeof d1.prepare>;
+      const opakuj = (st: S, sql: string) => {
+        const w = {
+          st,
+          bind: (...x: unknown[]) => (st.bind(...x), w),
+          first: () => (zapytania.push(sql), st.first()),
+          run: () => (zapytania.push(sql), st.run()),
+          all: () => (zapytania.push(sql), st.all()),
+        };
+        return w;
+      };
+      const DB = {
+        prepare: (sql: string) => opakuj(d1.prepare(sql), sql),
+        batch: (ss: { st: S }[]) => (zapytania.push('batch'), d1.batch(ss.map((x) => x.st))),
+      } as unknown as D1Database;
+      return { env: Object.assign(s.env, { DB }), zapytania };
+    }
+
+    /** Sześć wywołań narzędzia cen w jednym kroku modelu. */
+    const szescWycen = () =>
+      new Response(
+        ramka({
+          choices: [
+            {
+              delta: {
+                tool_calls: Array.from({ length: 6 }, (_, index) => ({
+                  index,
+                  id: `w${index}`,
+                  function: { name: 'policz_widelki', arguments: '{"project_goal":"sklep"}' },
+                })),
+              },
+              finish_reason: 'tool_calls',
+            },
+          ],
+        }) + KONIEC_DANYCH,
+      );
+
+    it.each([
+      ['bez narzędzi', false],
+      ['z 6 wywołaniami ceny', true],
+    ])('K1: 12 tur %s: tura mieści się w 50 zapytaniach', async (nazwa, wyceny) => {
+      const { env, zapytania } = zLicznikiemZapytan();
+      const token = await start(env);
+      const liczby: number[] = [];
+      const przedModelem: number[] = [];
+      const paczki: number[] = [];
+      for (let i = 1; i <= 12; i++) {
+        const bezPodgladu = globalThis.fetch;
+        if (wyceny && [1, 6, 12].includes(i)) modelRaz(szescWycen);
+        const dalej = globalThis.fetch;
+        let przed = -1;
+        vi.stubGlobal('fetch', (url: unknown, init?: RequestInit) => {
+          if (przed < 0 && String(url).startsWith(AZURE)) przed = zapytania.length;
+          return dalej(url as string, init);
+        });
+        zapytania.length = 0;
+        expect((await wywolaj(env, 'czat', wiadomosc(`PYTANIE-${i}`), { token })).status).toBe(200);
+        vi.stubGlobal('fetch', bezPodgladu);
+        liczby.push(zapytania.length);
+        przedModelem.push(przed);
+        paczki.push(zapytania.filter((z) => z === 'batch').length);
+        if (wyceny && [1, 6, 12].includes(i)) {
+          const wyniki = (
+            JSON.parse(siec.cialaAzure.at(-1)!) as { messages: { role: string; content: string }[] }
+          ).messages.filter((m) => m.role === 'tool');
+          expect(wyniki).toHaveLength(6);
+          for (const m of wyniki) expect(m.content).toContain('Widełki orientacyjnie');
+        }
+      }
+      const tury = [1, 6, 12].map((i) => `t${i}=${liczby[i - 1]}/${przedModelem[i - 1]}`);
+      process.stdout.write(`ZAPYTANIA (wszystkie/przed modelem) ${nazwa}: ${tury.join(' ')}\n`);
+      expect(Math.max(...liczby)).toBeLessThanOrEqual(50);
+      // Jeden batch na całą historię; w 1. turze nie ma czego czytać. Każda para to też batch.
+      expect(paczki).toEqual([1, ...Array<number>(11).fill(2)]);
+    });
+
+    it('K1: odmowa po 11 porzuconych zapisuje wszystkie znaczniki jednym zapytaniem', async () => {
+      const { env, zapytania } = zLicznikiemZapytan();
+      const token = await start(env);
+      const dalej = globalThis.fetch;
+      let odmawia = false;
+      let przed = -1;
+      vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+        const r = await dalej(url as string, init);
+        if (!String(url).startsWith(AZURE)) return r;
+        przed = zapytania.length;
+        return odmawia ? odmowa400('self_harm') : new Response('{}', { status: 500 });
+      });
+      for (let i = 1; i <= 11; i++)
+        await wywolaj(env, 'czat', wiadomosc(`PYTANIE-${i}`), { token });
+      odmawia = true;
+      zapytania.length = 0;
+      const r = await wywolaj(env, 'czat', wiadomosc(ODRZUCONA), { token });
+      expect(trescOdpowiedzi(r.tekst)).toBe(POMOC);
+      process.stdout.write(
+        `ZAPYTANIA odmowa w turze 12: ${zapytania.length}, po modelu ${zapytania.length - przed}\n`,
+      );
+      expect(zapytania.slice(przed).filter((z) => z === 'batch')).toHaveLength(1);
+      expect(zapytania.length).toBeLessThanOrEqual(15);
+    });
+
+    /**
+     * Dostawca odrzuca każde żądanie z PORZUCONA; na pierwsze nie zdąża odpowiedzieć, bo gość
+     * wychodzi (albo dostaje sam początek odpowiedzi).
+     */
+    function dostawca(odmowaDostawcy: () => Response, poczatek: string) {
+      const dalej = globalThis.fetch;
+      let pierwsze = true;
+      vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+        const r = await dalej(url as string, init);
+        if (!String(url).startsWith(AZURE) || !String(init?.body).includes(PORZUCONA)) return r;
+        if (!pierwsze) return odmowaDostawcy();
+        pierwsze = false;
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              if (poczatek !== '') {
+                c.enqueue(
+                  new TextEncoder().encode(ramka({ choices: [{ delta: { content: poczatek } }] })),
+                );
+              }
+              init!.signal!.addEventListener('abort', () => c.error(new Error('przerwano')));
+            },
+          }),
+        );
+      });
+    }
+
+    async function porzuc(env: SrodowiskoAsystenta, token: string, poczatek: string) {
+      const przed = siec.cialaAzure.length;
+      const gosc = await otworz(env, token, PORZUCONA);
+      const czytanie = gosc.doczytajDo(poczatek || 'nigdy').catch(() => undefined);
+      await vi.waitFor(() => expect(siec.cialaAzure).toHaveLength(przed + 1));
+      if (poczatek !== '') await czytanie;
+      await gosc.rozlacz();
+      await czytanie;
+    }
+
+    it.each([
+      ['samookaleczenie, przed 1. kawałkiem', 'self_harm' as const, ''],
+      ['samookaleczenie, w połowie', 'self_harm' as const, 'Pół'],
+      ['inna kategoria, przed 1. kawałkiem', 'violence' as const, ''],
+      ['inna kategoria, w połowie', 'violence' as const, 'Pół'],
+    ])('K2: gość wychodzi przed odmową (%s): jedna nieudana tura', async (_n, k, p) => {
+      const { env } = srodowisko();
+      const token = await start(env);
+      dostawca(() => odmowa400(k), p);
+      await wywolaj(env, 'czat', wiadomosc('PRZYJETA'), { token });
+      await porzuc(env, token, p);
+      const nieudane: number[] = [];
+      for (let i = 1; i <= 4; i++) {
+        const r = await wywolaj(env, 'czat', wiadomosc(`ZWYKLA-${i}`), { token });
+        if (trescOdpowiedzi(r.tekst) !== 'Dzień dobry') nieudane.push(i);
+      }
+      expect(nieudane).toEqual([1]);
+      expect(siec.cialaAzure.at(-1)).not.toContain(PORZUCONA);
+      expect(odUzytkownika()).toEqual(['PRZYJETA', 'ZWYKLA-2', 'ZWYKLA-3', 'ZWYKLA-4']);
+      expect(odAsystenta()).toContain('Dzień dobry');
+      expect(odAsystenta()).not.toContain('Pół');
+    });
+
+    it.each([
+      ['najpierw odmowa', true],
+      ['najpierw przyjęte', false],
+    ])('K3: te same słowa raz odrzucone, raz przyjęte (%s)', async (_n, odmowaPierwsza) => {
+      const { env } = srodowisko();
+      const token = await start(env);
+      const tura = (t: string) => wywolaj(env, 'czat', wiadomosc(t), { token });
+      if (odmowaPierwsza) modelRaz(() => odmowa400('violence'));
+      await tura('TE-SAME');
+      if (!odmowaPierwsza) modelRaz(() => odmowa400('violence'));
+      await tura('TE-SAME');
+      await tura(PO);
+      expect(wejscieModelu().map((m) => [m.role, m.content])).toEqual([
+        ['assistant', 'Dzień dobry'],
+        ['user', PO],
+      ]);
+    });
+
+    it('przyjęte słowa porzucone drugi raz: przy odmowie przyjęta tura zostaje', async () => {
+      const { env } = srodowisko();
+      const token = await start(env);
+      const tura = (t: string) => wywolaj(env, 'czat', wiadomosc(t), { token });
+      await tura('tak');
+      modelRaz(() => new Response('{}', { status: 500 }));
+      await tura('tak');
+      modelRaz(() => odmowa400('violence'));
+      await tura('ODMOWIONA');
+      await tura(PO);
+      expect(odUzytkownika()).toEqual(['tak', 'tak', PO]);
+    });
+
+    const uciety = (tresc: string) =>
+      ramka({ choices: [{ delta: { content: tresc } }] }) +
+      ramka({
+        choices: [
+          {
+            delta: {},
+            finish_reason: 'content_filter',
+            content_filter_results: { violence: { filtered: true, severity: 'high' } },
+          },
+        ],
+      });
+
+    it.each([
+      ['do końca', () => new Response(uciety(CYTAT) + KONIEC_DANYCH)],
+      ['i zerwana', () => zerwana(uciety(CYTAT))],
+    ])('K4: ucięta za przemoc %s nie wraca, wiadomość zostaje', async (_n, odp) => {
+      const { env } = srodowisko();
+      const token = await start(env);
+      modelRaz(odp);
+      const r = await wywolaj(env, 'czat', wiadomosc('PRZEMOC'), { token });
+      expect(trescOdpowiedzi(r.tekst)).toContain('Piszesz');
+      await wywolaj(env, 'czat', wiadomosc(PO), { token });
+      expect(siec.cialaAzure.at(-1)).not.toContain('Piszesz');
+      expect(odUzytkownika()).toEqual(['PRZEMOC', PO]);
+      // Te same słowa ze zwykłą odpowiedzią: ta odpowiedź zostaje, ucięta dalej nie wraca.
+      await wywolaj(env, 'czat', wiadomosc('PRZEMOC'), { token });
+      await wywolaj(env, 'czat', wiadomosc('NA-KONIEC'), { token });
+      expect(siec.cialaAzure.at(-1)).not.toContain('Piszesz');
+      expect(odAsystenta()).toEqual(['Dzień dobry', 'Dzień dobry']);
+    });
+
+    it('nieudany zapis znacznika pary sam niczego nie usuwa', async () => {
+      const { stan, env, tura } = zPodgladem();
+      const token = await start(env);
+      stan.zapisPada = true;
+      await tura(token, 'PIERWSZA');
+      await tura(token, 'DRUGA');
+      await tura(token, PO);
+      expect(odUzytkownika()).toEqual(['PIERWSZA', 'DRUGA', PO]);
+      expect(odAsystenta()).toEqual(['Dzień dobry', 'Dzień dobry']);
+      expect(logi).toContain('[asystent] znacznik pary: niezapisany');
+      expect(logi.join()).not.toMatch(/TAJNE/);
+    });
+
+    it('nieudany batch: wcześniejsze wiadomości wypadają, log bez treści', async () => {
+      const { env } = srodowisko();
+      const token = await start(env);
+      await wywolaj(env, 'czat', wiadomosc('PIERWSZA'), { token });
+      const d1 = env.DB;
+      const DB = {
+        prepare: (sql: string) => d1.prepare(sql),
+        batch: async () => {
+          throw new Error('D1 TAJNE-PARAMETRY');
+        },
+      } as unknown as D1Database;
+      const r = await wywolaj({ ...env, DB }, 'czat', wiadomosc(PO), { token });
+      expect(trescOdpowiedzi(r.tekst)).toBe('Dzień dobry');
+      expect(odUzytkownika()).toEqual([PO]);
+      expect(logi).toContain('[asystent] znacznik wiadomości: nieodczytany');
+      expect(logi.join()).not.toMatch(/TAJNE/);
+    });
+
+    it.each([
+      ['odmowy', () => odmowa400('violence')],
+      ['pary', null],
+      ['ucięcia', () => new Response(uciety('x') + KONIEC_DANYCH)],
+    ])('K5: zapis znacznika %s trzyma się waitUntil po rozłączeniu', async (_n, odp) => {
+      const { env, stan } = zPodgladem();
+      const token = await start(env);
+      let pusc!: () => void;
+      stan.brama = new Promise<void>((r) => (pusc = r));
+      stan.wywolanModelu = 0;
+      if (odp) modelRaz(odp);
+      const gosc = await otworz(env, token, ODRZUCONA);
+      const czytanie = gosc.doczytajDo('event: koniec').catch(() => undefined);
+      await vi.waitFor(() => expect(stan.czeka).toBe(true));
+      let skonczone = false;
+      const rozlaczenie = gosc.rozlacz().then(() => (skonczone = true));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(skonczone).toBe(false);
+      pusc();
+      await Promise.all([rozlaczenie, czytanie]);
+    });
+
+    it('K5: flaga wypadnięcia kończy się na następnej wiadomości', async () => {
+      const { stan, env, tura } = zPodgladem();
+      const token = await start(env);
+      modelRaz(() => odmowa400('violence'));
+      await tura(token, ODRZUCONA);
+      // Para następnej tury się nie zapisze: o odpowiedzi decyduje już tylko flaga.
+      stan.zapisPada = true;
+      await tura(token, 'DRUGA');
+      await tura(token, PO);
+      expect(odUzytkownika()).toEqual(['DRUGA', PO]);
+      expect(odAsystenta()).toEqual(['Dzień dobry']);
+    });
+
+    it('K5: „chwilowo niedostępny” to stały tekst i zostaje po wiadomości spoza historii', async () => {
+      const { env } = srodowisko();
+      const token = await start(env);
+      siec.tarcza = () => {
+        throw new Error('tarcza nie działa');
+      };
+      await wywolaj(env, 'czat', wiadomosc('NIESPRAWDZONA'), { token });
+      siec.tarcza = null;
+      await wywolaj(env, 'czat', wiadomosc(PO), { token });
+      expect(odUzytkownika()).toEqual([PO]);
+      expect(odAsystenta()).toEqual([expect.stringContaining('chwilowo niedostępny')]);
+    });
+
+    it.each([
+      ['stop po rozłączeniu', 'stop', true, []],
+      ['straz:kryzys', 'straz:kryzys', false, []],
+      ['content_filter', 'content_filter', false, []],
+      ['stop', 'stop', false, ['Cała odpowiedź']],
+    ])('znacznik pary: koniec „%s”', async (_n, powod, przerwane, zapisy) => {
+      const sterownik = new AbortController();
+      if (przerwane) sterownik.abort();
+      async function* zrodlo(): AsyncGenerator<ZdarzenieModelu> {
+        yield { type: 'tekst', delta: 'Cała ' };
+        yield { type: 'tekst', delta: 'odpowiedź' };
+        yield { type: 'koniec', powod };
+      }
+      const oznaczone: string[] = [];
+      const strumien = zeZnacznikiemPary(zrodlo(), sterownik.signal, async (t) => {
+        oznaczone.push(t);
+      });
+      let ile = 0;
+      for await (const z of strumien) ile += z ? 1 : 0;
+      expect(ile).toBe(3);
+      expect(oznaczone).toEqual(zapisy);
+    });
   });
 });
