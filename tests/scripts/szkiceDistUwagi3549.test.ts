@@ -212,6 +212,9 @@ describe('formy ataku na ścieżkę', () => {
     ['U+200B w środku słowa', 'portfolio/ai-q-pl\u200Bast/x.webp'],
     ['nazwa rozbita na dwa katalogi', 'portfolio/ai-q/plast/x.webp'],
     ['nazwa tylko w pliku w korzeniu dist', 'ai-q-plast-928.webp'],
+    ['trzy separatory w "proto---plast"', 'portfolio/proto---plast/x.webp'],
+    ['trzy separatory w "repo---mix-1275"', 'portfolio/repo---mix-1275/x.webp'],
+    ['trzy separatory w "repo-mix---1275"', 'portfolio/repo-mix---1275/x.webp'],
   ])('%s = trafienie i usunięcie', (_opis, rel) => {
     zapisz(rel);
     expect(znajdzSzkice(dir, {})).toEqual([{ plik: rel, flaga: FLAGA }]);
@@ -279,6 +282,28 @@ describe('dowiązania', () => {
     expect(fs.readdirSync(zew)).toEqual([]);
     expect(jestDowiazaniem('portfolio/neutralny')).toBe(true);
   });
+
+  // Odnośnik o neutralnej nazwie (dzisiejsze zachowanie, nie ochrona): strażnik ogląda nazwy widziane
+  // pod dist, nie cel dowiązania. Neutralna nazwa do pliku albo do katalogu o nazwie szkicu poza dist
+  // = brak trafienia.
+  // Zmierzona luka do osobnej karty, celowo bez asercji: dowiązanie wewnątrz dist do katalogu
+  // portfolio/ai-q-plast przeglądane PRZED nim (np. portfolio/aaa) daje znajdzSzkice = [] i
+  // usunSzkiceZDist = [], a plik szkicu zostaje w dist, bo katalog szkicu jest pomijany jako już
+  // odwiedzony (realpath). Z dowiązaniem przeglądanym PO nim (np. portfolio/zzz) trafienie jest.
+  it.each([
+    ['do pliku', 'ai-q-plast.webp', 'ai-q-plast.webp', 'portfolio/neutralny.webp'],
+    ['do katalogu', 'ai-q-plast/t.webp', 'ai-q-plast', 'portfolio/neutralny'],
+  ])(
+    'neutralna nazwa %s o nazwie szkicu poza dist: brak trafienia, dowiązanie zostaje',
+    (_opis, plik, cel, rel) => {
+      zapisz(plik, BAJTY, zew);
+      dowiaz(path.join(zew, cel), rel);
+      expect(znajdzSzkice(dir, {})).toEqual([]);
+      expect(usunSzkiceZDist(dir, {})).toEqual([]);
+      expect(jestDowiazaniem(rel)).toBe(true);
+      expect(fs.readFileSync(path.join(zew, plik))).toEqual(BAJTY);
+    },
+  );
 });
 
 describe('outDir wtyczki z samymi plikami szkicu', () => {
@@ -302,12 +327,16 @@ describe('outDir wtyczki z samymi plikami szkicu', () => {
 });
 
 // Zapis dzisiejszego zachowania, nie ochrona: wzorzec nie zna liter cyrylicy podobnych do łacińskich
-// i dopuszcza najwyżej trzy separatory między "q" a "plast".
+// (taki zapis nazwy omija strażnika) i dopuszcza najwyżej trzy separatory: między "q" a "plast",
+// w "proto-plast" oraz w obu miejscach "repo-mix-1275".
 describe('litery cyrylicy i cztery separatory w ścieżce', () => {
   it.each([
     ['cztery separatory między q a "plast"', 'portfolio/ai-q----plast/x.webp'],
     ['U+0430 zamiast a w "plast"', 'portfolio/ai-q-plаst/x.webp'],
     ['U+051B zamiast q', 'portfolio/ai-ԛ-plast/x.webp'],
+    ['cztery separatory w "proto----plast"', 'portfolio/proto----plast/x.webp'],
+    ['cztery separatory w "repo----mix-1275"', 'portfolio/repo----mix-1275/x.webp'],
+    ['cztery separatory w "repo-mix----1275"', 'portfolio/repo-mix----1275/x.webp'],
   ])('ryzyko przyjęte: %s = brak trafienia, plik zostaje w dist', (_opis, rel) => {
     zapisz(rel);
     expect(znajdzSzkice(dir, {})).toEqual([]);
