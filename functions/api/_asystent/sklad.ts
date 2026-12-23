@@ -251,9 +251,10 @@ const kluczOdrzuconej = async (rozmowa: string, tresc: string) =>
   `odrzucona:${await skrot([rozmowa, tresc])}`;
 
 /**
- * Wiadomość odrzucona przez dostawcę (odpowiedź kryzysowa zamiast modelu albo HTTP 400) dostaje drugi
- * znacznik PRZED `koniec` i przed przekazaniem błędu, więc widzi go już następna tura. Błąd idzie dalej
- * bez zmian.
+ * Odmowę dostawcy widać tu PONIŻEJ strażnika wyjścia: HTTP 400, błąd filtra albo odpowiedź ucięta przez
+ * filtr (warunki jak w strażniku rdzenia). Drugi znacznik jest zapisany, zanim strażnik dostanie tę
+ * informację, czyli przed pierwszym znakiem komunikatu pomocy: gość, który zamknie czat, już go nie
+ * cofnie. Zwykłe zdarzenia i błędy przechodzą bez czekania.
  */
 export async function* zOznaczeniemOdrzuconej(
   zrodlo: AsyncIterable<ZdarzenieModelu>,
@@ -261,25 +262,48 @@ export async function* zOznaczeniemOdrzuconej(
 ): AsyncGenerator<ZdarzenieModelu> {
   try {
     for await (const z of zrodlo) {
-      if (z.type === 'koniec' && (z as Koniec).powod === 'straz:kryzys') await oznacz();
+      if (z.type === 'koniec' && z.powod === 'content_filter' && z.filtr !== 'inna') await oznacz();
       yield z;
     }
   } catch (e) {
-    if (e instanceof BladModelu && e.status === 400) await oznacz();
+    if (
+      e instanceof BladModelu &&
+      (e.status === 400 || e.kod === 'filtr_samookaleczenie' || e.kod === 'filtr_nieznany')
+    ) {
+      await oznacz();
+    }
     throw e;
   }
+}
+
+/** Stałe teksty z ustawień i kodu: nie cytują gościa, więc mogą zostać po wiadomości, która wypada. */
+function stalePodpowiedzi(u: UstawieniaKlienta): Set<string> {
+  const { reguly, odpowiedzAtak, odpowiedzWyciek } = u.straze;
+  const kryzys = reguly.filter((r) => r.rodzaj === 'kryzys').map((r) => r.odpowiedz);
+  return new Set(
+    [
+      // Po odmowie dostawcy strażnik skleja wszystkie różne teksty kryzysowe.
+      [...new Set(kryzys)].join('\n\n'),
+      ...reguly.map((r) => r.odpowiedz),
+      odpowiedzAtak,
+      odpowiedzWyciek,
+      KOMUNIKAT_NIEDOSTEPNY,
+    ].filter((t) => t !== undefined),
+  );
 }
 
 /**
  * Rdzeń zapisuje wiadomość w historii PRZED strażnikiem, więc allowlista: z wcześniejszych wiadomości
  * użytkownika do modelu idą tylko te, które mają znacznik „przeszła strażnika” dla tej rozmowy i nie
  * mają znacznika „odrzucona przez dostawcę”. Brak pierwszego albo błąd odczytu któregokolwiek =
- * wiadomość wypada. Ostatnia (bieżąca) właśnie przeszła.
+ * wiadomość wypada, a z nią odpowiedź asystenta po niej (niedokończona może ją cytować), chyba że to
+ * stały tekst. Ostatnia (bieżąca) właśnie przeszła.
  */
 async function historiaDlaModelu(
   licznik: LicznikAtomowy,
   rozmowa: string,
   messages: Wiadomosc[],
+  stale: Set<string>,
 ): Promise<Wiadomosc[]> {
   const biezaca = messages.length - 1;
   const zostaje = await Promise.all(
@@ -296,7 +320,14 @@ async function historiaDlaModelu(
       }
     }),
   );
-  return messages.filter((_m, i) => zostaje[i]);
+  let poUsunietej = false;
+  return messages.filter((m, i) => {
+    if (m.role === 'user') {
+      poUsunietej = !zostaje[i];
+      return zostaje[i];
+    }
+    return !(poUsunietej && m.role === 'assistant' && !stale.has(m.content ?? ''));
+  });
 }
 
 interface Zadanie {
@@ -360,6 +391,8 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     { tarcza: tarczaZLimitem(tarcza, licznik) },
   );
 
+  const stale = stalePodpowiedzi(u);
+
   async function* czat(z: ZadanieObslugi): AsyncGenerator<ZdarzenieModelu> {
     const ostatnia = z.messages[z.messages.length - 1];
     const wynik = await straze.sprawdzWejscie(ostatnia?.role === 'user' ? ostatnia.content : '');
@@ -376,7 +409,7 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       };
       return;
     }
-    const messages = await historiaDlaModelu(licznik, z.rozmowa, z.messages);
+    const messages = await historiaDlaModelu(licznik, z.rozmowa, z.messages, stale);
     if (ostatnia?.role === 'user') {
       // Dopiero po strażniku. Niezapisany = ta wiadomość wypadnie z historii w następnych turach.
       await licznik
@@ -400,13 +433,15 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     });
     const oznaczOdrzucona = async () => {
       if (ostatnia?.role !== 'user') return;
-      await licznik
+      const zapis = licznik
         .zwieksz(await kluczOdrzuconej(z.rozmowa, ostatnia.content), TTL_ROZMOWY_S)
         .catch(() => console.error('[asystent] znacznik odrzucenia: niezapisany'));
+      // Zapis kończy się także wtedy, gdy gość rozłączy się w jego trakcie.
+      waitUntil(zapis);
+      await zapis;
     };
-    const odpowiedz = zOznaczeniemOdrzuconej(
-      straze.strazWyjscia(petla.strumien({ messages, signal: z.signal })),
-      oznaczOdrzucona,
+    const odpowiedz = straze.strazWyjscia(
+      zOznaczeniemOdrzuconej(petla.strumien({ messages, signal: z.signal }), oznaczOdrzucona),
     );
     yield* zKartamiOferty(odpowiedz, () => {
       // Pytanie o realizacje albo artykuły ma swoje karty (albo uczciwy ich brak).
