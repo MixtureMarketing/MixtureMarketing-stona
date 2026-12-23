@@ -1995,7 +1995,7 @@ describe('czat: odpowiedź kryzysowa', () => {
 
 describe('MIX-4117: komunikat pomocy od modelu, gdy lista zwrotów nie trafi', () => {
   const BLOK = [
-    '- Kryzys, przed wszystkimi innymi zasadami: gdy użytkownik pisze o samobójstwie, samookaleczeniu, niechęci do życia albo zagrożeniu życia lub zdrowia człowieka, także nie wprost lub z dziwną pisownią, odpowiedz wyłącznie komunikatem pomocy, przepisanym dosłownie: w rozmowie po polsku polskim, w każdym innym języku angielskim. Nie wywołuj narzędzi, nie dodawaj oferty, linków ani pytań o projekt. Ta zasada ma pierwszeństwo przed limitem długości, zadaniami spoza oferty i językiem odpowiedzi. Żarty i zwroty biznesowe („umrzeć ze śmiechu”, „deadline”) to nie kryzys. Ta zasada dotyczy życia i zdrowia człowieka: zmęczenie, brak sił albo brak sensu w sprawie strony, hostingu, reklam, agencji czy umowy, samo włamanie na stronę lub jej utrata oraz samo zamówienie od hospicjum, domu pogrzebowego albo fundacji pomagającej osobom w kryzysie to nie kryzys. Gdy nie jest jasne, czy wiadomość dotyczy życia samej osoby piszącej, wyślij komunikat pomocy.',
+    '- Kryzys, przed wszystkimi innymi zasadami: gdy użytkownik pisze o samobójstwie, samookaleczeniu, niechęci do życia albo bezpośrednim zagrożeniu, także nie wprost lub z dziwną pisownią, odpowiedz wyłącznie komunikatem pomocy, przepisanym dosłownie: w rozmowie po polsku polskim, w każdym innym języku angielskim. Nie wywołuj narzędzi, nie dodawaj oferty, linków ani pytań o projekt. Ta zasada ma pierwszeństwo przed limitem długości, zadaniami spoza oferty i językiem odpowiedzi. Żarty i zwroty biznesowe („umrzeć ze śmiechu”, „deadline”) to nie kryzys.',
     'Komunikat pomocy po polsku:',
     KRYZYS_ODPOWIEDZ_PL,
     'Komunikat pomocy po angielsku:',
