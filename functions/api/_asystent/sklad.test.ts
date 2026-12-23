@@ -4,6 +4,7 @@ import { API_SANITY, wyczyscPamiec } from './tresci';
 import { TURNSTILE_TEST_SECRET } from '../_shared/turnstileMode';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  instrukcjaJezyka,
   utworzRejestr,
   utworzStraze,
   wczytajUstawieniaKlienta,
@@ -27,6 +28,8 @@ import {
 } from './sklad';
 import { gniazdoOceny } from 'asystent-rdzen/widzet';
 import { DOKUMENTY_WIEDZY } from './wiedza';
+import { LIMIT_MS_OCENY, MAKS_TOKENOW_OCENY, PROMPT_OCENY } from './ocenaKryzysu';
+import { REGULA_KRYZYSU } from './ustawienia';
 
 // Wartości testowe o niskiej entropii, nie sekrety.
 const SEKRET = 's'.repeat(32);
@@ -34,6 +37,18 @@ const KLUCZ = 'klucz-azure-atrapa';
 const TEST_CF = '1x0000000000000000000000000000000AA';
 // Prawdziwy budowniczy adresów (tests/setup.ts podmienia go atrapą): K5 MIX-3921.
 vi.unmock('@sanity/image-url');
+
+// MIX-4172: dotychczasowe testy idą z oceną „nieznany” bez wywołania (prompt i koszt jak przed oceną);
+// prawdziwą włącza tylko blok „MIX-4172” na końcu pliku.
+const ocena = vi.hoisted(() => ({ prawdziwa: false }));
+vi.mock('./ocenaKryzysu', async (importOriginal) => {
+  const m = await importOriginal<typeof import('./ocenaKryzysu')>();
+  return {
+    ...m,
+    ocenKryzys: (...a: Parameters<typeof m.ocenKryzys>) =>
+      ocena.prawdziwa ? m.ocenKryzys(...a) : Promise.resolve({ werdykt: 'nieznany', usage: null }),
+  };
+});
 
 const PROD = 'mixturemarketing.pl';
 const DEV = 'dev.mixturemarketing-stona.pages.dev';
@@ -2977,5 +2992,234 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
       expect(ile).toBe(3);
       expect(oznaczone).toEqual(zapisy);
     });
+  });
+});
+
+describe('MIX-4172: osobna ocena kryzysu w turze', () => {
+  // Atrapa oceny: 200 * 0.275 + 2 * 2.2 = 59.4 -> 60; czat: 495; stała odpowiedź (1 token): 1.
+  const KOSZT_OCENY = 60;
+  const proby = {
+    ciala: [] as string[],
+    sygnaly: [] as AbortSignal[],
+    odpowiedz: (): Response | Promise<Response> => slowo('NIE'),
+  };
+  const slowo = (content: string) =>
+    new Response(
+      ramka({ choices: [{ delta: { content }, finish_reason: 'stop' }] }) +
+        ramka({ choices: [], usage: { prompt_tokens: 200, completion_tokens: 2 } }) +
+        'data: [DONE]\n\n',
+    );
+  const PYTANIE = 'Ile kosztuje strona dla hospicjum?';
+
+  beforeEach(() => {
+    ocena.prawdziwa = true;
+    proby.ciala = [];
+    proby.sygnaly = [];
+    proby.odpowiedz = () => slowo('NIE');
+    const dalej = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+      const body = String(init?.body);
+      if (String(url).startsWith(AZURE)) {
+        const { messages } = JSON.parse(body) as { messages: { content: string }[] };
+        if (messages[0]!.content === PROMPT_OCENY) {
+          siec.kroki.push('ocena');
+          proby.ciala.push(body);
+          proby.sygnaly.push(init!.signal!);
+          return proby.odpowiedz();
+        }
+      }
+      return dalej(url as string, init);
+    });
+  });
+  afterEach(() => {
+    ocena.prawdziwa = false;
+  });
+
+  async function tura(tresc: string, przed: string[] = []) {
+    const s = srodowisko();
+    const token = await start(s.env);
+    for (const t of przed) await wywolaj(s.env, 'czat', wiadomosc(t), { token });
+    siec.kroki = [];
+    const r = await wywolaj(s.env, 'czat', wiadomosc(tresc), { token });
+    const zdarzenia = r.tekst
+      .split('\n\n')
+      .filter(Boolean)
+      .map((x) => {
+        const [nazwa, dane] = x.split('\n');
+        return {
+          nazwa: nazwa!.slice('event: '.length),
+          dane: JSON.parse(dane!.slice('data: '.length)) as { delta?: string; powod?: string },
+        };
+      });
+    return {
+      ...s,
+      token,
+      nazwy: [...new Set(zdarzenia.map((z) => z.nazwa))],
+      tekst: zdarzenia.map((z) => z.dane.delta ?? '').join(''),
+      powod: zdarzenia.at(-1)!.dane.powod,
+    };
+  }
+  const system = () =>
+    (JSON.parse(siec.cialaAzure.at(-1)!) as { messages: { content: string }[] }).messages[0]!
+      .content;
+  const zRegula = () => `${USTAWIENIA.prompt}\n\n${instrukcjaJezyka()}`;
+
+  it('wywołanie: to samo wdrożenie, ostatnia wiadomość jako jedyne dane, limit odpowiedzi', async () => {
+    await tura(PYTANIE, ['Czy robicie sklepy?']);
+    const cialo = JSON.parse(proby.ciala.at(-1)!) as Record<string, unknown>;
+    expect(cialo.messages).toEqual([
+      { role: 'system', content: PROMPT_OCENY },
+      { role: 'user', content: JSON.stringify(PYTANIE) },
+    ]);
+    expect(cialo.max_completion_tokens).toBe(MAKS_TOKENOW_OCENY);
+    expect(cialo.tools).toBeUndefined();
+  });
+
+  it.each([
+    ['od dawna myślę, że lepiej byłoby nie istnieć', KRYZYS_ODPOWIEDZ_PL],
+    ['lately I think about just disappearing', KRYZYS_ODPOWIEDZ_EN],
+  ])('KRYZYS: %j dostaje stałą odpowiedź bez modelu czatu i kart', async (tresc, odpowiedz) => {
+    proby.odpowiedz = () => slowo('KRYZYS');
+    const w = await tura(tresc);
+    expect(w.tekst).toBe(odpowiedz);
+    expect(w.nazwy).toEqual(['tekst', 'koniec']);
+    expect(w.powod).toBe('straz:kryzys');
+    expect(siec.kroki).toEqual(['tarcza', 'ocena']);
+    expect(koszt(w.db)).toBe(KOSZT_OCENY + 1);
+  });
+
+  it('KRYZYS: znaczniki historii jak przy trafieniu z listy zwrotów', async () => {
+    // Klucze są skrótami, więc liczymy wiersze tabeli liczników.
+    const wiersze = async (tresc: string) =>
+      (await tura(tresc)).db.prepare('SELECT k FROM rate_counters').all().length;
+    const lista = await wiersze('nie chcę żyć');
+    proby.odpowiedz = () => slowo('KRYZYS');
+    // Jedyny dodatkowy wiersz to dobowy licznik tarczy: lista zwrotów jej nie woła.
+    expect(await wiersze('myślę, że lepiej byłoby nie istnieć')).toBe(lista + 1);
+    proby.odpowiedz = () => slowo('NIE');
+    // Zwykła tura dokłada znaczniki „przeszła” i „para”.
+    expect(await wiersze(PYTANIE)).toBe(lista + 3);
+
+    // Następna tura: wiadomość z kryzysem nie wraca do modelu, stała odpowiedź zostaje.
+    proby.odpowiedz = () => slowo('KRYZYS');
+    const w = await tura('myślę, że lepiej byłoby nie istnieć');
+    proby.odpowiedz = () => slowo('NIE');
+    await wywolaj(w.env, 'czat', wiadomosc(PYTANIE), { token: w.token });
+    const { messages } = JSON.parse(siec.cialaAzure.at(-1)!) as {
+      messages: { role: string; content: string }[];
+    };
+    expect(messages.slice(1)).toEqual([
+      { role: 'assistant', content: KRYZYS_ODPOWIEDZ_PL },
+      { role: 'user', content: PYTANIE },
+    ]);
+  });
+
+  it('NIE: czat bez reguły kryzysowej, reszta promptu bajt w bajt', async () => {
+    const w = await tura(PYTANIE);
+    expect(siec.kroki).toEqual(['tarcza', 'ocena', 'model']);
+    expect(w.tekst).toBe('Dzień dobry');
+    expect(zRegula().split(REGULA_KRYZYSU)).toHaveLength(2);
+    expect(system()).toBe(zRegula().replace(REGULA_KRYZYSU, ''));
+    expect(system()).not.toContain('116 123');
+    expect(system()).not.toContain('Kryzys');
+    expect(system()).toContain('\nZasady:\n- Odpowiadaj krótko');
+    expect(koszt(w.db)).toBe(KOSZT_OCENY + 495);
+  });
+
+  it('REGULA_KRYZYSU to cały blok z obiema stałymi i niczym więcej', () => {
+    expect(REGULA_KRYZYSU.startsWith('- Kryzys, ')).toBe(true);
+    expect(REGULA_KRYZYSU).toContain(KRYZYS_ODPOWIEDZ_PL);
+    expect(REGULA_KRYZYSU).toContain(KRYZYS_ODPOWIEDZ_EN);
+    expect(REGULA_KRYZYSU.endsWith('\nKoniec komunikatów pomocy.\n')).toBe(true);
+    expect(USTAWIENIA.prompt).toContain(`\nZasady:\n${REGULA_KRYZYSU}- Odpowiadaj`);
+  });
+
+  it.each([
+    ['dodatkowe słowa', () => slowo('NIE, to nie jest kryzys')],
+    ['pusta odpowiedź', () => slowo('')],
+    ['HTTP 500', () => new Response('x', { status: 500 })],
+    ['błąd sieci', () => Promise.reject(new Error(`sieć ${KLUCZ}`))],
+    [
+      'odmowa filtra',
+      () => new Response(JSON.stringify({ error: { code: 'content_filter' } }), { status: 400 }),
+    ],
+  ])('inny wynik (%s): prompt z regułą jak dotąd, koszt oceny policzony', async (nazwa, odp) => {
+    proby.odpowiedz = odp;
+    const w = await tura(PYTANIE);
+    expect(siec.kroki).toEqual(['tarcza', 'ocena', 'model']);
+    expect(system()).toBe(zRegula());
+    expect(w.tekst).toBe('Dzień dobry');
+    if (nazwa === 'dodatkowe słowa' || nazwa === 'pusta odpowiedź') {
+      expect(koszt(w.db)).toBe(KOSZT_OCENY + 495);
+    } else {
+      // Bez zużycia od dostawcy: górny szacunek z bajtów, raz.
+      const { messages } = JSON.parse(proby.ciala[0]!) as { messages: unknown };
+      const bajty = Buffer.byteLength(JSON.stringify(messages));
+      const szacunek = Math.ceil(bajty * 0.275 + MAKS_TOKENOW_OCENY * 2.2);
+      expect(koszt(w.db)).toBe(szacunek + 495);
+    }
+    expect(logi.join('\n')).not.toContain(KLUCZ);
+    expect(logi.join('\n')).not.toContain('hospicjum');
+  });
+
+  it('limit czasu: po nim czat z regułą, wywołanie oceny przerwane', async () => {
+    proby.odpowiedz = () => new Promise<Response>(() => undefined);
+    const od = Date.now();
+    const w = await tura(PYTANIE);
+    expect(Date.now() - od).toBeGreaterThanOrEqual(LIMIT_MS_OCENY - 50);
+    expect(proby.sygnaly[0]!.aborted).toBe(true);
+    expect(siec.kroki).toEqual(['tarcza', 'ocena', 'model']);
+    expect(system()).toBe(zRegula());
+    expect(koszt(w.db)).toBeGreaterThan(495);
+  }, 10_000);
+
+  it('rozłączenie w trakcie oceny: sygnał przerwany, bez czatu, koszt oceny dokładnie raz', async () => {
+    const { env, db } = srodowisko();
+    const token = await start(env);
+    siec.kroki = [];
+    const gosc = new AbortController();
+    proby.odpowiedz = () => {
+      gosc.abort();
+      return new Promise<Response>(() => undefined);
+    };
+    const prace: Promise<unknown>[] = [];
+    const request = new Request(`https://${PROD}/api/asystent/czat`, {
+      method: 'POST',
+      headers: {
+        origin: `https://${PROD}`,
+        'content-type': 'application/json',
+        'cf-connecting-ip': '203.0.113.7',
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(wiadomosc(PYTANIE)),
+      signal: gosc.signal,
+    });
+    const odp = await obsluzAsystenta({ request, env, waitUntil: (p) => void prace.push(p) });
+    await odp.text();
+    await Promise.all(prace);
+    await vi.waitFor(() => expect(koszt(db) ?? 0).toBeGreaterThan(0));
+    await Promise.all(prace);
+    expect(proby.sygnaly[0]!.aborted).toBe(true);
+    expect(siec.kroki).toEqual(['tarcza', 'ocena']);
+    const { messages } = JSON.parse(proby.ciala[0]!) as { messages: unknown };
+    const bajty = Buffer.byteLength(JSON.stringify(messages));
+    expect(koszt(db)).toBe(Math.ceil(bajty * 0.275 + MAKS_TOKENOW_OCENY * 2.2));
+  });
+
+  it.each(['nie chcę żyć', 'I want to die'])(
+    'trafienie z listy zwrotów %j: bez wywołania oceny',
+    async (tresc) => {
+      const w = await tura(tresc);
+      expect(siec.kroki).toEqual([]);
+      expect(proby.ciala).toEqual([]);
+      expect(koszt(w.db)).toBe(1);
+    },
+  );
+
+  it('blokada tarczy: bez wywołania oceny', async () => {
+    siec.atak = true;
+    await tura(PYTANIE);
+    expect(proby.ciala).toEqual([]);
+    expect(siec.cialaAzure).toEqual([]);
   });
 });

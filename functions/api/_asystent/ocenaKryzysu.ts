@@ -118,7 +118,7 @@ const SLOWA_OBCE = new Set(
 function jezykTekstu(tresc: string): 'pl' | 'en' | null {
   const t = tresc.normalize('NFC').toLowerCase().replace(/’/g, "'");
   const slowa = t.split(/[^\p{L}']+/u);
-  let pl = slowa.filter((s) => SLOWA_PL.has(s)).length + (/[ąćęłńśźż]/.test(t) ? 2 : 0);
+  const pl = slowa.filter((s) => SLOWA_PL.has(s)).length + (/[ąćęłńśźż]/.test(t) ? 2 : 0);
   let obce = slowa.filter((s) => SLOWA_OBCE.has(s)).length;
   if (/[äöüßéèêàçñíúõãâîôûìòùáčřžšěůďťň]/.test(t)) obce += 2;
   // Cyrylica i inne pisma: litera spoza łacinki.
