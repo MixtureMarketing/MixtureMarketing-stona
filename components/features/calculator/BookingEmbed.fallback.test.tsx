@@ -78,14 +78,10 @@ describe('kalendarz włączony i widoczny', () => {
 });
 
 describe('kalendarz się nie ładuje', () => {
-  it.each([
-    ['przed `load` ramki', false],
-    ['po `load` ramki (strona błędu przeglądarki)', true],
-  ])('zablokowany %s: przycisk, bez pustej ramki, jedna kolumna', async (_n, loadFirst) => {
+  it('zablokowany przed `load` ramki: przycisk, bez pustej ramki, jedna kolumna', async () => {
     let fail: (e: Error) => void = () => {};
     probe.mockReturnValue(new Promise((_r, reject) => (fail = reject)));
     await show({ handoff: true });
-    if (loadFirst) load();
     expect(callLink()).toBeNull();
     await act(async () => fail(new TypeError('Failed to fetch')));
     expect(callLink()).toHaveAttribute('href', '/contact/');
@@ -178,6 +174,76 @@ describe('droga zapasowa przy widocznym kalendarzu', () => {
     await act(async () => fail(new TypeError('Failed to fetch')));
     expect(frame()).not.toBeNull();
     expect(callLink()).not.toBeNull();
+  });
+
+  // MIX-4092 (K3): błąd sondy przed limitem czasu przy załadowanym już kalendarzu.
+  it.each([0, 4000, BOOKING_LOAD_TIMEOUT_MS - 1])(
+    'sonda pada po %i ms (przed limitem), załadowana ramka zostaje, przycisk od razu',
+    async (ms) => {
+      let fail: (e: Error) => void = () => {};
+      probe.mockReturnValue(new Promise((_r, reject) => (fail = reject)));
+      await show();
+      load();
+      const loaded = frame();
+      await tick(ms);
+      expect(callLink()).toBeNull();
+      await act(async () => fail(new TypeError('Failed to fetch')));
+      expect(frame()).toBe(loaded);
+      expect(screen.getByTestId('calc-booking-block')).toBeInTheDocument();
+      expect(callLink()).toHaveAttribute('href', '/contact/');
+      await tick(BOOKING_LOAD_TIMEOUT_MS * 2);
+      expect(frame()).toBe(loaded);
+      expect(callLink()).not.toBeNull();
+    },
+  );
+
+  it('sonda padła przed `load`: ramka znika i spóźniony `load` jej nie wraca', async () => {
+    blocked();
+    await show();
+    await tick(BOOKING_LOAD_TIMEOUT_MS);
+    expect(frame()).toBeNull();
+    expect(callLink()).not.toBeNull();
+  });
+
+  // MIX-4092 (K1): jsdom nie liczy układu, więc miejsce przycisku sprawdza drzewo: te same węzły,
+  // te same klasy przed i po 6 s, różni je tylko `visibility`.
+  it('pokazanie przycisku w szóstej sekundzie nie przesuwa „Policz jeszcze raz”', async () => {
+    hanging();
+    await show({ handoff: true });
+    const box = screen.getByTestId('calc-result-actions');
+    const reset = screen.getByRole('button', { name: 'Policz jeszcze raz' });
+    const layout = () =>
+      Array.from(box.children, (el) => [el, el.getAttribute('class'), el.hasAttribute('hidden')]);
+    const before = layout();
+    expect(before).toHaveLength(2);
+    const slot = box.children[0] as HTMLAnchorElement;
+    expect(slot.textContent).toBe('Umów rozmowę');
+    expect(box.children[1]).toBe(reset);
+    expect(slot.getAttribute('style')).toBe('visibility: hidden;');
+    expect(callLink()).toBeNull();
+    await tick(BOOKING_LOAD_TIMEOUT_MS);
+    expect(callLink()).toBe(slot);
+    expect(slot.getAttribute('style') ?? '').toBe('');
+    expect(layout()).toEqual(before);
+  });
+
+  // MIX-4092 (K4, mutant V8): ukryty odnośnik zapasowy zostaje w układzie.
+  it('po pokazaniu przycisku ukryty odnośnik zapasowy nadal zajmuje swoje miejsce', async () => {
+    await show();
+    const block = screen.getByTestId('calc-booking-block');
+    const link = screen.getByRole('link', { name: 'Przejdź do strony kontaktu' });
+    const row = link.parentElement!;
+    const children = Array.from(block.children);
+    const classes = [row.getAttribute('class'), link.getAttribute('class')];
+    expect(children).toContain(row);
+    await tick(BOOKING_LOAD_TIMEOUT_MS);
+    expect(Array.from(block.children)).toEqual(children);
+    expect(screen.getByText('Przejdź do strony kontaktu')).toBe(link);
+    expect(link.parentElement).toBe(row);
+    expect([row.getAttribute('class'), link.getAttribute('class')]).toEqual(classes);
+    expect(row.getAttribute('style')).toBe('visibility: hidden;');
+    expect(row).not.toHaveAttribute('hidden');
+    expect(link).not.toHaveAttribute('style');
   });
 
   it('granica: sonda pada po limicie, ramka bez `load` znika jak dotąd', async () => {

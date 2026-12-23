@@ -13,7 +13,10 @@ import { CALENDAR_IFRAME_SRC } from '../contact/contactConfig';
 export const BOOKING_LOAD_TIMEOUT_MS = 6000;
 export const CALENDAR_PROBE_SRC = 'https://calendar.google.com/generate_204';
 
-/** `slow` = jeszcze się ładuje po limicie czasu; `failed` = domena kalendarza nieosiągalna. */
+/**
+ * `slow` = przycisk obok ramki (ładuje się po limicie czasu albo sonda padła, gdy ramka była już
+ * załadowana); `failed` = domena kalendarza nieosiągalna, a ramka się nie załadowała.
+ */
 export type BookingStatus = 'loading' | 'ready' | 'slow' | 'failed';
 
 interface BookingEmbedProps {
@@ -43,9 +46,9 @@ const BookingEmbed: React.FC<BookingEmbedProps> = ({ onStatus }) => {
 
   let status: BookingStatus = late ? 'slow' : 'loading';
   if (loaded && reachable) status = 'ready';
-  // MIX-4073: sonda, która pada dopiero po limicie czasu, nie zdejmuje załadowanej już ramki.
-  // Przed limitem `load` może być stroną błędu po blokadzie, więc wtedy sonda rozstrzyga.
-  if (reachable === false && !(loaded && late)) status = 'failed';
+  // MIX-4092: błąd sondy (przed limitem czy po nim) nie zdejmuje załadowanej ramki. `load` mógł
+  // też przyjść od strony błędu po blokadzie, więc wtedy od razu jest i przycisk.
+  if (reachable === false) status = loaded ? 'slow' : 'failed';
   useEffect(() => {
     onStatus?.(status);
   }, [onStatus, status]);

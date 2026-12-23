@@ -22,6 +22,7 @@ import {
   isBookingEmbedEnabled,
   isLeadConfigEnabled,
 } from '../components/features/calculator/livePrice';
+import type { ResultSnapshot } from '../components/features/calculator/resultMemory';
 
 export type CalcPhase = 'loading' | 'ready' | 'submitting' | 'done' | 'loadError';
 
@@ -30,18 +31,22 @@ export const PREVIEW_BLOCKED_BY_SUBMIT = 'PREVIEW_BLOCKED_BY_SUBMIT';
 /** Turnstile oddał pusty token: nie wysyłamy niczego (fail-closed). */
 export const TURNSTILE_EMPTY_TOKEN = 'TURNSTILE_EMPTY_TOKEN';
 
-export function usePublicCalculator(turnstileRef: RefObject<TurnstileWidgetHandle | null>) {
-  const [phase, setPhase] = useState<CalcPhase>('loading');
-  const [questions, setQuestions] = useState<PublicQuestion[]>([]);
-  const [answers, setAnswers] = useState<Answers>({});
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState(''); // MIX-1813, tylko przy VITE_MM_LEAD_CONFIG
+export function usePublicCalculator(
+  turnstileRef: RefObject<TurnstileWidgetHandle | null>,
+  /** MIX-4092: zapamiętany wynik (powrót ze strony kontaktu); musi być stały przez życie hooka. */
+  restored: ResultSnapshot | null = null,
+) {
+  const [phase, setPhase] = useState<CalcPhase>(restored ? 'done' : 'loading');
+  const [questions, setQuestions] = useState<PublicQuestion[]>(restored?.questions ?? []);
+  const [answers, setAnswers] = useState<Answers>(restored?.answers ?? {});
+  const [email, setEmail] = useState(restored?.email ?? '');
+  const [phone, setPhone] = useState(restored?.phone ?? ''); // MIX-1813, tylko przy VITE_MM_LEAD_CONFIG
   const [websiteVerify, setWebsiteVerify] = useState(''); // honeypot
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   // MIX-1867: rodzaj błędu wysyłki dla nowego wyglądu (`captcha` = brak tokenu Turnstile).
   const [submitErrorKind, setSubmitErrorKind] = useState<'captcha' | 'server' | null>(null);
-  const [result, setResult] = useState<PublicQuoteResult | null>(null);
+  const [result, setResult] = useState<PublicQuoteResult | null>(restored?.result ?? null);
   // Wyścig Turnstile (MIX-1412): jeden widżet obsługuje wysyłkę i podgląd widełek, a każde
   // getToken() robi reset + execute. Pobrania tokenu idą więc po kolei (łańcuch obietnic),
   // a w trakcie wysyłki podgląd tokenu nie dostaje. `submittingRef` blokuje też drugą wysyłkę
@@ -73,6 +78,8 @@ export function usePublicCalculator(turnstileRef: RefObject<TurnstileWidgetHandl
   }, [nextToken]);
 
   useEffect(() => {
+    // Odtworzony wynik ma już pytania; pobranie przełączyłoby ekran z wyniku na formularz.
+    if (restored) return;
     let cancelled = false;
     fetchPublicQuestions()
       .then((qs) => {
@@ -86,7 +93,7 @@ export function usePublicCalculator(turnstileRef: RefObject<TurnstileWidgetHandl
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [restored]);
 
   // Zmiana pola gasi JEGO błąd — inaczej komunikat (i podsumowanie nad przyciskiem)
   // wisiałby do następnej próby wysłania, choć użytkownik już poprawił odpowiedź.

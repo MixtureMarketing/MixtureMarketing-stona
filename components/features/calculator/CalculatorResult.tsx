@@ -89,16 +89,17 @@ const CalculatorResult: React.FC<CalculatorResultProps> = ({
             data-testid="calc-result-actions"
             className="flex flex-col justify-center gap-3 sm:flex-row"
           >
-            {showCall && (
-              <Link
-                to="/contact/"
-                state={handoff ? handoffState(handoff) : undefined}
-                className={CALC_UI.btnPrimary}
-              >
-                Umów rozmowę
-                <ArrowRight size={18} aria-hidden="true" />
-              </Link>
-            )}
+            {/* MIX-4092: przycisk stoi zawsze; przy kalendarzu niewidoczny (poza fokusem i czytnikiem),
+                ale trzyma miejsce, więc jego pokazanie nie przesuwa „Policz jeszcze raz”. */}
+            <Link
+              to="/contact/"
+              state={handoff ? handoffState(handoff) : undefined}
+              className={CALC_UI.btnPrimary}
+              style={showCall ? undefined : { visibility: 'hidden' }}
+            >
+              Umów rozmowę
+              <ArrowRight size={18} aria-hidden="true" />
+            </Link>
             <button type="button" onClick={onReset} className={CALC_UI.btnSecondary}>
               Policz jeszcze raz
             </button>

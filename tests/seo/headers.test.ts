@@ -167,6 +167,25 @@ describe('public/_headers — CSP Report-Only dla całej strony', () => {
     expect(csp['connect-src']).toContain('https://calendar.google.com');
   });
 
+  // MIX-4092 (mutant V6): nowy adres w connect-src to świadoma zmiana, razem z tą listą.
+  it('connect-src to dokładnie ta lista adresów, bez dodatkowych', () => {
+    expect([...csp['connect-src']].sort()).toEqual(
+      [
+        "'self'",
+        'https://*.api.sanity.io',
+        'https://*.apicdn.sanity.io',
+        'https://cloudflareinsights.com',
+        'https://challenges.cloudflare.com',
+        'https://www.googletagmanager.com',
+        'https://www.google.com',
+        'https://*.g.doubleclick.net',
+        'https://*.google-analytics.com',
+        'https://*.analytics.google.com',
+        'https://calendar.google.com',
+      ].sort(),
+    );
+  });
+
   it('nie dopuszcza schematów-wytrychów w script-src (http:, https:, *)', () => {
     for (const s of csp['script-src'] ?? [])
       expect(['*', 'http:', 'https:', 'data:']).not.toContain(s);
