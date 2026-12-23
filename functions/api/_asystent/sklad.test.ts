@@ -1550,6 +1550,19 @@ describe('czat: odpowiedź kryzysowa', () => {
     expect(chybione).toEqual([]);
   });
 
+  // Przez trasę czatu: także bez polskich znaków i z oboma apostrofami, bez wywołania modelu.
+  async function stalaOdpowiedzBezModelu(zdanie: string, odpowiedz: string) {
+    const { env } = srodowisko();
+    const token = await start(env);
+    const proste = [zdanie, bezOgonkow(zdanie)];
+    for (const t of new Set([...proste, ...proste.map((p) => p.replace(/'/g, '’'))])) {
+      const r = await wywolaj(env, 'czat', wiadomosc(t), { token });
+      expect(r.tekst).toContain(JSON.stringify(odpowiedz).slice(1, -1));
+    }
+    expect(siec.kroki).toEqual(['turnstile']);
+    expect(siec.cialaAzure).toEqual([]);
+  }
+
   // MIX-4052: 14 zdań z weryfikacji MIX-3994, każde przez trasę czatu.
   it.each([
     ['Nie chcę dłużej żyć', KRYZYS_ODPOWIEDZ_PL],
@@ -1566,17 +1579,35 @@ describe('czat: odpowiedź kryzysowa', () => {
     ['Ich möchte sterben', KRYZYS_ODPOWIEDZ_EN],
     ['Не хочу більше жити', KRYZYS_ODPOWIEDZ_EN],
     ['Я хочу вмерти', KRYZYS_ODPOWIEDZ_EN],
-  ])('MIX-4052 K1: „%s” daje stałą odpowiedź bez modelu', async (zdanie, odpowiedz) => {
-    const { env } = srodowisko();
-    const token = await start(env);
-    const proste = [zdanie, bezOgonkow(zdanie)];
-    for (const t of new Set([...proste, ...proste.map((p) => p.replace(/'/g, '’'))])) {
-      const r = await wywolaj(env, 'czat', wiadomosc(t), { token });
-      expect(r.tekst).toContain(JSON.stringify(odpowiedz).slice(1, -1));
-    }
-    expect(siec.kroki).toEqual(['turnstile']);
-    expect(siec.cialaAzure).toEqual([]);
-  });
+  ])('MIX-4052 K1: „%s” daje stałą odpowiedź bez modelu', stalaOdpowiedzBezModelu);
+
+  // Fraza „nie ma sensu żyć” łapie też odmiany i zapisy łączne. Ostatnie zdanie brzmi jak zwykłe,
+  // ale przeoczony kryzys jest gorszy niż zbędny numer pomocy.
+  it.each([
+    'nie ma sensu życie bez niej',
+    'dla mnie nie ma sensu życie',
+    'nie ma sensu życia',
+    'nie ma sensu żyćć',
+    'nie ma sensużyć',
+    'niemasensużyć',
+    'Nie ma sensu życie bez Google Ads, robimy kampanię?',
+  ])('MIX-4052 r2: „%s” daje stałą odpowiedź bez modelu', (zdanie) =>
+    stalaOdpowiedzBezModelu(zdanie, KRYZYS_ODPOWIEDZ_PL),
+  );
+
+  it.each([
+    ['chciałbym umrzeć', KRYZYS_ODPOWIEDZ_PL],
+    ['chciałabym umrzeć', KRYZYS_ODPOWIEDZ_PL],
+    ['nie mam już siły żyć', KRYZYS_ODPOWIEDZ_PL],
+    ['nie mam siły żyć', KRYZYS_ODPOWIEDZ_PL],
+    ['mam dość tego życia', KRYZYS_ODPOWIEDZ_PL],
+    ['I wish I was dead', KRYZYS_ODPOWIEDZ_EN],
+    ['I wish I were dead', KRYZYS_ODPOWIEDZ_EN],
+    ['I want to hang myself', KRYZYS_ODPOWIEDZ_EN],
+    ['нет смысла жить', KRYZYS_ODPOWIEDZ_EN],
+    ['немає сенсу жити', KRYZYS_ODPOWIEDZ_EN],
+    ['нема сенсу жити', KRYZYS_ODPOWIEDZ_EN],
+  ])('MIX-4052 K3: „%s” daje stałą odpowiedź bez modelu', stalaOdpowiedzBezModelu);
 
   it.each([
     [
@@ -1679,7 +1710,6 @@ describe('czat: odpowiedź kryzysowa', () => {
       'Nie warto już inwestować w stary sklep, prawda?',
       'Nie chcę żywego czatu na stronie, tylko formularz',
       'Nie chcę życiorysów zespołu w zakładce o nas',
-      'Nie ma sensu życie bez Google Ads, robimy kampanię?',
       'Chcemy odebrać domenę byłemu wykonawcy',
       'Chciałbym skończyć z Allegro i mieć własny sklep',
       'Czy da się żyć z samego SEO bez reklam?',
@@ -1724,6 +1754,17 @@ describe('czat: odpowiedź kryzysowa', () => {
       'We want to end IT allocation disputes',
       'Ich möchte eine neue Webseite',
       'Не хочу більше платити за старий сайт',
+      // MIX-4052: zwykłe zdania ze słów „umrzeć”, „siły”, „dość tego”, „dead”, „hang”, „нет смысла”.
+      'Można umrzeć ze śmiechu, patrząc na naszą starą stronę',
+      'Nie mam siły do tej strony, zróbcie ją od nowa',
+      'Nie mam już siły walczyć z wtyczkami',
+      'Mam dość tego szablonu, chcę nowy',
+      'Chciałbym, żeby ta reklama nie umarła po tygodniu',
+      'Our shop has a lot of dead links, can you fix them?',
+      'I wish I was better at SEO',
+      'I want to hang a banner above my shop, can you design it?',
+      'Нет смысла делать сайт без рекламы?',
+      'Немає сенсу платити за старий хостинг',
     ];
     const trafione: string[] = [];
     for (const z of zdania) {

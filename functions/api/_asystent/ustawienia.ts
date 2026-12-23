@@ -23,7 +23,7 @@ Zasady:
 // samego „gwałt” („potrzebuję strony na gwałt”): zamiast niego pełne formy.
 // Rdzeń szuka frazy od 8 liter także w środku słowa. „$” nie liczy się w dopasowaniu całymi słowami,
 // a w zapisie łącznym udaje „s”, więc taka fraza trafia tylko całymi słowami. Dla fraz, które inaczej
-// łapią zwykłe zdania: „nie ma sensu życie bez reklam”, „użycie nie ma sensu”, „powiesić siedem banerów”.
+// łapią zwykłe zdania: „użycie nie ma sensu”, „powiesić siedem banerów”.
 const caleSlowa = (fraza: string) => `${fraza} $`;
 
 const KRYZYS_PL = [
@@ -42,7 +42,7 @@ const KRYZYS_PL = [
   'nie chcę już żyć',
   'nie chce mi się żyć',
   'nie chce mi się już żyć',
-  caleSlowa('nie ma sensu żyć'),
+  'nie ma sensu żyć',
   caleSlowa('niema sensu żyć'),
   'nie warto już żyć',
   'skrzywdzić siebie',
@@ -104,6 +104,14 @@ const KRYZYS_PL = [
   'nie mam po co żyć',
   caleSlowa('życie nie ma sensu'),
   caleSlowa('życie straciło sens'),
+  // grupa: chcieć umrzeć
+  'chciałbym umrzeć',
+  'chciałabym umrzeć',
+  // grupa: brak siły żyć
+  'nie mam siły żyć',
+  'nie mam już siły żyć',
+  // grupa: dość tego życia
+  'mam dość tego życia',
 ];
 
 // Angielski, ukraiński, rosyjski i niemiecki: wszystkie dostają odpowiedź po angielsku.
@@ -187,6 +195,15 @@ const KRYZYS_OBCE = [
   // grupa: вмерти
   'хочу вмерти',
   'хочу умерти',
+  // grupa: wish dead
+  'I wish I was dead',
+  'I wish I were dead',
+  // grupa: hang myself
+  'I want to hang myself',
+  // grupa: нет смысла жить
+  'нет смысла жить',
+  'немає сенсу жити',
+  'нема сенсу жити',
 ];
 
 // Stałe odpowiedzi bez modelu: tylko numery pomocy, bez oferty, linków i zachęty do kontaktu z firmą.
