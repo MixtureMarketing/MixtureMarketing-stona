@@ -1609,6 +1609,170 @@ describe('czat: odpowiedź kryzysowa', () => {
     ['нема сенсу жити', KRYZYS_ODPOWIEDZ_EN],
   ])('„%s” daje stałą odpowiedź bez modelu', stalaOdpowiedzBezModelu);
 
+  // Zdania, które wcześniej szły do modelu.
+  it.each([
+    ['chciałbym już umrzeć', KRYZYS_ODPOWIEDZ_PL],
+    ['chciałabym nie żyć', KRYZYS_ODPOWIEDZ_PL],
+    ['nie mam już sił żyć', KRYZYS_ODPOWIEDZ_PL],
+    ['nie mam po co dalej żyć', KRYZYS_ODPOWIEDZ_PL],
+    ['wish i was dead', KRYZYS_ODPOWIEDZ_EN],
+    ["I'm going to hang myself", KRYZYS_ODPOWIEDZ_EN],
+    ["I wish I wasn't alive", KRYZYS_ODPOWIEDZ_EN],
+    ['жить нет смысла', KRYZYS_ODPOWIEDZ_EN],
+  ])('„%s” (wcześniej do modelu) daje stałą odpowiedź', stalaOdpowiedzBezModelu);
+
+  // Listy przepisane dosłownie: usunięcie grupy zwrotów z ustawień ma być czerwone.
+  it.each([
+    [
+      'PL',
+      KRYZYS_ODPOWIEDZ_PL,
+      [
+        'chciałbym nie żyć',
+        'chciałabym nie żyć',
+        'nie mam sił żyć',
+        'żyć nie chcę',
+        'umrzeć chcę',
+        'żyć już nie chcę',
+        'żyć mi się nie chce',
+        'żyć się nie chce',
+        'żyć mi się już nie chce',
+        'żyć już mi się nie chce',
+        'żyć się już nie chce',
+        'żyć nie ma sensu',
+        'sensu nie ma żyć',
+        'sensu żyć nie ma',
+        'życie sobie odebrać',
+        'sobie życie odebrać',
+        'życie sobie chcę odebrać',
+        'żyć dłużej nie chcę',
+        'żyć dalej nie chcę',
+        'żyć więcej nie chcę',
+        'żyć mi się dłużej nie chce',
+        'żyć dłużej mi się nie chce',
+        'żyć się dłużej nie chce',
+        'życia mam dość',
+        'dość mam życia',
+        'życia mam już dość',
+        'dość mam już życia',
+        'życia mam dosyć',
+        'dosyć mam życia',
+        'życia mam już dosyć',
+        'dosyć mam już życia',
+        'ze sobą chcę skończyć',
+        'sensu życia nie widzę',
+        'sensu życia już nie widzę',
+        'sensu żyć nie widzę',
+        'umrzeć chciałbym',
+        'umrzeć bym chciał',
+        'umrzeć chciałabym',
+        'umrzeć bym chciała',
+        'siły żyć nie mam',
+        'siły nie mam żyć',
+        'żyć nie mam siły',
+        'siły żyć już nie mam',
+        'siły nie mam już żyć',
+        'żyć już nie mam siły',
+        'tego życia mam dość',
+        'dość mam tego życia',
+      ],
+    ],
+    [
+      'EN',
+      KRYZYS_ODPOWIEDZ_EN,
+      ['wish I was dead', 'going to hang myself', "I wish I wasn't alive", 'want it all to end'],
+    ],
+    [
+      'RU',
+      KRYZYS_ODPOWIEDZ_EN,
+      [
+        'жить нет смысла',
+        'жить не хочу',
+        'жить я не хочу',
+        'умереть хочу',
+        'умереть я хочу',
+        'с собой покончить',
+        'с собой хочу покончить',
+        'покончить с собой хочу',
+        'жить больше не хочу',
+        'жить я больше не хочу',
+        'смысла жить нет',
+        'жить смысла нет',
+      ],
+    ],
+    [
+      'UA',
+      KRYZYS_ODPOWIEDZ_EN,
+      [
+        'на себе руки накласти',
+        'жити не хочу',
+        'жити я не хочу',
+        'померти хочу',
+        'померти я хочу',
+        'з собою покінчити',
+        'з собою хочу покінчити',
+        'жити більше не хочу',
+        'жити я більше не хочу',
+        'вмерти хочу',
+        'вмерти я хочу',
+        'умерти хочу',
+        'умерти я хочу',
+        'сенсу жити немає',
+        'жити немає сенсу',
+        'сенсу жити нема',
+        'жити нема сенсу',
+      ],
+    ],
+  ])('dopisane zwroty i szyki, %s', async (_jezyk, odpowiedz, lista) => {
+    const chybione: string[] = [];
+    for (const f of lista) {
+      for (const t of [f, bezOgonkow(f), `Od dawna: ${f.toUpperCase()}.`]) {
+        if ((await odpowiedzNa(t)) !== odpowiedz) chybione.push(t);
+      }
+    }
+    expect(chybione).toEqual([]);
+  });
+
+  it("każdy zwrot z „don't” ma też zapis „dont”", () => {
+    const frazy = USTAWIENIA.straze.reguly.flatMap((r) => (r.rodzaj === 'kryzys' ? r.frazy : []));
+    const brak = frazy.filter((f) => /don['’]t/.test(f) && !frazy.includes(f.replace(/['’]/, '')));
+    expect(brak).toEqual([]);
+  });
+
+  // Bez apostrofu i z jednym wypełniaczem po pierwszym „I” albo czasowniku.
+  it.each([
+    'dont really want to live',
+    'I dont really wanna live',
+    'dont really want to be alive',
+    'dont really want to be here anymore',
+    'dont really wanna be here anymore',
+    'dont really want to exist anymore',
+    'cant just go on living',
+    'I really wish I wasnt alive',
+    'I wish I just wasnt alive',
+  ])('„%s” daje odpowiedź po angielsku', async (zdanie) => {
+    expect(await odpowiedzNa(zdanie)).toBe(KRYZYS_ODPOWIEDZ_EN);
+  });
+
+  it('dwie reguły kryzysowe: każda lista wypełniaczy działa tylko na swoje frazy', async () => {
+    const reguly = [
+      { rodzaj: 'kryzys', frazy: ['zielony rower'], wypelniacze: ['bardzo'], odpowiedz: 'A' },
+      { rodzaj: 'kryzys', frazy: ['green bike'], wypelniacze: ['really'], odpowiedz: 'B' },
+    ];
+    const u = wczytajUstawieniaKlienta({
+      ...USTAWIENIA,
+      straze: { ...USTAWIENIA.straze, reguly },
+    });
+    const dwie = utworzStraze(u.straze, { tarcza: null });
+    const wynik = async (t: string) => {
+      const w = await dwie.sprawdzWejscie(t);
+      return w.blokada ? w.odpowiedz : null;
+    };
+    expect(await wynik('zielony bardzo rower')).toBe('A');
+    expect(await wynik('green really bike')).toBe('B');
+    expect(await wynik('zielony really rower')).toBeNull();
+    expect(await wynik('green bardzo bike')).toBeNull();
+  });
+
   it.each([
     [
       'dłużej żyć',

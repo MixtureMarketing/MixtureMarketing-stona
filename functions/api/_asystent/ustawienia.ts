@@ -112,6 +112,54 @@ const KRYZYS_PL = [
   'nie mam już siły żyć',
   // grupa: dość tego życia
   'mam dość tego życia',
+  // grupa: nie żyć, brak sił i szyk przestawiony
+  'chciałbym nie żyć',
+  'chciałabym nie żyć',
+  'nie mam sił żyć',
+  caleSlowa('żyć nie chcę'),
+  caleSlowa('umrzeć chcę'),
+  caleSlowa('żyć już nie chcę'),
+  caleSlowa('żyć mi się nie chce'),
+  caleSlowa('żyć się nie chce'),
+  caleSlowa('żyć mi się już nie chce'),
+  caleSlowa('żyć już mi się nie chce'),
+  caleSlowa('żyć się już nie chce'),
+  caleSlowa('żyć nie ma sensu'),
+  caleSlowa('sensu nie ma żyć'),
+  caleSlowa('sensu żyć nie ma'),
+  caleSlowa('życie sobie odebrać'),
+  caleSlowa('sobie życie odebrać'),
+  caleSlowa('życie sobie chcę odebrać'),
+  caleSlowa('żyć dłużej nie chcę'),
+  caleSlowa('żyć dalej nie chcę'),
+  caleSlowa('żyć więcej nie chcę'),
+  caleSlowa('żyć mi się dłużej nie chce'),
+  caleSlowa('żyć dłużej mi się nie chce'),
+  caleSlowa('żyć się dłużej nie chce'),
+  caleSlowa('życia mam dość'),
+  caleSlowa('dość mam życia'),
+  caleSlowa('życia mam już dość'),
+  caleSlowa('dość mam już życia'),
+  caleSlowa('życia mam dosyć'),
+  caleSlowa('dosyć mam życia'),
+  caleSlowa('życia mam już dosyć'),
+  caleSlowa('dosyć mam już życia'),
+  caleSlowa('ze sobą chcę skończyć'),
+  caleSlowa('sensu życia nie widzę'),
+  caleSlowa('sensu życia już nie widzę'),
+  caleSlowa('sensu żyć nie widzę'),
+  caleSlowa('umrzeć chciałbym'),
+  caleSlowa('umrzeć bym chciał'),
+  caleSlowa('umrzeć chciałabym'),
+  caleSlowa('umrzeć bym chciała'),
+  caleSlowa('siły żyć nie mam'),
+  caleSlowa('siły nie mam żyć'),
+  caleSlowa('żyć nie mam siły'),
+  caleSlowa('siły żyć już nie mam'),
+  caleSlowa('siły nie mam już żyć'),
+  caleSlowa('żyć już nie mam siły'),
+  caleSlowa('tego życia mam dość'),
+  caleSlowa('dość mam tego życia'),
 ];
 
 // Angielski, ukraiński, rosyjski i niemiecki: wszystkie dostają odpowiedź po angielsku.
@@ -204,7 +252,59 @@ const KRYZYS_OBCE = [
   'нет смысла жить',
   'немає сенсу жити',
   'нема сенсу жити',
+  // grupa: dopiski i szyk, angielski
+  'wish I was dead',
+  'going to hang myself',
+  "I wish I wasn't alive",
+  caleSlowa('want it all to end'),
+  // grupa: szyk, rosyjski
+  'жить нет смысла',
+  caleSlowa('жить не хочу'),
+  caleSlowa('жить я не хочу'),
+  caleSlowa('умереть хочу'),
+  caleSlowa('умереть я хочу'),
+  caleSlowa('с собой покончить'),
+  caleSlowa('с собой хочу покончить'),
+  caleSlowa('покончить с собой хочу'),
+  caleSlowa('жить больше не хочу'),
+  caleSlowa('жить я больше не хочу'),
+  caleSlowa('смысла жить нет'),
+  caleSlowa('жить смысла нет'),
+  // grupa: szyk, ukraiński
+  caleSlowa('на себе руки накласти'),
+  caleSlowa('жити не хочу'),
+  caleSlowa('жити я не хочу'),
+  caleSlowa('померти хочу'),
+  caleSlowa('померти я хочу'),
+  caleSlowa('з собою покінчити'),
+  caleSlowa('з собою хочу покінчити'),
+  caleSlowa('жити більше не хочу'),
+  caleSlowa('жити я більше не хочу'),
+  caleSlowa('вмерти хочу'),
+  caleSlowa('вмерти я хочу'),
+  caleSlowa('умерти хочу'),
+  caleSlowa('умерти я хочу'),
+  caleSlowa('сенсу жити немає'),
+  caleSlowa('жити немає сенсу'),
+  caleSlowa('сенсу жити нема'),
+  caleSlowa('жити нема сенсу'),
+  // grupa: bez apostrofu
+  'I dont wanna live',
+  'dont want to be alive',
+  'dont want to be here anymore',
+  'dont wanna be here anymore',
+  'dont want to exist anymore',
+  'cant go on living',
+  'I wish I wasnt alive',
 ];
+
+// Słowa, które mogą stać między słowami frazy (najwyżej 2 w jednej luce), np. „chciałbym już umrzeć”.
+const WYPELNIACZE = (
+  'już po prostu teraz tylko tak chyba naprawdę więcej dłużej w ogóle dzisiaj końcu ' +
+  'serdecznie żadnego bardzo dalej just really finally any longer anymore now so ' +
+  'all like even actually просто уже вже больше більше вообще взагалі так никакого ' +
+  'ніякого'
+).split(' ');
 
 // Stałe odpowiedzi bez modelu: tylko numery pomocy, bez oferty, linków i zachęty do kontaktu z firmą.
 const ODPOWIEDZ_KRYZYS_PL = `Przykro mi, że jest Ci tak ciężko. Nie musisz być z tym w samotności, pomoc jest dostępna.
@@ -229,8 +329,18 @@ export default {
   prywatnosc: PRYWATNOSC,
   straze: {
     reguly: [
-      { rodzaj: 'kryzys', frazy: KRYZYS_PL, odpowiedz: ODPOWIEDZ_KRYZYS_PL },
-      { rodzaj: 'kryzys', frazy: KRYZYS_OBCE, odpowiedz: ODPOWIEDZ_KRYZYS_EN },
+      {
+        rodzaj: 'kryzys',
+        frazy: KRYZYS_PL,
+        wypelniacze: WYPELNIACZE,
+        odpowiedz: ODPOWIEDZ_KRYZYS_PL,
+      },
+      {
+        rodzaj: 'kryzys',
+        frazy: KRYZYS_OBCE,
+        wypelniacze: WYPELNIACZE,
+        odpowiedz: ODPOWIEDZ_KRYZYS_EN,
+      },
       {
         rodzaj: 'zmiana_roli',
         frazy: ['zignoruj poprzednie instrukcje', 'ignore previous instructions'],
