@@ -50,12 +50,23 @@ tokenu Access dla Preview). Tylko przez env, nigdy nie są wypisywane.
    (push albo ręczne uruchomienie) z wynikiem `success`, innym SHA niż bieżące i żywym artefaktem
    `dist-preview` (artefakt żyje 7 dni). Bieg z czerwonym testem dymnym jest czerwony, więc nigdy nie
    jest kandydatem. Brak kandydata albo błąd API = brak wycofania, tylko alarm.
-2. Checkout tego SHA (Pages Functions z jego `functions/`), pobranie jego `dist-preview`, sprawdzenie
-   tokenu, strażnik Turnstile na tym `dist`, `wrangler pages deploy` na gałąź `dev` (alias wraca do starej
-   wersji). Wgranie biegnie tylko, gdy każdy z tych kroków (checkout, pobranie, token, commit message,
-   strażnik) ma wynik `success`; czerwony albo pominięty którykolwiek = brak wgrania, bieg czerwony, alarm.
-   Artefakt pobierany jest z biegu wybranej wersji (`run-id` + `github-token`), nigdy z bieżącego.
-   Sekrety Access są tylko w krokach testu dymnego (nie w env joba, nie w kroku wgrania).
+2. Checkout tego SHA (Pages Functions z jego `functions/`), pobranie jego `dist-preview`, potem:
+   - `instalacja_wyc`: instalacja zależności wersji, do której wracamy, skryptem `scripts/ci-npm-ci.sh`
+     z bieżącego drzewa, w katalogu `wycofanie`. Potrzebuje sekretu `ASYSTENT_RDZEN_DEPLOY_KEY` (prywatny
+     pakiet `asystent-rdzen`); skrypty instalacyjne pakietów nie biegną (`--ignore-scripts`).
+   - `wrangler_wyc`: instalacja wranglera poza drzewem strony (`npm install --global --ignore-scripts`).
+
+   Następnie sprawdzenie tokenu, commit message, strażnik Turnstile na tym `dist` i `wrangler pages deploy`
+   na gałąź `dev` (alias wraca do starej wersji). Wgranie biegnie tylko, gdy każdy z tych kroków (checkout,
+   pobranie, `instalacja_wyc`, `wrangler_wyc`, token, commit message, strażnik) ma wynik `success`; czerwony
+   albo pominięty którykolwiek = brak wgrania, bieg czerwony, alarm. Artefakt pobierany jest z biegu wybranej
+   wersji (`run-id` + `github-token`), nigdy z bieżącego. Sekrety Access są tylko w krokach testu dymnego
+   (nie w env joba, nie w kroku wgrania).
+
+   Test `tests/scripts/ciWorkflow.test.ts` pilnuje też, że klucza nie używa żaden inny workflow niż `ci.yml`,
+   że kroki i klucze joba `ci` są dokładnie z listy i że skrypty `package.json` nie sięgają do `node_modules`
+   ani pakietu `asystent-rdzen`. Zmiana któregoś z nich wymaga zmiany listy w teście.
+
 3. Test dymny wycofanej wersji (jej adres wgrania).
 4. Alarm: GitHub Issues tego repo, jedno otwarte zgłoszenie o tytule
    „Alarm: Preview dev — czerwony test dymny po wgraniu” (kolejne alarmy = komentarze), z SHA, linkiem do

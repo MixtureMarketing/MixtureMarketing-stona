@@ -3147,3 +3147,219 @@ describe('ci.yml: klucz do prywatnego pakietu tylko w krokach instalacji', () =>
     expect(naruszeniaKlucza(w).join('\n')).toMatch(komunikat);
   });
 });
+
+// MIX-4091: klucz wolno mieć tylko w ci.yml; każdy inny workflow repo jest sprawdzany osobno.
+const KATALOG_WORKFLOW = path.join(root, '.github/workflows');
+const inneWorkflow = (katalog = KATALOG_WORKFLOW): Record<string, string> =>
+  Object.fromEntries(
+    fs
+      .readdirSync(katalog)
+      .filter((n) => /\.ya?ml$/i.test(n) && n !== 'ci.yml')
+      .map((n) => [n, fs.readFileSync(path.join(katalog, n), 'utf8')]),
+  );
+
+/** Fail-closed: nieparsowalny plik = naruszenie. Komentarze YAML znikają przy parsowaniu. */
+function naruszeniaInnychWorkflow(pliki: Record<string, string>): string[] {
+  return Object.entries(pliki).flatMap(([nazwa, zrodlo]) => {
+    let s: string;
+    try {
+      s = tekst(parse(zrodlo));
+    } catch {
+      return [`${nazwa}: nieparsowalny YAML`];
+    }
+    const bledy: string[] = [];
+    if (s.toUpperCase().includes(KLUCZ)) bledy.push(`${nazwa}: klucz poza ci.yml`);
+    if (dostepDynamiczny(s)) bledy.push(`${nazwa}: dynamiczny dostęp do secrets`);
+    return bledy;
+  });
+}
+
+describe('MIX-4091: workflow inne niż ci.yml nie dostają klucza', () => {
+  const zKrokiem = (...linie: string[]) =>
+    [
+      'on: workflow_dispatch',
+      'jobs:',
+      '  x:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      ...linie,
+    ].join('\n');
+
+  it('prawdziwe pliki repo: zero naruszeń', () => {
+    expect(naruszeniaInnychWorkflow(inneWorkflow())).toEqual([]);
+  });
+
+  it('czytane są wszystkie *.yml i *.yaml poza ci.yml', () => {
+    const katalog = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-'));
+    for (const n of ['ci.yml', 'a.yml', 'b.yaml', 'C.YML', 'd.md'])
+      fs.writeFileSync(path.join(katalog, n), 'on: push');
+    const nazwy = Object.keys(inneWorkflow(katalog)).sort();
+    fs.rmSync(katalog, { recursive: true, force: true });
+    expect(nazwy).toEqual(['C.YML', 'a.yml', 'b.yaml']);
+  });
+
+  it('bliźniak: inny sekret po nazwie i klucz tylko w komentarzu przechodzą', () => {
+    const zrodlo = zKrokiem(
+      `      # ${KLUCZ}, toJSON(secrets)`,
+      '      - run: echo ${{ secrets.INNY }}',
+    );
+    expect(naruszeniaInnychWorkflow({ 'x.yml': zrodlo })).toEqual([]);
+  });
+
+  it.each<[string, string, string]>([
+    [
+      'klucz w env kroku',
+      zKrokiem('      - run: x', '        env:', `          K: \${{ secrets.${KLUCZ} }}`),
+      'klucz poza ci.yml',
+    ],
+    ['klucz małymi literami', zKrokiem(`      - run: echo ${KLUCZ.toLowerCase()}`), 'klucz poza'],
+    ['toJSON(secrets)', zKrokiem('      - run: echo ${{ toJSON(secrets) }}'), 'dynamiczny dostęp'],
+    ['secrets[...]', zKrokiem("      - run: echo ${{ secrets['X'] }}"), 'dynamiczny dostęp'],
+    [
+      'secrets: inherit',
+      'on: push\njobs:\n  x:\n    uses: a/b/.github/workflows/c.yml@v1\n    secrets: inherit',
+      'dynamiczny dostęp',
+    ],
+    ['nieparsowalny YAML', 'jobs: [', 'nieparsowalny YAML'],
+  ])('psute: %s', (_n, zrodlo, komunikat) => {
+    expect(naruszeniaInnychWorkflow({ 'x.yml': zrodlo }).join('\n')).toMatch(`x.yml: ${komunikat}`);
+  });
+});
+
+/**
+ * MIX-4091 (allowlista, fail-closed): cały job ci, bo późniejszy krok mógłby skopiować pliki
+ * prywatnego pakietu do dist. Kroki porównane bez `name`; w kroku budowy wartości env sprawdzają
+ * reguły przełączników i sekretów, tu tylko dozwolone nazwy zmiennych.
+ */
+const RUN_BUILD = 'npm run build';
+const PRZEKAZANIE_DIST = (cel: string) => ({
+  if: `steps.target.outputs.target == '${cel}'`,
+  uses: 'actions/upload-artifact@v7',
+  with: {
+    name: cel === 'prod' ? ARTEFAKT : ARTEFAKT_PREVIEW,
+    path: 'dist',
+    'include-hidden-files': true,
+    'if-no-files-found': 'error',
+    'retention-days': 7,
+  },
+});
+const KROKI_CI: Record<string, unknown>[] = [
+  ...POCZATEK_CI,
+  { run: 'npm run lint' },
+  { run: 'npx tsc --noEmit -p tsconfig.json' },
+  { run: 'npx tsc --noEmit -p functions/tsconfig.json' },
+  { run: 'npm run test -- --run' },
+  { run: RUN_BUILD },
+  { run: 'npm run audit:llms' },
+  { run: 'npm run audit:proportions' },
+  { run: 'npm run audit:health', 'continue-on-error': true },
+  PRZEKAZANIE_DIST('prod'),
+  PRZEKAZANIE_DIST('preview'),
+];
+/** Zmienne kroku budowy poza VITE_MM_* (inne, np. BASH_ENV i NODE_OPTIONS = naruszenie). */
+const ENV_BUDOWY_INNE = [
+  'MM_DEPLOY_TARGET',
+  'PRERENDER_CONCURRENCY',
+  'PUPPETEER_SKIP_CHROMIUM_DOWNLOAD',
+  'VITE_RELEASE',
+  'VITE_SANITY_DATASET',
+  'VITE_SANITY_PROJECT_ID',
+  'VITE_STRIPE_PUBLISHABLE_KEY',
+  'VITE_TURNSTILE_SITE_KEY',
+];
+const KLUCZE_JOBA_CI = ['name', 'outputs', 'permissions', 'runs-on', 'steps', 'timeout-minutes'];
+
+function naruszeniaJobaCi(w: Workflow): string[] {
+  const bledy: string[] = [];
+  // `defaults` i env workflow działają też na kroki joba (np. shell albo NODE_OPTIONS).
+  if ('defaults' in w) bledy.push('job ci: workflow ma defaults');
+  const envWorkflow = Object.keys(w.env ?? {}).join();
+  if (envWorkflow !== 'NODE_VERSION') bledy.push(`job ci: env workflow: ${envWorkflow}`);
+  const z = w.jobs.ci;
+  const klucze = Object.keys(z).sort();
+  if (kanon(klucze) !== kanon(KLUCZE_JOBA_CI))
+    bledy.push(`job ci: klucze joba inne niż allowlista (${klucze.join(', ')})`);
+  const n = Math.max(z.steps.length, KROKI_CI.length);
+  for (let j = 0; j < n; j++) {
+    const k = z.steps[j];
+    let tresc = k && trescKroku(k);
+    if (tresc && KROKI_CI[j]?.run === RUN_BUILD) {
+      const { env, ...bezEnv } = tresc;
+      tresc = bezEnv;
+      for (const nazwa of Object.keys(env ?? {}))
+        if (!/^VITE_MM_[A-Z0-9_]+$/.test(nazwa) && !ENV_BUDOWY_INNE.includes(nazwa))
+          bledy.push(`job ci: env budowy spoza listy: ${nazwa}`);
+    }
+    if (!tresc || kanon(tresc) !== kanon(KROKI_CI[j]))
+      bledy.push(`job ci: treść kroku ${j} inna niż allowlista`);
+  }
+  return bledy;
+}
+
+/** Skrypty npm tworzą dist (prebuild, build): żaden nie sięga do node_modules ani do pakietu. */
+const naruszeniaSkryptow = (skrypty: Record<string, string>): string[] =>
+  Object.entries(skrypty)
+    .filter(([, s]) => /node_modules|asystent/i.test(s))
+    .map(([n]) => `skrypt ${n}: sięga do node_modules albo pakietu asystent`);
+
+describe('MIX-4091: pliki prywatnego pakietu nie trafiają do dist (job ci i skrypty npm)', () => {
+  const ci = (w: Workflow) => w.jobs.ci as Record<string, unknown>;
+  const krok = (w: Workflow, run: string) =>
+    krokiCi(w).find((k) => k.run === run) as Record<string, unknown>;
+  const tresc = (j: number) => `job ci: treść kroku ${j} inna`;
+
+  it('prawdziwy ci.yml: zero naruszeń joba ci', () => {
+    expect(naruszeniaJobaCi(wczytaj())).toEqual([]);
+  });
+
+  it('bliźniak: inna nazwa kroku i nowa zmienna VITE_MM_* w buildzie przechodzą', () => {
+    const w = kopia();
+    krokiCi(w)[8].name = 'Lint';
+    zmienneBuildu(w).VITE_MM_NOWA = '1';
+    expect(naruszeniaJobaCi(w)).toEqual([]);
+  });
+
+  it.each<[string, (w: Workflow) => unknown, string]>([
+    [
+      'kopia pakietu po budowie',
+      (w) => wstawPoBuildzie(w, { run: 'cp -r node_modules/asystent-rdzen dist/' }),
+      tresc(13),
+    ],
+    ['krok dopisany na końcu', (w) => krokiCi(w).push({ run: 'echo x' }), tresc(18)],
+    ['usunięty ostatni krok', (w) => krokiCi(w).pop(), tresc(17)],
+    ['dopisek w lint', (w) => (krok(w, 'npm run lint').run += ' && cp -r a dist'), tresc(8)],
+    ['shell na budowie', (w) => (krok(w, RUN_BUILD).shell = 'bash {0}'), tresc(12)],
+    ['BASH_ENV w buildzie', (w) => (zmienneBuildu(w).BASH_ENV = 'x'), 'spoza listy: BASH_ENV'],
+    ['NODE_OPTIONS w buildzie', (w) => (zmienneBuildu(w).NODE_OPTIONS = 'x'), ': NODE_OPTIONS'],
+    ['env na lint', (w) => (krok(w, 'npm run lint').env = { BASH_ENV: 'x' }), tresc(8)],
+    ['continue-on-error joba', (w) => (ci(w)['continue-on-error'] = true), 'klucze joba'],
+    ['env joba', (w) => (ci(w).env = { NODE_OPTIONS: 'x' }), 'klucze joba'],
+    ['defaults joba', (w) => (ci(w).defaults = { run: { shell: 'x' } }), 'klucze joba'],
+    ['container joba', (w) => (ci(w).container = 'node:22'), 'klucze joba'],
+    ['defaults workflow', (w) => Object.assign(w, { defaults: {} }), 'workflow ma defaults'],
+    ['env workflow', (w) => (w.env!.NODE_OPTIONS = 'x'), 'env workflow'],
+  ])('psute: %s', (_n, zepsuj, komunikat) => {
+    const w = kopia();
+    zepsuj(w);
+    expect(naruszeniaJobaCi(w).join('\n')).toMatch(komunikat);
+  });
+
+  it('package.json: skrypty nie sięgają do node_modules ani asystenta (z bliźniakiem)', () => {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(Object.keys(scripts).length).toBeGreaterThan(5);
+    expect(naruszeniaSkryptow(scripts)).toEqual([]);
+    expect(naruszeniaSkryptow({ build: 'vite build && node scripts/a.mjs' })).toEqual([]);
+  });
+
+  it.each([
+    ['postbuild', 'cp -r node_modules/x dist/'],
+    ['prebuild', 'cp -r NODE_MODULES/x public/'],
+    ['build', 'vite build && node kopiuj-asystent.js'],
+  ])('psute: skrypt %s', (nazwa, polecenie) => {
+    expect(naruszeniaSkryptow({ [nazwa]: polecenie })).toEqual([
+      `skrypt ${nazwa}: sięga do node_modules albo pakietu asystent`,
+    ]);
+  });
+});
