@@ -5,10 +5,12 @@
 // samego <style>, a build był zielony i strony wychodziły cięższe o kilkadziesiąt kB.
 //
 // Reguła: pojedyncza kopia krytycznego CSS jest wycinkiem arkuszy, do których strona linkuje.
-// Para (selektor, deklaracje) w tym samym kontekście @media/@layer, która występuje w <style>
-// częściej niż w tych arkuszach (i więcej niż raz), to powtórka. Porównywana jest treść, nie
-// liczba znaczników <style>. Czerwono, gdy powtarza się któraś z pierwszych ANCHOR_UNITS reguł
-// arkusza (zmienne motywu i reset: ma je każda kopia) albo powtórki ważą ponad MAX_MINOR_BYTES.
+// Para (selektor, deklaracje) w tym samym kontekście at-rule, która występuje w <style> częściej
+// niż w tych arkuszach (i więcej niż raz), to powtórka. Porównywana jest treść, nie liczba
+// znaczników <style>. Opakowania `@media all` i `@layer` (także zagnieżdżone, bez względu na
+// wielkość liter) nie należą do kontekstu, tak samo w arkuszu i w <style>. Czerwono, gdy powtarza
+// się któraś z pierwszych ANCHOR_UNITS reguł arkusza (zmienne motywu i reset: ma je każda kopia)
+// albo powtórki ważą ponad MAX_MINOR_BYTES.
 // Drobniejsze powtórki są dozwolone: komponenty z własnym <style> potrafią zadeklarować tę samą
 // @keyframes co arkusz (Beasties zlewa to w jeden znacznik).
 //
@@ -61,6 +63,12 @@ const ownDeclarations = (node) =>
     .map((d) => `${d.prop}:${squash(d.value)}${d.important ? '!important' : ''}`)
     .join(';');
 
+/** `@media all` i `@layer` nie odróżniają jednostek: kopia zawinięta w nie to nadal kopia. */
+const isTransparent = (atRule) => {
+  const name = atRule.name.toLowerCase();
+  return name === 'layer' || (name === 'media' && squash(atRule.params).toLowerCase() === 'all');
+};
+
 /**
  * Obchodzi arkusz i pyta `keep(klucz)` o każdą jednostkę (kontekst, selektor, deklaracje).
  * Jednostki, dla których `keep` zwróci false, są z drzewa usuwane (do policzenia nadmiaru bajtów).
@@ -93,7 +101,7 @@ function scan(container, context, keep) {
         node.remove();
         continue;
       }
-      scan(node, [...context, name], keep);
+      scan(node, isTransparent(node) ? context : [...context, name], keep);
       if (hadNodes && node.nodes.length === 0) node.remove();
     }
   }
