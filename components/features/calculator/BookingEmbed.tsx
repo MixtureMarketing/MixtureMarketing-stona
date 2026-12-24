@@ -78,7 +78,7 @@ const BookingEmbed: React.FC<BookingEmbedProps> = ({ onStatus }) => {
       className="mt-8 text-left"
     >
       <h3 id="booking-embed-title" className="text-xl font-bold text-dark text-center">
-        Wybierz termin rozmowy
+        {unavailable ? 'Kalendarz się nie załadował' : 'Wybierz termin rozmowy'}
       </h3>
       {/* Po błędzie akapit zostaje pusty i trzyma dwie linie, żeby panel pod nim nie podskoczył. */}
       <p className="mt-2 mb-4 min-h-10 text-sm text-gray-700 text-center">
@@ -88,12 +88,9 @@ const BookingEmbed: React.FC<BookingEmbedProps> = ({ onStatus }) => {
       </p>
       <div className="w-full h-[600px] md:h-[640px] overflow-hidden rounded-2xl border border-gray-100 bg-white">
         {unavailable ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-            <h4 className="text-lg font-bold text-dark">Kalendarz się nie załadował</h4>
-            <p className="max-w-sm text-sm text-gray-700">
-              Twoja konfiguracja jest już u nas. Umów rozmowę przyciskiem przy wyniku wyceny.
-            </p>
-          </div>
+          <p className="mx-auto max-w-sm px-6 pt-10 text-center text-sm text-gray-700">
+            Twoja konfiguracja jest już u nas. Umów rozmowę przyciskiem przy wyniku wyceny.
+          </p>
         ) : (
           <iframe
             src={CALENDAR_IFRAME_SRC}
