@@ -128,14 +128,6 @@ describe('PortfolioPage — udana odpowiedź (bliźniaki)', () => {
     expect(await screen.findByText('Projekt Beta')).toBeInTheDocument();
     await waitFor(() => expect(h.getCaseStudyList).not.toHaveBeenCalled());
   });
-
-  it('filtr kategorii bez pozycji: „Brak projektów” (udana odpowiedź, pusta kategoria)', async () => {
-    h.getCaseStudyList.mockResolvedValue(projects);
-    renderPage();
-    await screen.findByText('Projekt Alfa');
-    fireEvent.click(screen.getByRole('button', { name: /Design/ }));
-    expect(await screen.findByText('Brak projektów')).toBeInTheDocument();
-  });
 });
 
 describe('PortfolioPage — odstęp hero → lista', () => {
@@ -201,6 +193,76 @@ describe('PortfolioPage — kolejność realizacji (MIX-1829)', () => {
       'Nowy Sklep',
       'Stara Strona',
     ]);
+  });
+});
+
+describe('PortfolioPage — filtry tylko dla kategorii z realizacjami (MIX-4138)', () => {
+  const cs = (slug: string, category: string) => ({
+    _id: slug,
+    title: `Projekt ${slug}`,
+    slug,
+    category,
+    excerpt: 'x',
+  });
+  const web = [cs('web-1', 'web'), cs('web-2', 'web')];
+  const design = [cs('design-1', 'design')];
+  const marketing = [cs('marketing-1', 'marketing')];
+
+  const filters = () =>
+    screen
+      .getAllByRole('button')
+      .filter((b) => b.hasAttribute('aria-pressed'))
+      .map((b) => b.textContent?.trim());
+  const titles = () => screen.getAllByRole('heading', { level: 3 }).map((e) => e.textContent);
+  const choose = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+  it.each([
+    ['marketing', [...web, ...design], ['Wszystkie', 'Web Development', 'Design']],
+    ['design', [...web, ...marketing], ['Wszystkie', 'Web Development', 'Marketing']],
+    ['web', [...marketing, ...design], ['Wszystkie', 'Marketing', 'Design']],
+  ])('brak realizacji „%s”: tego filtra nie ma, pozostałe są', async (_n, list, expected) => {
+    h.getCaseStudyList.mockResolvedValue(list);
+    renderPage();
+    await screen.findByText(list[0].title);
+    expect(filters()).toEqual(expected);
+  });
+
+  it('filtr „Marketing” wraca, gdy w CMS jest realizacja z tej kategorii', async () => {
+    h.getCaseStudyList.mockResolvedValue([...web, ...design, ...marketing]);
+    renderPage();
+    await screen.findByText('Projekt web-1');
+    expect(filters()).toEqual(['Wszystkie', 'Web Development', 'Marketing', 'Design']);
+    choose('Marketing');
+    await waitFor(() => expect(titles()).toEqual(['Projekt marketing-1']));
+  });
+
+  it('lista ze zrzutu prerenderu: ta sama reguła', async () => {
+    putSnapshot([...web, ...design]);
+    renderPage();
+    await screen.findByText('Projekt web-1');
+    expect(filters()).toEqual(['Wszystkie', 'Web Development', 'Design']);
+  });
+
+  it('pozostałe filtry pokazują dokładnie swoje realizacje', async () => {
+    h.getCaseStudyList.mockResolvedValue([...web, ...design]);
+    renderPage();
+    await screen.findByText('Projekt web-1');
+    expect(titles()).toEqual(['Projekt web-1', 'Projekt web-2', 'Projekt design-1']);
+    choose('Web Development');
+    await waitFor(() => expect(titles()).toEqual(['Projekt web-1', 'Projekt web-2']));
+    choose('Design');
+    await waitFor(() => expect(titles()).toEqual(['Projekt design-1']));
+    choose('Wszystkie');
+    await waitFor(() =>
+      expect(titles()).toEqual(['Projekt web-1', 'Projekt web-2', 'Projekt design-1']),
+    );
+  });
+
+  it('udana odpowiedź bez pozycji: zostaje tylko „Wszystkie”', async () => {
+    h.getCaseStudyList.mockResolvedValue([]);
+    renderPage();
+    await screen.findByText('Brak projektów');
+    expect(filters()).toEqual(['Wszystkie']);
   });
 });
 

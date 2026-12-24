@@ -35,12 +35,13 @@ const PortfolioPage = () => {
     return projects.filter((p) => p.category === filter);
   }, [filter, projects]);
 
+  // MIX-4138: filtr kategorii bez żadnej realizacji jest ukryty; wraca sam, gdy lista ją dostanie.
   const categories = [
     { id: 'all', label: 'Wszystkie', icon: Layers },
     { id: 'web', label: 'Web Development', icon: Layout },
     { id: 'marketing', label: 'Marketing', icon: Zap },
     { id: 'design', label: 'Design', icon: PenTool },
-  ];
+  ].filter((cat) => cat.id === 'all' || projects.some((p) => p.category === cat.id));
 
   return (
     <>
