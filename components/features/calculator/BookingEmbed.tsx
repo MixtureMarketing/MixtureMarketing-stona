@@ -11,9 +11,18 @@ import { CALENDAR_IFRAME_SRC } from '../contact/contactConfig';
 
 /** Po tym czasie bez załadowanego kalendarza wynik pokazuje przycisk (ramka ładuje się dalej). */
 export const BOOKING_LOAD_TIMEOUT_MS = 6000;
+/**
+ * Przy blokadzie `load` strony błędu i błąd sondy przychodzą prawie razem. Błąd sondy do tylu ms po
+ * `load` ramki znaczy więc blokadę; później znaczy, że kalendarz naprawdę się załadował.
+ */
+export const BLOCKED_LOAD_WINDOW_MS = 1000;
 export const CALENDAR_PROBE_SRC = 'https://calendar.google.com/generate_204';
 
-/** `slow` = jeszcze się ładuje po limicie czasu; `failed` = domena kalendarza nieosiągalna. */
+/**
+ * `slow` = przycisk obok ramki (ładuje się po limicie czasu albo sonda padła długo po jej `load`);
+ * `failed` = domena kalendarza nieosiągalna: ramka się nie załadowała albo jej `load` przyszedł
+ * razem z błędem sondy.
+ */
 export type BookingStatus = 'loading' | 'ready' | 'slow' | 'failed';
 
 interface BookingEmbedProps {
@@ -21,8 +30,10 @@ interface BookingEmbedProps {
 }
 
 const BookingEmbed: React.FC<BookingEmbedProps> = ({ onStatus }) => {
-  const [loaded, setLoaded] = useState(false);
-  const [reachable, setReachable] = useState<boolean | null>(null);
+  // Czasy z `performance.now()`: zegar monotoniczny, niezależny od zegara systemowego.
+  const [loadedAt, setLoadedAt] = useState<number | null>(null);
+  const [failedAt, setFailedAt] = useState<number | null>(null);
+  const [reachable, setReachable] = useState(false);
   const [late, setLate] = useState(false);
 
   useEffect(() => {
@@ -37,15 +48,18 @@ const BookingEmbed: React.FC<BookingEmbedProps> = ({ onStatus }) => {
       cache: 'no-store',
     }).then(
       () => setReachable(true),
-      () => setReachable(false),
+      () => setFailedAt(performance.now()),
     );
   }, []);
 
   let status: BookingStatus = late ? 'slow' : 'loading';
-  if (loaded && reachable) status = 'ready';
-  // MIX-4073: sonda, która pada dopiero po limicie czasu, nie zdejmuje załadowanej już ramki.
-  // Przed limitem `load` może być stroną błędu po blokadzie, więc wtedy sonda rozstrzyga.
-  if (reachable === false && !(loaded && late)) status = 'failed';
+  if (loadedAt !== null && reachable) status = 'ready';
+  // Błąd sondy (przed limitem czasu czy po nim) zdejmuje ramkę, chyba że była załadowana dłużej niż
+  // okno blokady. `load` po błędzie sondy daje różnicę ujemną, czyli też `failed`.
+  if (failedAt !== null) {
+    const stoodLongEnough = loadedAt !== null && failedAt - loadedAt > BLOCKED_LOAD_WINDOW_MS;
+    status = stoodLongEnough ? 'slow' : 'failed';
+  }
   useEffect(() => {
     onStatus?.(status);
   }, [onStatus, status]);
@@ -69,7 +83,11 @@ const BookingEmbed: React.FC<BookingEmbedProps> = ({ onStatus }) => {
           width="100%"
           height="100%"
           style={{ border: 0 }}
-          onLoad={() => setLoaded(true)}
+          // Liczy się pierwszy `load`: kolejne to nawigacja wewnątrz kalendarza.
+          onLoad={() => {
+            const now = performance.now();
+            setLoadedAt((first) => first ?? now);
+          }}
         />
       </div>
     </section>

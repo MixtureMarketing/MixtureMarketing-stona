@@ -27,6 +27,7 @@ import { buildHandoff, withP4Texts } from './calculatorHandoff';
 import ConfigLinkButtons from './ConfigLinkButtons';
 import { buildConfigLinkUrl, encodeConfigLink, readConfigLink } from './configLink';
 import CalculatorResult from './CalculatorResult';
+import { useResultMemory } from './resultMemory';
 import BookingEmbed from './BookingEmbed';
 import { CalculatorLoading, CalculatorLoadError } from './CalculatorStates';
 import { CALC_SHELL, calcGrid, isProjectAsideEnabled } from './calcUi';
@@ -34,7 +35,16 @@ import { ProjectAside } from './CalculatorParts';
 
 const PublicCalculator: React.FC = () => {
   const turnstileRef = useRef<TurnstileWidgetHandle>(null);
-  const c = usePublicCalculator(turnstileRef);
+  // MIX-4092: powrót Wstecz (np. ze strony kontaktu) na ten sam wpis historii odtwarza wynik.
+  // „Policz jeszcze raz” (faza `ready`) kasuje zapamiętany wynik.
+  const { restored, remember } = useResultMemory();
+  const c = usePublicCalculator(turnstileRef, restored);
+  useEffect(() => {
+    if (c.phase === 'done' && c.result) {
+      const { questions, answers, email, phone, result } = c;
+      remember({ questions, answers, email, phone, result });
+    } else if (c.phase === 'ready') remember(null);
+  });
   // Turnstile (api.js ~85 kB) dopiero przy pierwszej interakcji z kalkulatorem, nie przy
   // wejściu na stronę; submit i tak poczeka na skrypt (getToken w trybie defer).
   // MIX-1466: ta sama pierwsza interakcja zamawia z góry token Turnstile dla podglądu ceny (warm),
@@ -73,7 +83,8 @@ const PublicCalculator: React.FC = () => {
   // `k` nie jest czytany i nie ma przycisków. Odczyt raz, po załadowaniu pytań; odpowiedzi idą
   // przez setAnswer, więc pasek ceny i podgląd zachowują się jak po ręcznych odpowiedziach.
   const linkOn = isConfigLinkEnabled();
-  const linkRead = useRef(false);
+  // Po odtworzonym wyniku odpowiedzi są już w stanie; `?k=` nie może ich nadpisać.
+  const linkRead = useRef(restored !== null);
   const { phase, questions, setAnswer } = c;
   useEffect(() => {
     if (!linkOn || linkRead.current || phase !== 'ready') return;
