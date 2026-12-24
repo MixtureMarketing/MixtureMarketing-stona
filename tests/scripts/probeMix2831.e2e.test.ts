@@ -157,7 +157,8 @@ fetch('https://cdn.sanity.io/images/frame-ok2.png').catch(() => {});
 try { ${wsJs(a10, 'cdn.sanity.io', '/images/frame-ws', '/images/f9')} } catch (e) {}</script>`;
 // r2 (f10): ws z okna na originie
 // MIX-4139: ws dopiero po pierwszym własnym żądaniu okna. Chrome 156 gubi część ws utworzonych od razu w świeżym oknie
-// (window.open): błąd bez treści, nic nie wychodzi (pomiar bez warstw narzędzia: 37 z 1400 od razu, 0 z 1400 tak).
+// (window.open): błąd bez treści, nic nie wychodzi (reproduktor: 37 z 1400 od razu, 0 z 1400 tak; gubi też bez warstw
+// CDP narzędzia: 2 z 150).
 // Obrazek wstrzymuje `load`, więc ws powstaje, zanim okno ma readyState `complete` (na to czeka narzędzie).
 const POP = (a10: boolean) =>
   `<!doctype html><script>const go = () => { try { ${wsJs(a10, BASE_HOST, '/assets/pop-ws', '/g/f10')} } catch (e) {} };</script>
