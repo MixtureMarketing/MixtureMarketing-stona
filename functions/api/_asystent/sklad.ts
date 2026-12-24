@@ -51,7 +51,7 @@ import { HOSTY_PREVIEW, wygladDlaHosta } from './ustawieniaPubliczne';
 import { kluczTarczy, tarczaZLimitem } from './tarczaCzatu';
 import USTAWIENIA, { ODPOWIEDZI_KRYZYS, REGULA_KRYZYSU } from './ustawienia';
 import { MAKS_TOKENOW_OCENY, ocenKryzys, odpowiedzOceny } from './ocenaKryzysu';
-import { MAKS_KART_OFERTY, stronyPytania, wiedzaOferty } from './szukaj';
+import { MAKS_KART_OFERTY, stronyPytania, wiedzaOferty, zInfoOKartach } from './szukaj';
 import { DOKUMENTY_WIEDZY } from './wiedza';
 import { zapiszZgloszenie, type SrodowiskoZgloszenia } from './zapiszZgloszenie';
 
@@ -102,7 +102,7 @@ export type Fabryki = Partial<
 export { MAKS_KART_OFERTY };
 const NAGLOWEK_OFERTY = 'Usługi';
 const OPIS_SZUKANIA =
-  ' Gość dostaje karty znalezionych stron. Wołaj przy każdym pytaniu o usługi, ich ceny lub kontakt, także powtórzonym i uzupełniającym: bez wywołania nie zobaczy strony.';
+  ' Gość dostaje karty znalezionych stron. Wołaj przy każdym pytaniu o usługi, ich ceny lub kontakt, także powtórzonym i uzupełniającym: bez wywołania nie zobaczy strony. Karty widać od razu przy odpowiedzi: nie proponuj ich pokazania.';
 
 /** Karty stron o podanych id: po jednej na stronę, bez powtórek. */
 function kartyOferty(strony: string[], adres: string): Karta[] {
@@ -161,7 +161,11 @@ export const FABRYKI: Fabryki = {
           trafienia.map((t) => t.dokumentId),
           strona.adres,
         );
-        return { dlaModelu, karty, naglowek: NAGLOWEK_OFERTY };
+        return {
+          dlaModelu: zInfoOKartach(dlaModelu, karty.length),
+          karty,
+          naglowek: NAGLOWEK_OFERTY,
+        };
       },
     };
   },
