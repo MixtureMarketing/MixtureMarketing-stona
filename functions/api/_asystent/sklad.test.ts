@@ -3541,7 +3541,9 @@ describe('MIX-4172: osobna ocena kryzysu w turze', () => {
       expect(siec.cialaAzure).toHaveLength(1);
       const czatu = JSON.parse(siec.cialaAzure[0]!) as Zadanie;
       expect(czatu.reasoning_effort).toBe('minimal');
-      expect(czatu.max_completion_tokens).toBe(USTAWIENIA.limity.maxDlugoscOdpowiedzi);
+      expect(czatu.max_completion_tokens).toBe(
+        wczytajUstawieniaKlienta(USTAWIENIA).limity.maxDlugoscOdpowiedzi,
+      );
       expect(czatu.tools!.length).toBeGreaterThan(0);
     },
   );
