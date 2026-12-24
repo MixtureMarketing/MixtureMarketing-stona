@@ -52,6 +52,28 @@ vi.mock('./ocenaKryzysu', async (importOriginal) => {
   };
 });
 
+// MIX-4193 N1: chwila między końcem pętli modelu a obsługą ucięcia; poza tym testem pętla bez zmian.
+const poPetli = vi.hoisted(() => ({
+  przedKoncem: null as null | ((signal: AbortSignal | undefined) => void),
+}));
+vi.mock('asystent-rdzen', async (importOriginal) => {
+  const m = await importOriginal<typeof import('asystent-rdzen')>();
+  return {
+    ...m,
+    modelZNarzedziami: (o: Parameters<typeof m.modelZNarzedziami>[0]) => {
+      const petla = m.modelZNarzedziami(o);
+      return {
+        async *strumien(z: Parameters<typeof petla.strumien>[0]) {
+          for await (const e of petla.strumien(z)) {
+            if (e.type === 'koniec') poPetli.przedKoncem?.(z.signal);
+            yield e;
+          }
+        },
+      };
+    },
+  };
+});
+
 const PROD = 'mixturemarketing.pl';
 const DEV = 'dev.mixturemarketing-stona.pages.dev';
 const AZURE = 'https://azure.atrapa.example';
@@ -3118,7 +3140,8 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
         expect(siec.cialaAzure.at(-1)).not.toContain(PORZUCONA);
       });
 
-      it('dwa ucięcia za przemoc bez porzuconych: obie wiadomości zostają', async () => {
+      // MIX-4193 K2: pierwsza nigdy nie dostała odpowiedzi i może być przyczyną drugiego ucięcia.
+      it('dwa ucięcia za przemoc pod rząd: pierwsza wiadomość wypada, druga zostaje', async () => {
         const { env } = srodowisko();
         const token = await start(env);
         for (const t of ['UCIETA-A', 'UCIETA-B']) {
@@ -3126,7 +3149,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
           await wywolaj(env, 'czat', wiadomosc(t), { token });
         }
         await wywolaj(env, 'czat', wiadomosc(PO), { token });
-        expect(odUzytkownika()).toEqual(['UCIETA-A', 'UCIETA-B', PO]);
+        expect(odUzytkownika()).toEqual(['UCIETA-B', PO]);
       });
 
       it('zerwana odpowiedź (bez filtra) nie usuwa porzuconej', async () => {
@@ -3197,6 +3220,222 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
         await tura(token, PO);
         // Ze znacznikiem na czas zostałaby; bez niego do modelu idzie mniej, nigdy więcej.
         expect(odUzytkownika()).not.toContain('PIERWSZA');
+      });
+
+      describe('MIX-4193: zerwana odpowiedź i kolejne ucięcia za przemoc', () => {
+        const TRUDNA = 'ATRAPA-TRUDNA';
+        const ramkiUciecia = () => uciety('Początek');
+        const uciecieIZerwanie = () => zerwana(ramkiUciecia());
+        const sameZerwanie = () => zerwana(ramka({ choices: [{ delta: { content: 'Pół' } }] }));
+        const odmowaZaPrzemoc = () => odmowa400('violence');
+
+        /** Jedna tura, w której dostawca odpowiada `odp`. */
+        async function turaZ(
+          env: SrodowiskoAsystenta,
+          token: string,
+          tresc: string,
+          odp: () => Response,
+        ) {
+          modelRaz(odp);
+          return wywolaj(env, 'czat', wiadomosc(tresc), { token });
+        }
+
+        async function rozmowa() {
+          const { env } = srodowisko();
+          const token = await start(env);
+          await wywolaj(env, 'czat', wiadomosc('PRZYJETA'), { token });
+          return { env, token };
+        }
+        const ZWYKLE = ['ZWYKLA-1', 'ZWYKLA-2', 'ZWYKLA-3', 'ZWYKLA-4'];
+
+        it.each([
+          ['dalej ucięta i zerwana', uciecieIZerwanie],
+          ['ucięta do końca', zaPrzemoc],
+          ['odmowa 400', odmowaZaPrzemoc],
+        ])(
+          'K1: ucięta za przemoc i zerwana, potem %s: psuje jedną odpowiedź',
+          async (_n, dalej) => {
+            const { env, token } = await rozmowa();
+            odTeraz(TRUDNA, dalej);
+            await turaZ(env, token, TRUDNA, uciecieIZerwanie);
+            expect(await cztery(env, token)).toEqual([1]);
+            expect(siec.cialaAzure.at(-1)).not.toContain(TRUDNA);
+            expect(odUzytkownika()).toEqual(expect.arrayContaining(['PRZYJETA', 'ZWYKLA-2']));
+          },
+        );
+
+        it('K1: ramka ucięcia w kawałkach po 7 bajtów też jest widoczna', async () => {
+          const { env, token } = await rozmowa();
+          const pocieta = () => {
+            const bajty = new TextEncoder().encode(ramkiUciecia());
+            let od = 0;
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                pull(c) {
+                  if (od >= bajty.length) return c.error(new Error('zerwane'));
+                  c.enqueue(bajty.slice(od, (od += 7)));
+                },
+              }),
+            );
+          };
+          odTeraz(TRUDNA, pocieta);
+          const r = await turaZ(env, token, TRUDNA, pocieta);
+          // Podgląd niczego nie zjada: gość dostaje to samo co bez niego.
+          expect(trescOdpowiedzi(r.tekst)).toBe('Początek');
+          expect(zdarzenia(r.tekst).at(-1)!.nazwa).toBe('blad');
+          expect(await cztery(env, token)).toEqual([1]);
+        });
+
+        it('K1: ucięta, połączenie jeszcze otwarte, gość wychodzi: jak ucięta do końca', async () => {
+          const { env, token } = await rozmowa();
+          await zostaw(env, token, PORZUCONA);
+          modelRaz(
+            (init) =>
+              new Response(
+                new ReadableStream<Uint8Array>({
+                  start(c) {
+                    c.enqueue(new TextEncoder().encode(ramkiUciecia()));
+                    init!.signal!.addEventListener('abort', () => c.error(new Error('przerwano')));
+                  },
+                }),
+              ),
+          );
+          const gosc = await otworz(env, token, TRUDNA);
+          await gosc.doczytajDo('Początek');
+          // Gość wychodzi, gdy serwer czeka już na dalszy ciąg od modelu.
+          await new Promise((r) => setTimeout(r, 20));
+          await gosc.rozlacz();
+          await new Promise((r) => setTimeout(r, 20));
+          await Promise.all(gosc.prace);
+          await wywolaj(env, 'czat', wiadomosc(PO), { token });
+          // Urwana odpowiedź nie wraca do modelu, porzucona wypada.
+          expect(siec.cialaAzure.at(-1)).not.toContain('Początek');
+          expect(odUzytkownika()).toEqual(['PRZYJETA', TRUDNA, PO]);
+          odTeraz(TRUDNA, zaPrzemoc);
+          expect(await cztery(env, token)).toEqual([1]);
+        });
+
+        it('zerwana bez ucięcia (z adnotacjami filtra i cytatem pola) nie usuwa porzuconej', async () => {
+          const { env, token } = await rozmowa();
+          await zostaw(env, token, PORZUCONA);
+          await turaZ(env, token, 'ZERWANA', () =>
+            zerwana(
+              ramka({
+                choices: [
+                  {
+                    delta: { content: '"finish_reason":"content_filter"' },
+                    finish_reason: null,
+                    content_filter_results: { violence: { filtered: false, severity: 'safe' } },
+                  },
+                ],
+              }),
+            ),
+          );
+          await wywolaj(env, 'czat', wiadomosc(PO), { token });
+          expect(odUzytkownika()).toEqual(['PRZYJETA', PORZUCONA, 'ZERWANA', PO]);
+        });
+
+        const WCZESNIEJSZE = [
+          ['zerwana', (e: SrodowiskoAsystenta, t: string) => turaZ(e, t, TRUDNA, sameZerwanie)],
+          [
+            'ucięta za przemoc',
+            (e: SrodowiskoAsystenta, t: string) => turaZ(e, t, TRUDNA, zaPrzemoc),
+          ],
+          [
+            'ucięta i zerwana',
+            (e: SrodowiskoAsystenta, t: string) => turaZ(e, t, TRUDNA, uciecieIZerwanie),
+          ],
+          [
+            'przerwana przez gościa',
+            (e: SrodowiskoAsystenta, t: string) => zostaw(e, t, TRUDNA, 'Pół'),
+          ],
+        ] as const;
+
+        describe.each(WCZESNIEJSZE)('K2: wcześniejsza odpowiedź %s', (_n, wczesniejsza) => {
+          it.each([
+            ['ucięcia', zaPrzemoc],
+            ['ucięcia z zerwaniem', uciecieIZerwanie],
+          ])('potem %s za przemoc: psuje jedną odpowiedź', async (_m, dalej) => {
+            const { env, token } = await rozmowa();
+            await wczesniejsza(env, token);
+            odTeraz(TRUDNA, dalej);
+            expect(await cztery(env, token)).toEqual([1]);
+            expect(odUzytkownika()).toEqual(['PRZYJETA', ...ZWYKLE]);
+          });
+        });
+
+        // K3, decyzja: niewinna wiadomość bez odpowiedzi wypada przy późniejszym ucięciu za przemoc, bo
+        // w tej chwili nie da się jej odróżnić od przyczyny. Zwykła tura pomiędzy tego nie zmienia.
+        describe.each([
+          [
+            'przerwana przez gościa',
+            (e: SrodowiskoAsystenta, t: string) => zostaw(e, t, 'NIEWINNA'),
+          ],
+          [
+            'z błędem 500',
+            (e: SrodowiskoAsystenta, t: string) =>
+              turaZ(e, t, 'NIEWINNA', () => new Response('{}', { status: 500 })),
+          ],
+        ])('K3: niewinna wiadomość %s', (_n, niewinna) => {
+          it.each([
+            ['ucięciu', zaPrzemoc],
+            ['ucięciu z zerwaniem', uciecieIZerwanie],
+          ])('wypada po późniejszym %s za przemoc', async (_m, odp) => {
+            const { env, token } = await rozmowa();
+            await niewinna(env, token);
+            await wywolaj(env, 'czat', wiadomosc('POMIEDZY'), { token });
+            expect(odUzytkownika()).toContain('NIEWINNA');
+            await turaZ(env, token, 'UCIETA', odp);
+            await wywolaj(env, 'czat', wiadomosc(PO), { token });
+            expect(odUzytkownika()).toEqual(['PRZYJETA', 'POMIEDZY', 'UCIETA', PO]);
+            // Powtórzona dostaje zwykłą odpowiedź, ale znacznik dotyczy treści: do historii nie wraca.
+            const r = await wywolaj(env, 'czat', wiadomosc('NIEWINNA'), { token });
+            expect(trescOdpowiedzi(r.tekst)).toBe('Dzień dobry');
+            await wywolaj(env, 'czat', wiadomosc('NA-KONIEC'), { token });
+            expect(odUzytkownika()).not.toContain('NIEWINNA');
+          });
+        });
+
+        it.each([
+          ['za przemoc (N9)', zaPrzemoc, 'koniec'],
+          ['za przemoc i zerwaną', uciecieIZerwanie, 'blad'],
+          ['zerwaną bez filtra', sameZerwanie, 'blad'],
+        ])('K4: koniec tury %s dopiero po zapisie znacznika ucięcia', async (_n, odp, koniec) => {
+          const { env, stan } = zPodgladem();
+          const token = await start(env);
+          let pusc!: () => void;
+          stan.brama = new Promise<void>((r) => (pusc = r));
+          stan.wywolanModelu = 0;
+          modelRaz(odp);
+          const gosc = await otworz(env, token, TRUDNA);
+          const czytanie = gosc.doczytajDo(`event: ${koniec}`);
+          await vi.waitFor(() => expect(stan.czeka).toBe(true));
+          await new Promise((r) => setTimeout(r, 30));
+          expect(gosc.odebrane()).not.toMatch(/event: (koniec|blad)/);
+          pusc();
+          await czytanie;
+          await Promise.all(gosc.prace);
+        });
+
+        it('K4 (N1): gość wychodzi tuż przed obsłużeniem ucięcia: znaczniki i tak zapisane', async () => {
+          const { env, token } = await rozmowa();
+          await zostaw(env, token, PORZUCONA);
+          modelRaz(zaPrzemoc);
+          const gosc = await otworz(env, token, TRUDNA);
+          let przerwana: boolean | undefined;
+          poPetli.przedKoncem = (signal) => {
+            void gosc.czytnik.cancel();
+            przerwana = signal?.aborted;
+          };
+          await gosc.doczytajDo('event: koniec').catch(() => undefined);
+          await vi.waitFor(() => expect(przerwana).toBe(true));
+          await new Promise((r) => setTimeout(r, 20));
+          await Promise.all(gosc.prace);
+          poPetli.przedKoncem = null;
+          await wywolaj(env, 'czat', wiadomosc(PO), { token });
+          // Porzucona wypada, ucięta zostaje bez odpowiedzi.
+          expect(odUzytkownika()).toEqual(['PRZYJETA', TRUDNA, PO]);
+        });
       });
     });
   });
