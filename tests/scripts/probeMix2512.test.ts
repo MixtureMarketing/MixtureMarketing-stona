@@ -45,6 +45,9 @@ import {
   isRedirect,
   isServiceWorkerScript,
   serviceWorkerFailLines,
+  pendingInContext,
+  settleContext,
+  SETTLE_LIMIT_MS,
 } from '../../scripts/probe-mix2512-har.mjs';
 
 const PROD = 'https://mixturemarketing.pl';
@@ -1780,5 +1783,109 @@ describe('MIX-2837: blokada WebSocket (CSP connect-src w każdej odpowiedzi) i l
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// MIX-4139: przed zamknięciem kontekstu narzędzie czeka na okna strony i ich ws (inaczej ws z okna ginie).
+describe('MIX-4139: czekanie na okna i ws przed zamknięciem kontekstu', () => {
+  const win = (url: string, browserContextId = 'A', type = 'page') => ({
+    type,
+    url,
+    browserContextId,
+  });
+  const targets = (...infos: ReturnType<typeof win>[]) =>
+    fakeSession({}, { 'Target.getTargets': { targetInfos: infos } });
+  const context = (...states: (() => Promise<string>)[]) => ({
+    id: 'A',
+    pages: async () => states.map((evaluate) => ({ evaluate })),
+  });
+  const complete = async () => 'complete';
+  const noWs = { open: new Map<string, Set<string>>() };
+
+  it('wszystkie okna kontekstu załadowane i brak ws w trakcie = pusta lista', async () => {
+    const session = targets(
+      win('https://mixture.example/'),
+      win('about:blank'),
+      win('https://mixture.example/inny', 'B'),
+      win('https://mixture.example/sw.js', 'A', 'service_worker'),
+    );
+    expect(await pendingInContext(session, context(complete, complete), noWs)).toEqual([]);
+    expect(session.sent).toEqual(['Target.getTargets']);
+  });
+
+  it('okno z trwającą nawigacją (url pusty, brak w pages) jest niezaładowane', async () => {
+    const session = targets(win('https://mixture.example/'), win(''), win(''));
+    expect(await pendingInContext(session, context(complete), noWs)).toEqual([
+      'okna niezaładowane: 2',
+    ]);
+  });
+
+  it('okno w trakcie ładowania, z błędem evaluate albo bez odpowiedzi = niezaładowane', async () => {
+    const session = targets(win('a'), win('b'), win('c'), win('d'));
+    const ctx = context(
+      complete,
+      async () => 'interactive',
+      async () => {
+        throw new Error('Execution context was destroyed');
+      },
+      () => new Promise<string>(() => {}),
+    );
+    expect(await pendingInContext(session, ctx, noWs, 20)).toEqual(['okna niezaładowane: 3']);
+  });
+
+  it('ws liczone od utworzenia do odpowiedzi uzgodnienia, zamknięcia albo zniknięcia celu', async () => {
+    const page = fakeSession();
+    const worker = fakeSession();
+    const popup = fakeSession();
+    const { root, browser } = fakeBrowser({ p: page, w: worker, o: popup });
+    const ws = await watchWebSockets(browser, WS_BASE, WS_T);
+    root.h['Target.attachedToTarget']({ sessionId: 'p', targetInfo: { type: 'page' } });
+    page.h['Target.attachedToTarget']({ sessionId: 'w', targetInfo: { type: 'worker' } });
+    root.h['Target.attachedToTarget']({ sessionId: 'o', targetInfo: { type: 'page' } });
+    const url = 'wss://mixture.example/assets/ok';
+    const pending = () => pendingInContext(targets(win('a')), context(complete), ws);
+    page.h['Network.webSocketCreated']({ requestId: '1', url });
+    page.h['Network.webSocketCreated']({ requestId: '2', url });
+    worker.h['Network.webSocketCreated']({ requestId: '1', url });
+    popup.h['Network.webSocketCreated']({ requestId: '1', url });
+    expect(await pending()).toEqual(['websockety w trakcie: 4']);
+    page.h['Network.webSocketHandshakeResponseReceived']({ requestId: '1' });
+    expect(await pending()).toEqual(['websockety w trakcie: 3']);
+    page.h['Network.webSocketClosed']({ requestId: '2' });
+    expect(await pending()).toEqual(['websockety w trakcie: 2']);
+    // worker znika przed zamknięciem ws (zdarzenie przychodzi w sesji karty), okno: w sesji przeglądarki
+    page.h['Target.detachedFromTarget']({ sessionId: 'w' });
+    expect(await pending()).toEqual(['websockety w trakcie: 1']);
+    root.h['Target.detachedFromTarget']({ sessionId: 'o' });
+    expect(await pending()).toEqual([]);
+    expect(ws.list).toHaveLength(4);
+  });
+
+  it('settleContext: nic nie trwa = jedno pytanie, od razu koniec, zero błędów', async () => {
+    const check = vi.fn(async () => [] as string[]);
+    const fails: string[] = [];
+    await settleContext('male-litery', check, fails, { limitMs: 5000, stepMs: 5000 });
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(fails).toEqual([]);
+  });
+
+  it('settleContext: pyta aż do pustej listy; skończone przed limitem = zero błędów', async () => {
+    let n = 0;
+    const check = vi.fn(async () => (++n < 3 ? ['okna niezaładowane: 1'] : []));
+    const fails: string[] = [];
+    await settleContext('x', check, fails, { limitMs: 5000, stepMs: 1 });
+    expect(check).toHaveBeenCalledTimes(3);
+    expect(fails).toEqual([]);
+  });
+
+  it('settleContext: po limicie to, co dalej trwa, idzie do fails (pomiar niepełny, nie cicha zieleń)', async () => {
+    const check = vi.fn(async () => ['okna niezaładowane: 1', 'websockety w trakcie: 2']);
+    const fails: string[] = [];
+    await settleContext('wielkie-litery', check, fails, { limitMs: 40, stepMs: 10 });
+    expect(fails).toEqual([
+      'wielkie-litery: pomiar niepełny po czekaniu: okna niezaładowane: 1; websockety w trakcie: 2',
+    ]);
+    expect(check.mock.calls.length).toBeGreaterThan(1);
+    expect(SETTLE_LIMIT_MS).toBe(60000);
   });
 });
