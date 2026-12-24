@@ -4216,3 +4216,29 @@ describe('MIX-4172: osobna ocena kryzysu w turze', () => {
     });
   });
 });
+
+describe('szukaj_w_ofercie: liczba kart w wyniku dla modelu', () => {
+  const szukaj = async (zapytanie: string) => {
+    const { env } = srodowisko();
+    const rejestr = utworzRejestr([await FABRYKI.szukaj_w_ofercie!(env)]);
+    return rejestr.wywolaj('szukaj_w_ofercie', JSON.stringify({ zapytanie }), {
+      dane: undefined,
+      signal: new AbortController().signal,
+    });
+  };
+
+  it.each([
+    ['kontakt', 1],
+    ['co macie w ofercie', 4],
+  ])('„%s”: gosc_widzi_karty równa się liczbie kart (%i)', async (zapytanie, liczba) => {
+    const w = await szukaj(zapytanie);
+    expect(w.karty).toHaveLength(liczba);
+    expect(JSON.parse(w.dlaModelu)).toHaveProperty('gosc_widzi_karty', liczba);
+  });
+
+  it('bez kart wynik nie ma gosc_widzi_karty', async () => {
+    const w = await szukaj('qwxz vbnm');
+    expect(w.karty).toEqual([]);
+    expect(Object.keys(JSON.parse(w.dlaModelu))).not.toContain('gosc_widzi_karty');
+  });
+});
