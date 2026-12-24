@@ -156,8 +156,12 @@ const FRAME = (a10: boolean) => `<script>fetch('https://frame-out.test/f').catch
 fetch('https://cdn.sanity.io/images/frame-ok2.png').catch(() => {});
 try { ${wsJs(a10, 'cdn.sanity.io', '/images/frame-ws', '/images/f9')} } catch (e) {}</script>`;
 // r2 (f10): ws z okna na originie
+// MIX-4139: ws dopiero po pierwszym własnym żądaniu okna. Chrome 156 gubi część ws utworzonych od razu w świeżym oknie
+// (window.open): błąd bez treści, nic nie wychodzi (pomiar bez warstw narzędzia: 37 z 1400 od razu, 0 z 1400 tak).
+// Obrazek wstrzymuje `load`, więc ws powstaje, zanim okno ma readyState `complete` (na to czeka narzędzie).
 const POP = (a10: boolean) =>
-  `<!doctype html><script>try { ${wsJs(a10, BASE_HOST, '/assets/pop-ws', '/g/f10')} } catch (e) {}</script>`;
+  `<!doctype html><script>const go = () => { try { ${wsJs(a10, BASE_HOST, '/assets/pop-ws', '/g/f10')} } catch (e) {} };</script>
+<img src="/assets/ok.png?pop" onload="go()" onerror="go()">`;
 
 const listen = (s: net.Server | dgram.Socket) =>
   new Promise<number>((ok) => {
