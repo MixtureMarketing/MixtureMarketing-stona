@@ -368,7 +368,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
       let updated = false;
       if (body.id) {
         const d = (body.details || {}) as Record<string, unknown>;
-        const detailsJson = JSON.stringify(splitLeadFields(d));
+        const pola = splitLeadFields(d);
+        // MIX-4275: nazwa realizacji od klienta tylko przez podobnyProjekt; zła nie trafia do details.
+        const nazwa = podobnyProjekt(d.similar_project);
+        if (nazwa === null) delete pola.similar_project;
+        else pola.similar_project = nazwa;
+        const detailsJson = JSON.stringify(pola);
+        // details zastępujemy, ale zapisana nazwa zostaje, gdy żądanie nie niesie nowej
+        // (json_insert nie nadpisuje). json_valid chroni UPDATE przed zepsutą kolumną.
         try {
           const res = await env.DB.prepare(
             `UPDATE leads SET
@@ -379,7 +386,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
                budget = COALESCE(?, budget),
                message = COALESCE(?, message),
                package_name = COALESCE(?, package_name),
-               details = ?,
+               details = CASE json_type(CASE WHEN json_valid(details) THEN details END, '$.similar_project')
+                 WHEN 'text' THEN json_insert(?, '$.similar_project', json_extract(details, '$.similar_project'))
+                 ELSE ?
+               END,
                current_step = COALESCE(?, current_step)
              WHERE id = ?`,
           )
@@ -391,6 +401,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
               (d.budget as string) ?? null,
               (d.message as string) ?? null,
               (d.package_name as string) ?? null,
+              detailsJson,
               detailsJson,
               body.step ?? null,
               body.id,
