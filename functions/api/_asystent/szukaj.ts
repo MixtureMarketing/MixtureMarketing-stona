@@ -160,6 +160,13 @@ const PROSBA = slowo(`
   zintegrujecie wypozycjonowac wypozycjonujecie
 `);
 
+/**
+ * „szukamy pozycjonowania naszej strony” to pytanie o usługę SEO: strona jest tylko jej przedmiotem,
+ * więc ten przedmiot wypada ze zdania (inne słowa o stronie zostają). Lista zamknięta.
+ */
+const SEO_NASZEJ_STRONY =
+  /\b((?:szukam|szukamy|pomozecie|pomozcie)(?: mi| nam)?(?: z)? (?:pozycjonowani(?:a|em)|seo)) (?:mojej|naszej|swojej) (?:strony|witryny)(?: internetowej| www)?\b/;
+
 /** Końcówki przymiotnika w dopełniaczu („prawnej”, „obcych”); skarga „padła”, „okropna” ich nie ma. */
 const PRZYMIOTNIK_PO_DLA = /(ej|ego|ych|ich)$/;
 
@@ -204,16 +211,16 @@ const OGOLNE_CENOWE = ['/offers/', '/wycena/'];
 /** Strony, których karty należą się pytaniu gościa o ofertę; [] = to nie jest jasne pytanie o nią. */
 export function stronyPytania(tekst: string): string[] {
   if (tekst.length > MAKS_ZNAKOW) return [];
-  const t = normalizuj(tekst);
-  const wszystkie = t.split(' ');
-  if (wszystkie.length > MAKS_SLOW_PYTANIA || WETO.test(t)) return [];
-  const reszta = bezDoprecyzowan(wszystkie);
+  const zdanie = normalizuj(tekst);
+  if (zdanie.split(' ').length > MAKS_SLOW_PYTANIA || WETO.test(zdanie)) return [];
+  const t = zdanie.replace(SEO_NASZEJ_STRONY, '$1');
+  const reszta = bezDoprecyzowan(t.split(' '));
   if (!reszta.every(znane)) return [];
   // „dla mojej firmy” to określenie, nie sprawa o własnej stronie.
   const wlasne = reszta.some((s, i) => MOJE.test(s) && reszta[i - 1] !== 'dla');
   if (wlasne && !reszta.some((s) => PROSBA.test(s))) return [];
   if (!reszta.some((s) => SYGNAL.test(s)) && reszta.some((s) => Z_SYGNALEM.test(s))) return [];
-  const strony = tematy(tekst);
+  const strony = tematy(t);
   if (reszta.includes('gdzie') && !strony.every((s) => s === '/contact/')) return [];
   if (reszta.includes('kto') && !strony.every((s) => s === '/o-nas/')) return [];
   // Cena musi dotyczyć usługi: „ile kosztuje telefon” i „ile kosztuje koszt” nic nie dają.

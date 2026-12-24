@@ -2,6 +2,7 @@
 // albo poluzowanie nie przeszło po cichu.
 import { describe, expect, it } from 'vitest';
 import { stronyPytania, zInfoOKartach } from './szukaj';
+import USTAWIENIA from './ustawienia';
 
 describe('MIX-3967 K1: „moja strona” i prośba o przyszłą pracę', () => {
   it.each([
@@ -100,5 +101,15 @@ describe('MIX-3967 K4: liczba kart w wyniku narzędzia', () => {
 
   it('obiekt zostaje obiektem z dopisaną liczbą', () => {
     expect(zInfoOKartach({ wyniki: [] }, 2)).toEqual({ gosc_widzi_karty: 2, wyniki: [] });
+  });
+});
+
+describe('prompt: karty tylko wtedy, gdy narzędzie coś znalazło', () => {
+  it('„karty leżały obok” jest warunkowe, a bez wyników nie ma wzmianki o kartach', () => {
+    const linie = USTAWIENIA.prompt.split('\n').filter((l) => l.includes('leżały obok'));
+    expect(linie).toHaveLength(1);
+    expect(linie[0]).toContain(
+      'jakby karty już leżały obok, ale tylko gdy narzędzie coś znalazło; bez wyników powiedz to jednym zdaniem i nie wspominaj o kartach.',
+    );
   });
 });

@@ -459,3 +459,41 @@ describe('MIX-3952 R5: każde weto i reguła mają własny test', () => {
     expect(tematy('reklama')).toEqual(['/marketing/']);
   });
 });
+
+describe('pytanie o pozycjonowanie własnej strony to pytanie o SEO', () => {
+  it.each([
+    'szukamy pozycjonowania naszej strony',
+    'Szukamy pozycjonowania naszej strony.',
+    'pomożecie mi z pozycjonowaniem naszej strony',
+    'pomozecie mi z pozycjonowaniem naszej strony',
+    'pomóżcie nam z pozycjonowaniem naszej strony',
+    'pomozcie nam z pozycjonowaniem naszej strony',
+    'szukam pozycjonowania mojej strony',
+    'szukamy seo naszej strony',
+    'pomozecie z pozycjonowaniem swojej witryny',
+    'szukamy pozycjonowania naszej strony internetowej',
+    'szukamy pozycjonowania naszej strony www',
+  ])('„%s” daje tylko kartę SEO', (p) => {
+    expect(stronyPytania(p)).toEqual([`/${SEO}/`]);
+  });
+
+  it.each([
+    'pomozcie z moja strona',
+    'szukam mojej strony w google',
+    'pozycjonowanie naszej strony nie dziala',
+    'pomozcie, pozycjonowanie naszej strony spadlo',
+    'pozycjonowanie naszej strony',
+    'szukamy reklamy naszej strony',
+    'szukamy pozycjonowania naszej strony, nie dziala',
+    'pomozecie mi z naszej strony',
+  ])('„%s” bez karty', (p) => {
+    expect(stronyPytania(p)).toEqual([]);
+  });
+
+  it('inne słowa o stronie w tym samym zdaniu nadal się liczą', () => {
+    expect(stronyPytania('szukamy pozycjonowania naszej strony i nowej strony')).toEqual([
+      `/${SEO}/`,
+      `/${WWW}/`,
+    ]);
+  });
+});
