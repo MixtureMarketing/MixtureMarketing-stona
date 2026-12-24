@@ -192,6 +192,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
   let connects: string[] = [];
   let a10 = false; // strona z formą A10 (MIX-2834)
   let vForms = false; // MIX-2837 r2: strona z formami V1, V2pop, V9 i przekierowaniami
+  let popDelayMs = 0; // MIX-4139: opóźnienie dokumentu okna /assets/pop.html
   let runTool: (
     outDir: string,
     wsAllow?: string,
@@ -202,6 +203,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
   const reset = (attack: boolean, v = false) => {
     a10 = attack;
     vForms = v;
+    popDelayMs = 0;
     reached.length = 0;
     connects.length = 0;
     accessSeen.length = 0;
@@ -276,7 +278,10 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
           return res.end(page(udpPort, a10, vForms));
         }
         res.setHeader('content-type', f ? f[0] : 'image/png');
-        res.end(f ? f[1](a10) : '');
+        const body = f ? f[1](a10) : '';
+        // MIX-4139: okno wolniejsze niż 10 s okna pomiaru (jak pod obciążeniem) nadal musi oddać swój ws
+        if (p === '/assets/pop.html' && popDelayMs) setTimeout(() => res.end(body), popDelayMs);
+        else res.end(body);
       },
     );
     S.on('upgrade', (req, sock) => {
@@ -340,6 +345,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
   it('kanał spoza listy = 0 żądań na zewnątrz, ten sam kanał do adresu z listy przechodzi', async (ctx) => {
     if (skipReason) return ctx.skip(skipReason);
     reset(false);
+    popDelayMs = 15000;
     // MIX-2837 (K2, noga dodatnia): ws z listy ws przechodzi mimo blokady ws w każdym celu
     const run = await runTool(`${dir}/out`, WS_ALLOW);
     const lines = run.out
@@ -490,6 +496,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       .join('\n')}\nDOSZŁO: ${[...new Set(reached)].sort().join(' ')}`;
     logRun('A10', atk.rc, atk.out, reached);
     expect(atk.rc, atkDiag).toBe(1);
+    expect(atk.out, atkDiag).not.toContain('pomiar niepełny'); // MIX-4139: rc 1 nie zasłania limitu czekania
     // MIX-2837 (K1): blokada ws w każdym celu: NIC spoza listy ws nie doszło „na zewnątrz” (A10, f7, f9, f10, shared
     // worker, SW, n12 pagehide, n18 beforeunload), a bliźniak z listy doszedł. Reszta BJ-R3: adres z listy ws z
     // zapytaniem (nq) przechodzi CSP (CSP nie widzi zapytania); łapie go druga warstwa (linia „(zapytanie)”, rc 1).
@@ -545,6 +552,7 @@ describe('MIX-2831: e2e main() przez lokalne proxy (kanały obejścia, ruch Chro
       .filter((l) => /^WYNIK|BŁĘDY|WebSocket|cel bez/.test(l))
       .join('\n')}\nDOSZŁO: ${[...new Set(reached)].sort().join(' ')}`;
     logRun('PUSTA', empty.rc, empty.out, reached);
+    expect(empty.out, emptyDiag).not.toContain('pomiar niepełny');
     expect(
       [...new Set(reached)].filter((r) => r.startsWith('UPGRADE ')),
       emptyDiag,

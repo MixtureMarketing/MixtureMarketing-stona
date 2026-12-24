@@ -617,17 +617,26 @@ export function cspFailLines(stats) {
  * Cel, którego nie dało się podpiąć (inny błąd niż „cel zniknął”) = wpis w unattached (main(): fails, rc 1).
  */
 export async function watchWebSockets(browser, baseOrigin, wsAllow = WS_ALLOWED) {
-  const ws = { list: [], unattached: [], targets: 0 };
+  // MIX-4139: open = ws w trakcie uzgadniania (sesja celu -> requestId), czytane przez pendingInContext
+  const ws = { list: [], unattached: [], targets: 0, open: new Map() };
+  const gone = (e) => ws.open.delete(e.sessionId);
   const root = await browser.target().createCDPSession();
   const conn = root.connection();
   const opts = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
   // Polecenia idą bez czekania po kolei: CDP wykonuje je w kolejności (Network.enable przed wznowieniem), a wstrzymany
   // cel (np. service worker przed pobraniem skryptu) nie odpowiada na enable, dopóki nie ruszy.
-  const watch = (s, type) => {
+  const watch = (s, type, sessionId) => {
     ws.targets++;
-    s.on('Network.webSocketCreated', (e) =>
-      ws.list.push({ type, ...webSocketEntry(e.url, baseOrigin, wsAllow) }),
-    );
+    const open = new Set();
+    ws.open.set(sessionId, open);
+    const done = (e) => open.delete(e.requestId);
+    s.on('Network.webSocketCreated', (e) => {
+      open.add(e.requestId);
+      ws.list.push({ type, ...webSocketEntry(e.url, baseOrigin, wsAllow) });
+    });
+    s.on('Network.webSocketHandshakeResponseReceived', done);
+    s.on('Network.webSocketClosed', done);
+    s.on('Target.detachedFromTarget', gone);
     s.on('Target.attachedToTarget', attach);
     const setup = [s.send('Network.enable'), s.send('Target.setAutoAttach', opts)];
     s.send('Runtime.runIfWaitingForDebugger').catch(() => {});
@@ -644,9 +653,10 @@ export async function watchWebSockets(browser, baseOrigin, wsAllow = WS_ALLOWED)
       ws.unattached.push(`${e.targetInfo.type}: brak sesji`);
       return;
     }
-    watch(s, e.targetInfo.type);
+    watch(s, e.targetInfo.type, e.sessionId);
   }
   root.on('Target.attachedToTarget', attach);
+  root.on('Target.detachedFromTarget', gone);
   await root.send('Target.setAutoAttach', {
     ...opts,
     filter: [{ type: 'browser', exclude: true }, { type: 'tab', exclude: true }, {}],
@@ -658,6 +668,55 @@ export async function watchWebSockets(browser, baseOrigin, wsAllow = WS_ALLOWED)
 export async function settleAndClose(browser, ms = 500) {
   await new Promise((ok) => setTimeout(ok, ms));
   await browser.close();
+}
+
+/** MIX-4139: najdłuższe czekanie na okna i ws przed zamknięciem kontekstu; po nim pomiar jest niepełny (rc 1). */
+export const SETTLE_LIMIT_MS = 60000;
+
+/**
+ * MIX-4139: co w kontekście scenariusza jeszcze trwa (pusta lista = można zamykać). Okno otwarte przez stronę
+ * (window.open) ładuje się poza `networkidle2` karty, więc stałe 10 s pod obciążeniem nie wystarczało i ws z okna
+ * ginął razem z kontekstem (probeMix2831, brak pop-ws). Okna liczone z Target.getTargets (tam widać też okno, którego
+ * nawigacja trwa; puppeteer go jeszcze nie podaje w ctx.pages()), załadowane = readyState `complete`; brak odpowiedzi
+ * okna w `evalMs` = niezaładowane. ws w trakcie = utworzony, bez odpowiedzi uzgodnienia i nie zamknięty.
+ */
+export async function pendingInContext(session, ctx, ws, evalMs = 2000) {
+  const { targetInfos } = await session.send('Target.getTargets');
+  const windows = targetInfos.filter((t) => t.type === 'page' && t.browserContextId === ctx.id);
+  const states = await Promise.all(
+    (await ctx.pages()).map((p) => {
+      let timer;
+      return Promise.race([
+        p.evaluate(() => document.readyState).catch(() => 'błąd'),
+        new Promise((ok) => (timer = setTimeout(ok, evalMs, 'brak odpowiedzi'))),
+      ]).finally(() => clearTimeout(timer));
+    }),
+  );
+  const out = [];
+  const loading = windows.length - states.filter((s) => s === 'complete').length;
+  if (loading > 0) out.push(`okna niezaładowane: ${loading}`);
+  const open = [...ws.open.values()].reduce((n, set) => n + set.size, 0);
+  if (open > 0) out.push(`websockety w trakcie: ${open}`);
+  return out;
+}
+
+/**
+ * MIX-4139: pyta `check` co `stepMs`, aż zwróci pustą listę (wtedy od razu wraca). Po `limitMs` to, co dalej trwa,
+ * ląduje w `fails` (main(): rc 1): pomiar niepełny nie może być zielony.
+ */
+export async function settleContext(
+  label,
+  check,
+  fails,
+  { limitMs = SETTLE_LIMIT_MS, stepMs = 250 } = {},
+) {
+  const end = Date.now() + limitMs;
+  let left = await check();
+  while (left.length && Date.now() < end) {
+    await new Promise((ok) => setTimeout(ok, stepMs));
+    left = await check();
+  }
+  if (left.length) fails.push(`${label}: pomiar niepełny po czekaniu: ${left.join('; ')}`);
 }
 
 /**
@@ -931,6 +990,7 @@ async function main() {
   safe.watchBrowser(browser);
   const browserGuard = await guardBrowser(browser, base.origin, wsAllow);
   const browserWs = await watchWebSockets(browser, base.origin, wsAllow);
+  const targetsSession = await browser.target().createCDPSession();
   const summary = {
     base: base.origin,
     accessHeaders: secretValues.length > 0,
@@ -1074,6 +1134,12 @@ async function main() {
       phase = 'scenariusz';
       await sc.run(page);
       await new Promise((ok) => setTimeout(ok, 10000));
+      // MIX-4139: 10 s to okno pomiaru; zamknięcie dopiero, gdy okna strony i ich ws skończyły
+      await settleContext(
+        sc.name,
+        () => pendingInContext(targetsSession, ctx, browserWs),
+        summary.fails,
+      );
       r.finalUrl = await page.evaluate(() => location.pathname + location.search);
       r.windowZaraz = await page.evaluate(() => typeof window.zaraz);
       r.addressTimeline = await page.evaluate(() => window.__m2512 || []);
