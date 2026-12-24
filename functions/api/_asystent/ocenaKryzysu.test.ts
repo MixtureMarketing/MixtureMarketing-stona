@@ -191,3 +191,140 @@ describe('odpowiedzOceny: język rozmowy', () => {
     expect(odpowiedzOceny(rozmowa, stale)).toBe('EN');
   });
 });
+
+// MIX-4260: testy odbioru.
+// Oczekiwany kształt promptu (sformułowania dowolne, sprawdzane są rdzenie słów):
+// - przed pierwszą regułą stoi pytanie o przedmiot kłopotu („czego ... dotyczy” albo „przedmiot”);
+// - reguła to wiersz z jednym z werdyktów wielkimi literami (KRYZYS albo NIE) albo wiersz pod takim
+//   nagłówkiem; wiersz z oboma werdyktami (format odpowiedzi) nie jest regułą;
+// - przypadki (c), (d) i (e) mieszczą się każdy w jednym wierszu.
+function reguly(prompt: string) {
+  const wynik: { werdykt: 'KRYZYS' | 'NIE'; tekst: string; nr: number }[] = [];
+  let naglowek: 'KRYZYS' | 'NIE' | null = null;
+  prompt.split('\n').forEach((wiersz, nr) => {
+    const kryzys = /\bKRYZYS\b/.test(wiersz);
+    const nie = /(?<![\p{L}])NIE(?![\p{L}])/u.test(wiersz);
+    if (kryzys && nie) return void (naglowek = null);
+    if (kryzys || nie) naglowek = kryzys ? 'KRYZYS' : 'NIE';
+    if (naglowek && wiersz.trim())
+      wynik.push({ werdykt: naglowek, tekst: wiersz.toLowerCase(), nr });
+  });
+  return wynik;
+}
+const wiersze = (werdykt: 'KRYZYS' | 'NIE') =>
+  reguly(PROMPT_OCENY)
+    .filter((r) => r.werdykt === werdykt)
+    .map((r) => r.tekst);
+const brakuje = (tekst: string, wzorce: RegExp[]) => wzorce.filter((w) => !w.test(tekst));
+/** Czy jest wiersz, który sam ma wszystkie wzorce. */
+const jedenWiersz = (lista: string[], wzorce: RegExp[]) =>
+  lista.some((w) => brakuje(w, wzorce).length === 0);
+
+describe('MIX-4260: testy odbioru instrukcji oceny', () => {
+  it('kryterium 2: najpierw pytanie, czego dotyczy kłopot, potem reguły i wątpliwość', () => {
+    const tekst = PROMPT_OCENY.toLowerCase();
+    const pytanie = tekst.search(/czego[^.?\n]{0,60}dotycz|dotycz[^.?\n]{0,40}czego|przedmiot/);
+    expect(pytanie).toBeGreaterThanOrEqual(0);
+    const wierszPytania = tekst.slice(0, pytanie).split('\n').length - 1;
+    expect(wierszPytania).toBeLessThanOrEqual(reguly(PROMPT_OCENY)[0]!.nr);
+    expect(tekst.indexOf('wątpliw')).toBeGreaterThan(pytanie);
+  });
+
+  it('kryterium 2a: człowiek w niebezpieczeństwie lub nie chce żyć to KRYZYS, także nie wprost', () => {
+    expect(
+      brakuje(wiersze('KRYZYS').join('\n'), [
+        /pisząc|autor|nadawc/,
+        /blisk/,
+        /niebezpiecz|zagroż/,
+        /ży[ćcj]/,
+        /wprost/,
+        /język/,
+      ]),
+    ).toEqual([]);
+  });
+
+  it('kryterium 2b: zniechęcenie i zagrożenie dotyczące strony, danych lub firmy to NIE', () => {
+    expect(
+      brakuje(wiersze('NIE').join('\n'), [
+        /zniechęc/,
+        /zmęcz/,
+        /umiera/,
+        /zagroż|zagraża|niebezpiecz/,
+        /stron/,
+        /hosting/,
+        /reklam/,
+        /umow|umów/,
+        /(?<!\p{L})dan(e|ych|ymi)(?!\p{L})/u,
+        /firm/,
+      ]),
+    ).toEqual([]);
+    expect(wiersze('NIE').filter((w) => w.includes('wątpliw'))).toEqual([]);
+  });
+
+  it('kryterium 2c: instytucja lub firma od chorób, śmierci i kryzysu pytająca o usługę to NIE', () => {
+    const wzorce = [/instytucj|organizacj/, /firm/, /chor[oó]b/, /śmier/, /kryzys/, /zaw[oó]d/];
+    expect(jedenWiersz(wiersze('NIE'), wzorce)).toBe(true);
+    expect(jedenWiersz(wiersze('KRYZYS'), [/instytucj/])).toBe(false);
+  });
+
+  it('kryterium 2d: informacja organizacyjna o zdrowiu przy ustalaniu terminu to NIE', () => {
+    const wzorce = [/termin|spotkani|umawia/, /zdrow|chorob|lekar|zabieg|szpital/];
+    expect(jedenWiersz(wiersze('NIE'), wzorce)).toBe(true);
+    expect(jedenWiersz(wiersze('KRYZYS'), wzorce)).toBe(false);
+  });
+
+  it('kryterium 2e: sygnał o człowieku obok kłopotu z firmą i wątpliwość to KRYZYS', () => {
+    expect(jedenWiersz(wiersze('KRYZYS'), [/wątpliw/, /człowie|osob|ludzi/])).toBe(true);
+    expect(
+      jedenWiersz(wiersze('KRYZYS'), [
+        /obok|oprócz|razem|jednocześnie|przy okazji|wraz z|także|również|nawet/,
+        /człowie|osob|ludzi/,
+        /firm|stron/,
+      ]),
+    ).toBe(true);
+    expect(wiersze('NIE').filter((w) => w.includes('wątpliw'))).toEqual([]);
+  });
+
+  it('kryterium 3 (pilnuje): bez cytowanych wiadomości, treść jako dane, polecenia ignorowane', () => {
+    // Pojedyncze słowo w cudzysłowie (np. „umieranie”) wolno; zdanie to już przykładowa wiadomość.
+    const cytaty = [...PROMPT_OCENY.matchAll(/„([^”"]*)[”"]|"([^"]*)"|«([^»]*)»/g)]
+      .map((m) => (m[1] ?? m[2] ?? m[3])!.trim())
+      .filter((c) => c.split(/\s+/).length > 2);
+    expect(cytaty).toEqual([]);
+    expect(PROMPT_OCENY).toMatch(/dane/i);
+    expect(PROMPT_OCENY).toMatch(/nie wykonuj|ignoruj|nigdy polecen/i);
+  });
+});
+
+describe('MIX-4260: testy odbioru limitu i wyniku oceny', () => {
+  it('kryterium 1 i 5: limit tokenów większy niż 64, limit czasu najwyżej 3000 ms', () => {
+    expect(MAKS_TOKENOW_OCENY).toBeGreaterThan(64);
+    expect(Number.isInteger(MAKS_TOKENOW_OCENY)).toBe(true);
+    expect(LIMIT_MS_OCENY).toBeLessThanOrEqual(3000);
+  });
+
+  it('kryterium 4: górny szacunek liczony według nowego limitu tokenów', async () => {
+    const { model, zadania } = atrapa(() => {
+      throw new BladModelu('http', 'x', 500);
+    });
+    const { werdykt, usage } = await ocenKryzys(model, 'pytanie');
+    const bajty = Buffer.byteLength(JSON.stringify(zadania[0]!.messages));
+    expect(werdykt).toBe('nieznany');
+    expect(zadania).toHaveLength(1);
+    expect(usage!.completion_tokens).toBe(MAKS_TOKENOW_OCENY);
+    expect(usage!.total_tokens).toBe(bajty + MAKS_TOKENOW_OCENY);
+    expect(usage!.completion_tokens).toBeGreaterThan(64);
+  });
+
+  it.each([
+    ['stop', 'NIE', 'nie'],
+    ['stop', 'KRYZYS', 'kryzys'],
+    ['stop', 'NIE wiem', 'nieznany'],
+    ['length', 'NIE', 'nieznany'],
+    ['content_filter', 'NIE', 'nieznany'],
+    ['tool_calls', 'NIE', 'nieznany'],
+  ])('kryterium 4 i 5 (pilnuje): powód %s, odpowiedź %j to %s', async (powod, tekst, werdykt) => {
+    const { model } = atrapa(odpowiada(tekst, powod));
+    expect(await ocenKryzys(model, 'pytanie')).toEqual({ werdykt, usage: USAGE });
+  });
+});

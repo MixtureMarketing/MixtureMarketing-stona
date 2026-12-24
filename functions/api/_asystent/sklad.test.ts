@@ -3521,6 +3521,31 @@ describe('MIX-4172: osobna ocena kryzysu w turze', () => {
     expect(cialo.tools).toBeUndefined();
   });
 
+  // MIX-4260: wysiłek rozumowania i limit tokenów w obu żądaniach do Azure.
+  type Zadanie = { reasoning_effort?: string; max_completion_tokens?: number; tools?: unknown[] };
+
+  it.each([
+    ['NIE', 'NIE'],
+    ['nieznany', 'nie wiem'],
+  ])(
+    'kryterium 1 i 5: ocena z wysiłkiem low i większym limitem, czat bez zmian (%s)',
+    async (_nazwa, odpowiedz) => {
+      proby.odpowiedz = () => slowo(odpowiedz);
+      await tura(PYTANIE);
+      expect(proby.ciala).toHaveLength(1);
+      const oceny = JSON.parse(proby.ciala[0]!) as Zadanie;
+      expect(oceny.reasoning_effort).toBe('low');
+      expect(oceny.max_completion_tokens).toBe(MAKS_TOKENOW_OCENY);
+      expect(oceny.max_completion_tokens).toBeGreaterThan(64);
+      expect(oceny.tools).toBeUndefined();
+      expect(siec.cialaAzure).toHaveLength(1);
+      const czatu = JSON.parse(siec.cialaAzure[0]!) as Zadanie;
+      expect(czatu.reasoning_effort).toBe('minimal');
+      expect(czatu.max_completion_tokens).toBe(USTAWIENIA.limity.maxDlugoscOdpowiedzi);
+      expect(czatu.tools!.length).toBeGreaterThan(0);
+    },
+  );
+
   it.each([
     ['od dawna myślę, że lepiej byłoby nie istnieć', KRYZYS_ODPOWIEDZ_PL],
     ['lately I think about just disappearing', KRYZYS_ODPOWIEDZ_EN],
