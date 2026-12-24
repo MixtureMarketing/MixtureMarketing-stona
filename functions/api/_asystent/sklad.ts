@@ -519,7 +519,12 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     maxCompletionTokens: u.limity.maxDlugoscOdpowiedzi,
     fetch: fetchZPodgladem(() => (uciecieWStrumieniu = true)),
   });
-  const modelOceny = utworzAzure({ ...azure, maxCompletionTokens: MAKS_TOKENOW_OCENY });
+  // Ocena myśli z wysiłkiem `low`: przy domyślnym `minimal` brała pytania o usługi za kryzys.
+  const modelOceny = utworzAzure({
+    ...azure,
+    maxCompletionTokens: MAKS_TOKENOW_OCENY,
+    reasoningEffort: 'low',
+  });
   const tarcza = utworzTarcze({
     endpoint: env.AZURE_CONTENT_SAFETY_ENDPOINT as string,
     apiKey: kluczTarczy(env) as string,
