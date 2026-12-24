@@ -149,21 +149,31 @@ const Z_SYGNALEM = slowo('interfejs interfejsu biuro gdzie kto');
 
 const znane = (s: string) => [USLUGA, SYGNAL, LACZNIKI, Z_SYGNALEM].some((w) => w.test(s));
 
-/** „moja strona” to zwykle sprawa obecnego klienta: karta tylko przy prośbie o przyszłą pracę. */
+/**
+ * „moja strona” to zwykle sprawa obecnego klienta: karta tylko przy prośbie o przyszłą pracę.
+ * Samo „pomóżcie z…” i „szukam…” nią nie są (MIX-3967).
+ */
 const MOJE = slowo('moj moja moje mojej swojej nasza naszej');
 const PROSBA = slowo(`
-  potrzebuje potrzebujemy chce chcemy chcialbym chcialabym szukam szukamy zalezy zamowic zamawiam
+  potrzebuje potrzebujemy chce chcemy chcialbym chcialabym zalezy zamowic zamawiam
   poprosze zrobicie zrobcie stworzycie zaprojektujecie wykonacie wdrozycie ustawicie przerobicie
-  zintegrujecie pomozecie pomozcie wypozycjonowac wypozycjonujecie
+  zintegrujecie wypozycjonowac wypozycjonujecie
 `);
 
 /** Końcówki przymiotnika w dopełniaczu („prawnej”, „obcych”); skarga „padła”, „okropna” ich nie ma. */
 const PRZYMIOTNIK_PO_DLA = /(ej|ego|ych|ich)$/;
 
+/** Rzeczowniki, które jako drugie słowo po „dla” nazywają branżę („salonu urody”). Lista zamknięta. */
+const BRANZA_PO_DLA = slowo('urody masazu paznokci tatuazu rehabilitacji nieruchomosci sprzatania');
+
+/** Słowa, które mogą stać między „dla” a „firmy” („dla mojej małej firmy budowlanej”). */
+const PRZED_FIRMY = slowo('mojej naszej waszej swojej nowej malej');
+
 /** Usuwa doprecyzowanie, które może być dowolne: „dla fryzjera”, „sklep internetowy z ubraniami”. */
 function bezDoprecyzowan(slowaPytania: string[]): string[] {
   const sygnal = slowaPytania.some((s) => SYGNAL.test(s));
   const wynik: string[] = [];
+  let poDla = false;
   for (let i = 0; i < slowaPytania.length; i++) {
     const s = slowaPytania[i]!;
     const przed = wynik.at(-1) ?? '';
@@ -175,9 +185,15 @@ function bezDoprecyzowan(slowaPytania: string[]): string[] {
     const dalej = slowaPytania.slice(i + 1, i + 2 + maks);
     const znaneOd = dalej.findIndex(znane);
     const wolne = znaneOd < 0 ? dalej : dalej.slice(0, znaneOd);
-    // Dwa wolne słowa tylko jako określenie z przymiotnikiem; inaczej zostają i odbierają kartę.
-    if (wolne.length <= maks && (wolne.length < 2 || wolne.some((w) => PRZYMIOTNIK_PO_DLA.test(w))))
-      i += wolne.length;
+    // Dwa wolne słowa tylko jako określenie z przymiotnikiem albo nazwą branży; inaczej zostają
+    // i odbierają kartę.
+    const okreslenie =
+      wolne.some((w) => PRZYMIOTNIK_PO_DLA.test(w)) || BRANZA_PO_DLA.test(wolne[1] ?? '');
+    if (wolne.length <= maks && (wolne.length < 2 || okreslenie)) i += wolne.length;
+    // „dla firmy budowlanej”: „firmy” jest znane, więc przymiotnik po nim liczy się osobno.
+    const nastepne = slowaPytania[i + 1] ?? '';
+    if (poDla && s === 'firmy' && !znane(nastepne) && nastepne.endsWith('ej')) i += 1;
+    poDla = maks === 2 || (poDla && PRZED_FIRMY.test(s));
   }
   return wynik;
 }
@@ -206,6 +222,25 @@ export function stronyPytania(tekst: string): string[] {
     if (reszta.filter((s) => /^(koszt|cen|wycen)/.test(s)).length > 1) return [];
   }
   return strony.slice(0, MAKS_KART_OFERTY);
+}
+
+/**
+ * Dopisuje do wyniku narzędzia, ile kart gość już widzi, żeby model nie proponował ich pokazania
+ * (MIX-3967). Wynik inny niż obiekt JSON albo brak kart: bez zmian.
+ */
+export function zInfoOKartach<T>(dlaModelu: T, liczbaKart: number): T {
+  if (liczbaKart < 1) return dlaModelu;
+  let dane: unknown = dlaModelu;
+  if (typeof dlaModelu === 'string') {
+    try {
+      dane = JSON.parse(dlaModelu);
+    } catch {
+      return dlaModelu;
+    }
+  }
+  if (typeof dane !== 'object' || dane === null || Array.isArray(dane)) return dlaModelu;
+  const zKartami = { gosc_widzi_karty: liczbaKart, ...dane };
+  return (typeof dlaModelu === 'string' ? JSON.stringify(zKartami) : zKartami) as T;
 }
 
 const slowa = utworzWiedzeStatyczna(DOKUMENTY_WIEDZY);
