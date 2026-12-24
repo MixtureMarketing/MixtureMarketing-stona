@@ -66,7 +66,8 @@ tokenu Access dla Preview). Tylko przez env, nigdy nie są wypisywane.
    Test `tests/scripts/ciWorkflow.test.ts` pilnuje też, że klucza nie używa żaden inny workflow niż `ci.yml`,
    że kroki i klucze jobów `ci`, `deploy-preview` i `deploy-prod` są dokładnie z listy i że skrypty
    `package.json` nie sięgają do `node_modules` ani pakietu `asystent-rdzen`. Zmiana któregoś z nich wymaga
-   zmiany listy w teście.
+   zmiany listy w teście. Czerwony jest też, gdy pakiet `asystent-rdzen` wymienia plik budowy (katalog
+   główny i `scripts/`, pliki `js`/`ts`).
 
 3. Test dymny wycofanej wersji (jej adres wgrania).
 4. Alarm: GitHub Issues tego repo, jedno otwarte zgłoszenie o tytule

@@ -3451,6 +3451,67 @@ describe('MIX-4091: pliki prywatnego pakietu nie trafiają do dist (job ci i skr
 });
 
 /**
+ * MIX-4091: `npm run build` wykonuje też pliki budowy (konfiguracja Vite, prerender, scripts/), które
+ * mogłyby skopiować pakiet do dist bez zmiany ci.yml i package.json. Żaden nie wymienia jego nazwy.
+ * Widżet czatu (`asystent-rdzen/widzet`) trafia do dist celowo, przez import w components/.
+ */
+const plikiBudowy = (katalog = root): Record<string, string> => {
+  const nazwy = fs.readdirSync(katalog);
+  const skrypty = fs
+    .readdirSync(path.join(katalog, 'scripts'), { recursive: true, encoding: 'utf8' })
+    .map((n) => path.join('scripts', n));
+  return Object.fromEntries(
+    [...nazwy, ...skrypty]
+      .filter((n) => /\.[cm]?[jt]s$/i.test(n))
+      .map((n) => [n, fs.readFileSync(path.join(katalog, n), 'utf8')]),
+  );
+};
+const naruszeniaPlikowBudowy = (pliki: Record<string, string>): string[] =>
+  Object.entries(pliki)
+    .filter(([, s]) => /asystent-rdzen/i.test(s))
+    .map(([n]) => `plik budowy ${n}: wymienia pakiet asystent-rdzen`);
+
+describe('MIX-4091: pliki budowy nie sięgają po prywatny pakiet', () => {
+  it('prawdziwe pliki repo: zero naruszeń, lista obejmuje konfigurację, prerender i scripts/', () => {
+    const pliki = plikiBudowy();
+    for (const n of [
+      'vite.config.ts',
+      'prerender.js',
+      path.join('scripts', 'check-szkice-dist.mjs'),
+      path.join('scripts', 'lib', 'szkiceDist.mjs'),
+    ])
+      expect(Object.keys(pliki)).toContain(n);
+    expect(naruszeniaPlikowBudowy(pliki)).toEqual([]);
+  });
+
+  it('czytane są pliki z katalogu głównego i z podkatalogów scripts/', () => {
+    const katalog = fs.mkdtempSync(path.join(os.tmpdir(), 'budowa-'));
+    fs.mkdirSync(path.join(katalog, 'scripts', 'lib'), { recursive: true });
+    for (const n of ['vite.config.js', 'a.d.md', 'scripts/b.mjs', 'scripts/lib/c.cjs'])
+      fs.writeFileSync(path.join(katalog, n), '1');
+    const nazwy = Object.keys(plikiBudowy(katalog)).sort();
+    fs.rmSync(katalog, { recursive: true, force: true });
+    expect(nazwy).toEqual(
+      ['scripts/b.mjs', 'scripts/lib/c.cjs', 'vite.config.js'].map((n) => path.normalize(n)),
+    );
+  });
+
+  it('bliźniak: katalog czatu w repo to nie pakiet', () => {
+    const zrodlo = "import '@/components/features/asystent/uruchom';";
+    expect(naruszeniaPlikowBudowy({ 'vite.config.ts': zrodlo })).toEqual([]);
+  });
+
+  it.each([
+    ['vite.config.ts', "fs.cpSync('node_modules/asystent-rdzen', 'dist/x', { recursive: true })"],
+    ['scripts/apply-cennik-build.mjs', "cp('node_modules/ASYSTENT-RDZEN/src', 'dist/src')"],
+  ])('psute: %s kopiuje pakiet', (nazwa, zrodlo) => {
+    expect(naruszeniaPlikowBudowy({ [nazwa]: zrodlo })).toEqual([
+      `plik budowy ${nazwa}: wymienia pakiet asystent-rdzen`,
+    ]);
+  });
+});
+
+/**
  * MIX-4091 (allowlista, fail-closed): joby wdrożenia mają dist i node_modules tuż przed wgraniem,
  * więc dopisek w dowolnym kroku mógłby wgrać prywatny pakiet. Kroki porównane w całości bez `name`.
  */
