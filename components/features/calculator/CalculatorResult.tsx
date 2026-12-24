@@ -4,7 +4,7 @@
 // harmonogram i oś czasu), poniżej lg jedna pod drugą. Widełki tym samym zapisem co pasek ceny,
 // „Umów rozmowę” niesie konfigurację do /contact/ (stan historii, gdy jest handoff), fokus na
 // nagłówku wyniku po pokazaniu ekranu (klawiatura, czytnik ekranu).
-import React, { useEffect, useReducer, useRef } from 'react';
+import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import type { PriceRange } from '../../../services/calculatorService';
@@ -12,9 +12,12 @@ import { CALC_SHELL, CALC_UI } from './calcUi';
 import { handoffState, type CalculatorHandoff } from './calculatorHandoff';
 import { useHideCookieOver } from './useHideCookieOver';
 import { BookingBlock } from './CalculatorParts';
-import type { BookingStatus } from './BookingEmbed';
+import { BookingUnavailableContext, type BookingStatus } from './BookingEmbed';
 
 const pln = (n: number) => new Intl.NumberFormat('pl-PL').format(Math.round(n));
+
+/** Błąd kalendarza do tylu ms od pokazania wyniku zwija kolumnę; później układ zostaje. */
+const EARLY_FAILURE_WINDOW_MS = 1000;
 
 interface CalculatorResultProps {
   priceRange: PriceRange;
@@ -49,16 +52,28 @@ const CalculatorResult: React.FC<CalculatorResultProps> = ({
   }, []);
 
   // MIX-3996: jedna droga do rozmowy. Kalendarz (ładuje się albo jest) = bez przycisku; wyłączony,
-  // nieosiągalny albo spóźniony = przycisk. Nieosiągalny znika w całości (bez pustej ramki).
+  // nieosiągalny albo spóźniony = przycisk. Nieosiągalny od razu znika w całości (bez pustej ramki).
+  // MIX-4261: błąd po pierwszej sekundzie (`lateFailed`) nie zwija już kolumny, bo przyciski
+  // przeskoczyłyby pod palcem; w miejscu ramki stoi komunikat.
   // MIX-4073: pokazany przycisk zostaje (spóźnione `ready` nie cofa `slow`), bo jego zniknięcie
   // gubi fokus i podsuwa pod palec „Policz jeszcze raz”.
   const [bookingStatus, setBookingStatus] = useReducer(
-    (prev: BookingStatus, next: BookingStatus) =>
+    (prev: BookingStatus | 'lateFailed', next: BookingStatus | 'lateFailed') =>
       prev === 'slow' && next === 'ready' ? prev : next,
     'loading',
   );
-  const calendar = booking && bookingStatus !== 'failed' ? booking(setBookingStatus) : null;
-  const showCall = !calendar || bookingStatus === 'slow';
+  // Zegar monotoniczny, niezależny od systemowego. Decyzja zapada raz, gdy przychodzi `failed`;
+  // callback musi być stały, bo jest w zależnościach efektu BookingEmbed.
+  const [shownAt] = useState(() => performance.now());
+  const reportStatus = useCallback(
+    (next: BookingStatus) => {
+      const keepPlace = next === 'failed' && performance.now() - shownAt > EARLY_FAILURE_WINDOW_MS;
+      setBookingStatus(keepPlace ? 'lateFailed' : next);
+    },
+    [shownAt],
+  );
+  const calendar = booking && bookingStatus !== 'failed' ? booking(reportStatus) : null;
+  const showCall = !calendar || bookingStatus === 'slow' || bookingStatus === 'lateFailed';
 
   const side = calendar || timeline;
   return (
@@ -115,7 +130,9 @@ const CalculatorResult: React.FC<CalculatorResultProps> = ({
         <div className={`space-y-6 ${CALC_SHELL}`}>
           {calendar && (
             <BookingBlock>
-              {calendar}
+              <BookingUnavailableContext.Provider value={bookingStatus === 'lateFailed'}>
+                {calendar}
+              </BookingUnavailableContext.Provider>
               {/* MIX-4073: awarii samej ramki strona nie wykryje, więc obok kalendarza stoi stale
                   droga zapasowa. Przy przycisku ukryta, ale trzyma miejsce (nic się nie przesuwa). */}
               <p

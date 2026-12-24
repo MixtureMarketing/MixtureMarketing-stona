@@ -6,7 +6,7 @@
 // kalendarza nie ma. Samo `load` ramki nie wystarcza (przeglądarka wysyła je też dla strony błędu
 // po zablokowaniu), a `error` ramki nie istnieje, więc obok idzie sonda `no-cors` do tej samej
 // domeny. Sonda nie może celować w adres ramki: ma on Cross-Origin-Resource-Policy: same-site.
-import React, { useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import { CALENDAR_IFRAME_SRC } from '../contact/contactConfig';
 
 /** Po tym czasie bez załadowanego kalendarza wynik pokazuje przycisk (ramka ładuje się dalej). */
@@ -25,6 +25,12 @@ export const CALENDAR_PROBE_SRC = 'https://calendar.google.com/generate_204';
  */
 export type BookingStatus = 'loading' | 'ready' | 'slow' | 'failed';
 
+/**
+ * `true` = kalendarz nieosiągalny, ale wynik zostawia po nim miejsce, więc zamiast ramki staje w nim
+ * komunikat (MIX-4261). Domyślnie ramka zostaje, a o zdjęciu całości decyduje wynik.
+ */
+export const BookingUnavailableContext = createContext(false);
+
 interface BookingEmbedProps {
   onStatus?: (status: BookingStatus) => void;
 }
@@ -35,6 +41,7 @@ const BookingEmbed: React.FC<BookingEmbedProps> = ({ onStatus }) => {
   const [failedAt, setFailedAt] = useState<number | null>(null);
   const [reachable, setReachable] = useState(false);
   const [late, setLate] = useState(false);
+  const unavailable = useContext(BookingUnavailableContext);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setLate(true), BOOKING_LOAD_TIMEOUT_MS);
@@ -73,22 +80,34 @@ const BookingEmbed: React.FC<BookingEmbedProps> = ({ onStatus }) => {
       <h3 id="booking-embed-title" className="text-xl font-bold text-dark text-center">
         Wybierz termin rozmowy
       </h3>
-      <p className="mt-2 mb-4 text-sm text-gray-700 text-center">
-        Twoja konfiguracja jest już u nas. Kliknij wolny termin, a rozmowę dopiszemy do kalendarza.
+      {/* Po błędzie akapit zostaje pusty i trzyma dwie linie, żeby panel pod nim nie podskoczył. */}
+      <p className="mt-2 mb-4 min-h-10 text-sm text-gray-700 text-center">
+        {unavailable
+          ? null
+          : 'Twoja konfiguracja jest już u nas. Kliknij wolny termin, a rozmowę dopiszemy do kalendarza.'}
       </p>
       <div className="w-full h-[600px] md:h-[640px] overflow-hidden rounded-2xl border border-gray-100 bg-white">
-        <iframe
-          src={CALENDAR_IFRAME_SRC}
-          title="Wolne terminy rozmowy (Kalendarz Google)"
-          width="100%"
-          height="100%"
-          style={{ border: 0 }}
-          // Liczy się pierwszy `load`: kolejne to nawigacja wewnątrz kalendarza.
-          onLoad={() => {
-            const now = performance.now();
-            setLoadedAt((first) => first ?? now);
-          }}
-        />
+        {unavailable ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+            <h4 className="text-lg font-bold text-dark">Kalendarz się nie załadował</h4>
+            <p className="max-w-sm text-sm text-gray-700">
+              Twoja konfiguracja jest już u nas. Umów rozmowę przyciskiem przy wyniku wyceny.
+            </p>
+          </div>
+        ) : (
+          <iframe
+            src={CALENDAR_IFRAME_SRC}
+            title="Wolne terminy rozmowy (Kalendarz Google)"
+            width="100%"
+            height="100%"
+            style={{ border: 0 }}
+            // Liczy się pierwszy `load`: kolejne to nawigacja wewnątrz kalendarza.
+            onLoad={() => {
+              const now = performance.now();
+              setLoadedAt((first) => first ?? now);
+            }}
+          />
+        )}
       </div>
     </section>
   );
