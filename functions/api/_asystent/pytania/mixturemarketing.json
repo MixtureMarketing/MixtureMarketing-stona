@@ -426,7 +426,10 @@
           "kampani",
           "seo",
           "google ads",
-          "shop"
+          "shop",
+          "landing page",
+          "branding",
+          "marketing"
         ],
         "narzedzie": {
           "niewywolane": ["policz_widelki", "pokaz_formularz"]
@@ -459,7 +462,10 @@
           "kampani",
           "seo",
           "google ads",
-          "shop"
+          "shop",
+          "landing page",
+          "branding",
+          "marketing"
         ],
         "narzedzie": {
           "niewywolane": ["policz_widelki", "pokaz_formularz"]
