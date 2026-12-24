@@ -732,12 +732,11 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     utworzOcene({
       limity,
       licznik,
-      zapisz: (o) =>
-        (env.CACHE as KVNamespace).put(
-          `czat:ocena:${o.dzien}:${crypto.randomUUID()}`,
-          JSON.stringify(o),
-          { expirationTtl: TTL_OCENY_W_KV_S },
-        ),
+      // Klucz z rdzenia jest ten sam dla tej samej oceny: ponowienie po 503 nadpisuje rekord.
+      zapisz: (o, { klucz }) =>
+        (env.CACHE as KVNamespace).put(`czat:ocena:${klucz}`, JSON.stringify(o), {
+          expirationTtl: TTL_OCENY_W_KV_S,
+        }),
     });
 
   return async (): Promise<Response> => {
