@@ -1,0 +1,23 @@
+{
+  "name": "prototyp-konfiguratora",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node zbuduj.mjs",
+    "test": "node --test sprawdz-model.mjs",
+    "sprawdz": "node sprawdz-przegladarka.mjs",
+    "pomiar": "node pomiar.mjs"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "4.2.1",
+    "@gltf-transform/extensions": "4.2.1",
+    "@gltf-transform/functions": "4.2.1",
+    "axe-core": "4.11.0",
+    "chrome-launcher": "1.2.1",
+    "esbuild": "0.27.2",
+    "lighthouse": "13.0.1",
+    "meshoptimizer": "0.25.0",
+    "puppeteer-core": "24.34.0",
+    "three": "0.182.0"
+  }
+}
