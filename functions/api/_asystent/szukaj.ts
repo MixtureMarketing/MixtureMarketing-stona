@@ -167,7 +167,7 @@ const PRZYMIOTNIK_PO_DLA = /(ej|ego|ych|ich)$/;
 const BRANZA_PO_DLA = slowo('urody masazu paznokci tatuazu rehabilitacji nieruchomosci sprzatania');
 
 /** Słowa, które mogą stać między „dla” a „firmy” („dla mojej małej firmy budowlanej”). */
-const PRZED_FIRMY = slowo('moj mojej naszej waszej swojej nowej malej');
+const PRZED_FIRMY = slowo('mojej naszej waszej swojej nowej malej');
 
 /** Usuwa doprecyzowanie, które może być dowolne: „dla fryzjera”, „sklep internetowy z ubraniami”. */
 function bezDoprecyzowan(slowaPytania: string[]): string[] {
