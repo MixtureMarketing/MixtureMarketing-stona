@@ -483,6 +483,8 @@ describe('pytanie o pozycjonowanie własnej strony to pytanie o SEO', () => {
     'pozycjonowanie naszej strony nie dziala',
     'pomozcie, pozycjonowanie naszej strony spadlo',
     'pozycjonowanie naszej strony',
+    'seo naszej strony',
+    'z pozycjonowaniem naszej strony',
     'szukamy reklamy naszej strony',
     'szukamy pozycjonowania naszej strony, nie dziala',
     'pomozecie mi z naszej strony',
