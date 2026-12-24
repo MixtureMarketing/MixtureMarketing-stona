@@ -758,8 +758,12 @@ function naruszeniaSmoke(w: Workflow): string[] {
   return bledy;
 }
 
-/** Napisy z wyrażeniami (całe zadanie / reszta workflow) do przeszukania pod kątem `secrets`. */
-const tekst = (x: unknown) => JSON.stringify(x ?? null);
+/**
+ * Napisy z wyrażeniami (całe zadanie / reszta workflow) do przeszukania pod kątem `secrets`.
+ * Ucieczki JSON znaków sterujących (nowa linia, tabulator…) zamienione na spację: inaczej litera
+ * ucieczki styka się z `secrets` i `\bsecrets` nie trafia.
+ */
+const tekst = (x: unknown) => JSON.stringify(x ?? null).replace(/\\(?:[bfnrt]|u[0-9a-f]{4})/g, ' ');
 /** Odwołania nazwane `secrets.NAZWA` (nazwa wielkimi literami, jak w GitHub). */
 const nazwySekretow = (s: string) =>
   [...s.matchAll(/\bsecrets\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)/gi)].map((m) => m[1].toUpperCase());
@@ -3191,11 +3195,11 @@ describe('MIX-4091: workflow inne niż ci.yml nie dostają klucza', () => {
 
   it('czytane są wszystkie *.yml i *.yaml poza ci.yml', () => {
     const katalog = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-'));
-    for (const n of ['ci.yml', 'a.yml', 'b.yaml', 'C.YML', 'd.md'])
+    for (const n of ['ci.yml', 'CI.YML', 'a.yml', 'b.yaml', 'C.YML', 'd.md'])
       fs.writeFileSync(path.join(katalog, n), 'on: push');
     const nazwy = Object.keys(inneWorkflow(katalog)).sort();
     fs.rmSync(katalog, { recursive: true, force: true });
-    expect(nazwy).toEqual(['C.YML', 'a.yml', 'b.yaml']);
+    expect(nazwy).toEqual(['C.YML', 'CI.YML', 'a.yml', 'b.yaml']);
   });
 
   it('bliźniak: inny sekret po nazwie i klucz tylko w komentarzu przechodzą', () => {
@@ -3205,6 +3209,24 @@ describe('MIX-4091: workflow inne niż ci.yml nie dostają klucza', () => {
     );
     expect(naruszeniaInnychWorkflow({ 'x.yml': zrodlo })).toEqual([]);
   });
+
+  it('bliźniak: inny sekret po nazwie przechodzi także po nowej linii i tabulatorze', () => {
+    const zrodlo = zKrokiem(
+      '      - run: "echo ${{\\nsecrets.INNY }} ${{\\tsecrets.INNY }} ${{ secrets\\n.INNY }}"',
+    );
+    expect(naruszeniaInnychWorkflow({ 'x.yml': zrodlo })).toEqual([]);
+  });
+
+  // Ucieczki w napisie YAML w cudzysłowie dają w wartości prawdziwy znak sterujący.
+  it.each(['\\n', '\\t', '\\r', '\\r\\n', '\\b', '\\f', '\\v'])(
+    'psute: toJSON(secrets) po znaku %s',
+    (znak) => {
+      const zrodlo = zKrokiem(`      - run: "echo \${{ toJSON(${znak}secrets) }}"`);
+      expect(naruszeniaInnychWorkflow({ 'x.yml': zrodlo })).toEqual([
+        'x.yml: dynamiczny dostęp do secrets',
+      ]);
+    },
+  );
 
   it.each<[string, string, string]>([
     [
@@ -3221,8 +3243,72 @@ describe('MIX-4091: workflow inne niż ci.yml nie dostają klucza', () => {
       'dynamiczny dostęp',
     ],
     ['nieparsowalny YAML', 'jobs: [', 'nieparsowalny YAML'],
+    [
+      'secrets po słowie i nowej linii',
+      zKrokiem('      - run: "x\\nsecrets"'),
+      'dynamiczny dostęp',
+    ],
+    [
+      'toJSON(secrets) złamane w bloku',
+      zKrokiem(
+        '      - env:',
+        '          X: |',
+        '            ${{ toJSON(',
+        '            secrets) }}',
+      ),
+      'dynamiczny dostęp',
+    ],
   ])('psute: %s', (_n, zrodlo, komunikat) => {
     expect(naruszeniaInnychWorkflow({ 'x.yml': zrodlo }).join('\n')).toMatch(`x.yml: ${komunikat}`);
+  });
+});
+
+describe('MIX-4091: secrets po nowej linii i tabulatorze w regułach ci.yml', () => {
+  const obcy = '${{\nsecrets.INNY }}';
+  const krokCi = (w: Workflow, run: string) => w.jobs.ci.steps.push({ run });
+  const alarm = (w: Workflow) => w.jobs[JOB_SMOKE].steps[w.jobs[JOB_SMOKE].steps.length - 1];
+
+  it.each<[string, (w: Workflow) => unknown, (w: Workflow) => string[], string]>([
+    [
+      'obcy sekret w jobie po nowej linii',
+      (w) => krokCi(w, obcy),
+      naruszeniaSekretow,
+      'job „ci”: sekret INNY spoza listy',
+    ],
+    [
+      'obcy sekret w jobie po tabulatorze',
+      (w) => krokCi(w, '${{\tsecrets.INNY }}'),
+      naruszeniaSekretow,
+      'job „ci”: sekret INNY spoza listy',
+    ],
+    [
+      'toJSON(secrets) w jobie po nowej linii',
+      (w) => krokCi(w, '${{ toJSON(\nsecrets) }}'),
+      naruszeniaSekretow,
+      'job „ci”: dynamiczny dostęp do secrets',
+    ],
+    [
+      'sekret poza jobem po nowej linii',
+      (w) => (w.env = { ...w.env, X: obcy }),
+      naruszeniaSekretow,
+      'workflow: sekret poza jobem',
+    ],
+    [
+      'sekret na poziomie joba testu dymnego',
+      (w) => (w.jobs[JOB_SMOKE].env = { X: obcy }),
+      naruszeniaSmoke,
+      'job testu dymnego: sekret na poziomie joba',
+    ],
+    [
+      'alarm z sekretem po nowej linii',
+      (w) => (alarm(w).env = { ...alarm(w).env, X: obcy }),
+      naruszeniaSmoke,
+      'job testu dymnego: alarm z sekretem',
+    ],
+  ])('psute: %s', (_n, zepsuj, reguly, komunikat) => {
+    const w = wczytaj();
+    zepsuj(w);
+    expect(reguly(w)).toContain(komunikat);
   });
 });
 
