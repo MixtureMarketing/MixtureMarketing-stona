@@ -3318,6 +3318,11 @@ describe('MIX-4091: secrets po nowej linii i tabulatorze w regułach ci.yml', ()
  * reguły przełączników i sekretów, tu tylko dozwolone nazwy zmiennych.
  */
 const RUN_BUILD = 'npm run build';
+/** MIX-4294: strażnik promptu i fraz czatu na zbudowanym dist; bez MM_CZAT_DIST nic nie czyta. */
+const STRAZNIK_DIST = {
+  env: { MM_CZAT_DIST: 'dist' },
+  run: 'npx --no-install vitest run tests/asystent/dist.test.ts',
+};
 const PRZEKAZANIE_DIST = (cel: string) => ({
   if: `steps.target.outputs.target == '${cel}'`,
   uses: 'actions/upload-artifact@v7',
@@ -3336,6 +3341,7 @@ const KROKI_CI: Record<string, unknown>[] = [
   { run: 'npx tsc --noEmit -p functions/tsconfig.json' },
   { run: 'npm run test -- --run' },
   { run: RUN_BUILD },
+  STRAZNIK_DIST,
   { run: 'npm run audit:llms' },
   { run: 'npm run audit:proportions' },
   { run: 'npm run audit:health', 'continue-on-error': true },
@@ -3411,8 +3417,8 @@ describe('MIX-4091: pliki prywatnego pakietu nie trafiają do dist (job ci i skr
       (w) => wstawPoBuildzie(w, { run: 'cp -r node_modules/asystent-rdzen dist/' }),
       tresc(13),
     ],
-    ['krok dopisany na końcu', (w) => krokiCi(w).push({ run: 'echo x' }), tresc(18)],
-    ['usunięty ostatni krok', (w) => krokiCi(w).pop(), tresc(17)],
+    ['krok dopisany na końcu', (w) => krokiCi(w).push({ run: 'echo x' }), tresc(19)],
+    ['usunięty ostatni krok', (w) => krokiCi(w).pop(), tresc(18)],
     ['dopisek w lint', (w) => (krok(w, 'npm run lint').run += ' && cp -r a dist'), tresc(8)],
     ['shell na budowie', (w) => (krok(w, RUN_BUILD).shell = 'bash {0}'), tresc(12)],
     ['BASH_ENV w buildzie', (w) => (zmienneBuildu(w).BASH_ENV = 'x'), 'spoza listy: BASH_ENV'],
@@ -3447,6 +3453,57 @@ describe('MIX-4091: pliki prywatnego pakietu nie trafiają do dist (job ci i skr
     expect(naruszeniaSkryptow({ [nazwa]: polecenie })).toEqual([
       `skrypt ${nazwa}: sięga do node_modules albo pakietu asystent`,
     ]);
+  });
+});
+
+describe('MIX-4294: strażnik plików czatu na zbudowanym dist', () => {
+  const jestStraznikiem = (k: Krok) => (k.run ?? '').includes('tests/asystent/dist.test.ts');
+  const indeks = (w: Workflow) => krokiCi(w).findIndex(jestStraznikiem);
+  const krok = (w: Workflow) => krokiCi(w)[indeks(w)] as Record<string, unknown>;
+  const wyjmij = (w: Workflow) => krokiCi(w).splice(indeks(w), 1)[0];
+
+  it('prawdziwy ci.yml: jeden krok, zaraz po budowie, przed oboma przekazaniami dist', () => {
+    const w = wczytaj();
+    const kroki = krokiCi(w);
+    expect(kroki.filter(jestStraznikiem)).toHaveLength(1);
+    expect(indeks(w)).toBe(kroki.indexOf(krokBuild(w)) + 1);
+    expect(trescKroku(kroki[indeks(w)])).toEqual(STRAZNIK_DIST);
+    expect(indeks(w)).toBeLessThan(kroki.indexOf(artefaktProd(w)!));
+    expect(indeks(w)).toBeLessThan(kroki.indexOf(artefaktPreview(w)!));
+  });
+
+  it('bliźniak: inna nazwa kroku przechodzi', () => {
+    const w = kopia();
+    krok(w).name = 'Czat';
+    expect(naruszeniaJobaCi(w)).toEqual([]);
+  });
+
+  it.each<[string, (w: Workflow) => unknown, number]>([
+    ['krok usunięty', (w) => wyjmij(w), 13],
+    ['drugi taki sam krok', (w) => wstawPoBuildzie(w, structuredClone(krokiCi(w)[indeks(w)])), 14],
+    ['przed budową', (w) => wstawPrzedBuildem(w, wyjmij(w)), 12],
+    ['po przekazaniu dist', (w) => krokiCi(w).push(wyjmij(w)), 13],
+    ['continue-on-error', (w) => (krok(w)['continue-on-error'] = true), 13],
+    ['warunek if', (w) => (krok(w).if = IF_PREVIEW), 13],
+    ['bez env', (w) => delete krok(w).env, 13],
+    ['pusty MM_CZAT_DIST', (w) => (krok(w).env = { MM_CZAT_DIST: '' }), 13],
+    ['inny katalog', (w) => (krok(w).env = { MM_CZAT_DIST: 'public' }), 13],
+    ['inna nazwa zmiennej', (w) => (krok(w).env = { MM_CZAT_DIR: 'dist' }), 13],
+    ['dodatkowe env', (w) => (krok(w).env = { ...STRAZNIK_DIST.env, NODE_OPTIONS: 'x' }), 13],
+    ['dopisek || true', (w) => (krok(w).run += ' || true'), 13],
+    [
+      'npx bez --no-install',
+      (w) => (krok(w).run = 'npx vitest run tests/asystent/dist.test.ts'),
+      13,
+    ],
+    ['inny plik testów', (w) => (krok(w).run = 'npx --no-install vitest run tests/asystent'), 13],
+    ['filtr testów', (w) => (krok(w).run += ' -t czysta'), 13],
+    ['shell', (w) => (krok(w).shell = 'bash {0}'), 13],
+    ['working-directory', (w) => (krok(w)['working-directory'] = 'public'), 13],
+  ])('psute: %s', (_n, zepsuj, j) => {
+    const w = kopia();
+    zepsuj(w);
+    expect(naruszeniaJobaCi(w)).toContain(`job ci: treść kroku ${j} inna niż allowlista`);
   });
 });
 
