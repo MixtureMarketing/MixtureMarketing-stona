@@ -135,6 +135,31 @@ const siec = {
 };
 const logi: string[] = [];
 
+// Numer zgłoszenia w logu to losowy UUID i bywa, że sam zawiera „123”. Telefonu szukamy więc w polach
+// logu: w linii JSON w każdej nazwie i wartości (wartość inna niż tekst tylko w całości), w linii
+// tekstowej po zdjęciu całego numeru zgłoszenia.
+const NUMER_ZGLOSZENIA =
+  /(?<![\w-])[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\w-])/g;
+
+function poleZTelefonem(pole: unknown, telefon: string): boolean {
+  if (typeof pole === 'string') return pole.replace(NUMER_ZGLOSZENIA, '<numer>').includes(telefon);
+  if (typeof pole !== 'object' || pole === null) return String(pole) === telefon;
+  return Object.entries(pole).some(
+    ([nazwa, wartosc]) => poleZTelefonem(nazwa, telefon) || poleZTelefonem(wartosc, telefon),
+  );
+}
+
+const linieZTelefonem = (linie: string[], telefon: string) =>
+  linie.filter((linia) => {
+    let pola: unknown = linia;
+    try {
+      pola = JSON.parse(linia);
+    } catch {
+      // linia tekstowa: jedno pole
+    }
+    return poleZTelefonem(pola, telefon);
+  });
+
 const ramka = (x: unknown) => `data: ${JSON.stringify(x)}\n\n`;
 
 beforeEach(() => {
@@ -817,9 +842,30 @@ describe('MIX-3274 r2 K3: telefon odrzucany przez stronę nie gubi leada', () =>
           message: `${zgloszenie.streszczenie}\n\nTelefon wpisany w formularzu (niepoprawny numer): ${telefon}`,
         },
       ]);
-      expect(logi.join()).not.toContain(telefon);
+      expect(linieZTelefonem(logi, telefon)).toEqual([]);
     },
   );
+
+  it('telefon w logu: numer zgłoszenia z „123” w środku nie liczy się, wpisany telefon tak', () => {
+    const numer = 'a1234567-1230-4123-8123-abc123abc123';
+    const czyste = [
+      `[czat-zgloszenie] ${numer} mail: brak konfiguracji`,
+      `[linear] lead ${numer}: brak w leads`,
+      JSON.stringify({ typ: 'zgloszenie', numer, ms: 41230 }),
+    ];
+    expect(linieZTelefonem(czyste, '123')).toEqual([]);
+    const zTelefonem = [
+      `[czat-zgloszenie] ${numer} mail: brak konfiguracji 123`,
+      `[czat-zgloszenie] ${numer}123 zapis`,
+      'telefon=123',
+      '123',
+      JSON.stringify({ telefon: '123' }),
+      JSON.stringify({ lead: { telefony: [123] } }),
+      JSON.stringify({ opis: `${zgloszenie.streszczenie}: 123` }),
+      JSON.stringify({ '123': true }),
+    ];
+    expect(linieZTelefonem(zTelefonem, '123')).toEqual(zTelefonem);
+  });
 
   it('opis na granicy 2000 znaków i zły telefon: nic nie ucięte', async () => {
     const opis = 'o'.repeat(2000);
