@@ -1121,6 +1121,102 @@ describe('ocena: podziękowanie dopiero po potwierdzonym zapisie', () => {
   });
 });
 
+// Rdzeń daje zapisowi stały klucz tej samej oceny, więc ponowienie po 503 nie dubluje rekordu w KV.
+describe('ocena: ponowienie po 503 nie tworzy drugiego rekordu', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function rozmowa() {
+    const { env, cache } = srodowisko();
+    const token = await start(env);
+    const put = cache.put;
+    const zapisy: { klucz: string; dzien: string }[] = [];
+    const zapisz: typeof put = async (k, v, o) => {
+      if (k.startsWith('czat:ocena:')) {
+        zapisy.push({ klucz: k, dzien: (JSON.parse(v) as { dzien: string }).dzien });
+      }
+      await put(k, v, o);
+    };
+    cache.put = zapisz;
+    const ocen = async (gwiazdki: number, t = token) =>
+      (await wywolaj(env, 'ocena', { gwiazdki }, { token: t })).status;
+    const rekordy = () => [...cache.m].filter(([k]) => k.startsWith('czat:ocena:'));
+    return { env, cache, zapisz, zapisy, ocen, rekordy };
+  }
+
+  /** Pierwszy zapis czeka na `dokoncz`, następne idą od razu. */
+  function wstrzymajPierwszyZapis(r: Awaited<ReturnType<typeof rozmowa>>) {
+    let wZapisie!: () => void;
+    let dalej!: () => void;
+    const trwa = new Promise<void>((ok) => (wZapisie = ok));
+    const zgoda = new Promise<void>((ok) => (dalej = ok));
+    let koniec!: Promise<void>;
+    r.cache.put = (k, v, o) => {
+      r.cache.put = r.zapisz;
+      koniec = zgoda.then(() => r.zapisz(k, v, o));
+      wZapisie();
+      return koniec;
+    };
+    return { trwa, dokoncz: () => (dalej(), koniec) };
+  }
+
+  /** 503 po limicie czasu, ponowienie, a potem pierwszy zapis jednak dochodzi. */
+  async function spoznionyZapis(r: Awaited<ReturnType<typeof rozmowa>>) {
+    const pierwszy = wstrzymajPierwszyZapis(r);
+    const odpowiedz = r.ocen(4);
+    await pierwszy.trwa;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await odpowiedz).toBe(503);
+    expect(r.rekordy()).toEqual([]);
+    expect(await r.ocen(4)).toBe(200);
+    expect(r.rekordy()).toHaveLength(1);
+    await pierwszy.dokoncz();
+  }
+
+  it('zapis dochodzi po 503 i po ponowieniu: jeden rekord, bez daty w nazwie', async () => {
+    const r = await rozmowa();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await spoznionyZapis(r);
+    expect(r.zapisy).toHaveLength(2); // oba zapisy naprawdę doszły do KV
+    expect(r.rekordy()).toHaveLength(1);
+    expect(r.rekordy()[0]![0]).toMatch(/^czat:ocena:[0-9a-f]{64}$/);
+  });
+
+  it('zapis dotarł, ale zgłosił błąd: po ponowieniu nadal jeden rekord', async () => {
+    const r = await rozmowa();
+    r.cache.put = async (k, v, o) => {
+      r.cache.put = r.zapisz;
+      await r.zapisz(k, v, o);
+      throw new Error('KV: brak potwierdzenia');
+    };
+    expect(await r.ocen(4)).toBe(503);
+    expect(r.rekordy()).toHaveLength(1);
+    expect(await r.ocen(4)).toBe(200);
+    expect(r.zapisy).toHaveLength(2);
+    expect(r.rekordy()).toHaveLength(1);
+  });
+
+  it('ponowienie po północy UTC: jeden rekord, dzień zostaje w wartości', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(new Date('2031-03-10T23:59:55Z'));
+    const r = await rozmowa();
+    await spoznionyZapis(r);
+    expect(r.zapisy.map((z) => z.dzien)).toEqual(['2031-03-11', '2031-03-10']);
+    expect(r.rekordy()).toHaveLength(1);
+    expect(JSON.parse(r.rekordy()[0]![1])).toEqual({ gwiazdki: 4, dzien: '2031-03-10' });
+  });
+
+  it('inna rozmowa ma osobny rekord, przy innej i przy tej samej ocenie', async () => {
+    const r = await rozmowa();
+    expect(await r.ocen(4)).toBe(200);
+    expect(await r.ocen(2, await start(r.env))).toBe(200);
+    expect(r.rekordy()).toHaveLength(2);
+    expect(await r.ocen(4, await start(r.env))).toBe(200);
+    expect(r.rekordy()).toHaveLength(3);
+  });
+});
+
 describe('MIX-3897: klucz tarczy, dobowy limit i komunikat przy awarii', () => {
   const TARCZA = 'https://kontoatrapa.cognitiveservices.azure.com/';
   const MODEL = 'https://kontoatrapa.openai.azure.com/';
