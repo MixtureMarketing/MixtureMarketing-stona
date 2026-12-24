@@ -180,6 +180,15 @@ jobs:
           VITE_MM_AUDYT_NA_ZYWO: ${{ steps.target.outputs.target == 'preview' && '1' || '' }}
         run: npm run build
 
+      # MIX-4294: pliki klienta w zbudowanym dist bez promptu systemowego i fraz strażników czatu.
+      # Bez MM_CZAT_DIST ten plik testów jest zielony, choć zbudowanej strony nie czyta.
+      # Blokuje: rc != 0 zatrzymuje job przed przekazaniem dist do wdrożeń.
+      # --no-install: npx niczego tu nie pobiera (vitest jest z `npm ci`).
+      - name: 🕵️ Chat prompt guard (built dist, blocking)
+        env:
+          MM_CZAT_DIST: dist
+        run: npx --no-install vitest run tests/asystent/dist.test.ts
+
       # MIX-1657: strażnik public/llms.txt (gramatyka linii, adresy tylko z sitemapy po buildzie,
       # zero stron z prerenderOnlyRoutes). Blokuje: rc 1 zatrzymuje job przed wdrożeniem.
       - name: 🤖 llms.txt guard
