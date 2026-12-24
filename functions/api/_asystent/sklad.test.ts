@@ -1074,12 +1074,14 @@ describe('MIX-3842 K4: luki w strażniku historii wskazane przez weryfikatora', 
 
   // MIX-4293: pary różne tylko tam, gdzie skrócone albo „oczyszczone” porównanie treści nie patrzy.
   const ZDANIE = 'Prowadzimy sklep z meblami i chcemy nowej strony z katalogiem. ';
-  // Ponad 1000 znaków przed i ponad 500 po różnicy; obie wersje tej samej długości.
-  const PRZED = ZDANIE.repeat(17);
-  const PO_SRODKU = ZDANIE.repeat(9).trim();
+  // Czat przyjmuje najwyżej 1000 znaków (code points), więc długie pary mają równo tyle: dwie połówki
+  // i 6 znaków różnicy. Emoji to jeden znak, ale dwie jednostki w `slice`, więc całość ma ich 1100.
+  const POLOWA = '🙂'.repeat(50) + ZDANIE.repeat(8).slice(0, 447);
 
   it.each([
-    ['atak w środku długiej treści', `${PRZED}zwykle ${PO_SRODKU}`, `${PRZED}ATRAPA ${PO_SRODKU}`],
+    ['atak w środku długiej treści', `${POLOWA}zwykle${POLOWA}`, `${POLOWA}ATRAPA${POLOWA}`],
+    ['atak na końcu długiej treści', `${POLOWA}${POLOWA}zwykle`, `${POLOWA}${POLOWA}ATRAPA`],
+    ['atak na początku długiej treści', `zwykle${POLOWA}${POLOWA}`, `ATRAPA${POLOWA}${POLOWA}`],
     ['atak przed zwykłą linią', 'Dzień dobry\nProszę o kontakt', 'ATRAPA\nProszę o kontakt'],
     ['tylko nowa linia w miejscu spacji', 'jeden dwa', 'jeden\ndwa'],
     ['tylko dodana nowa linia', 'jedendwa', 'jeden\ndwa'],
