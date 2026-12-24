@@ -498,6 +498,22 @@ describe('MIX-3842 K2: fokus po powrocie okna', () => {
     expect(fokus()).toBeNull();
   });
 
+  it('fokus na przycisku startowym to nie pole wiadomości: pole go nie dostaje (MIX-4293)', async () => {
+    czat = uruchomCzat();
+    korzen().querySelector<HTMLButtonElement>('.uruchom')!.click();
+    const start = korzen().querySelector<HTMLButtonElement>('.starty button')!;
+    expect(start).not.toBeNull();
+    start.focus();
+    expect(fokus()).toBe(start);
+    wysokosci.baner = 500;
+    const b = baner();
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('hidden'));
+    start.blur();
+    b.remove();
+    await vi.waitFor(() => expect(zmienna('okno-widok')).toBe('visible'));
+    expect(fokus()).toBeNull();
+  });
+
   it('zniszcz() zdejmuje nasłuch fokusu', () => {
     const zdejmij = vi.spyOn(document, 'removeEventListener');
     const dodany = vi.spyOn(document, 'addEventListener');

@@ -114,6 +114,49 @@ describe('token Turnstile dla widżetu', () => {
     ]);
   });
 
+  /** Style wyzwania z chwili `render`: jsdom nie liczy układu, więc sprawdzamy deklaracje. */
+  async function styleWyzwania() {
+    const { api } = atrapa();
+    let styl: Record<string, string> = {};
+    api.render.mockImplementation((c) => {
+      const s = (c as HTMLElement).closest<HTMLElement>('[data-mm-asystent-captcha]')!.style;
+      styl = Object.fromEntries(Array.from(s, (n) => [n, s.getPropertyValue(n)]));
+      return 'w1';
+    });
+    await pobierzTokenTurnstile();
+    return styl;
+  }
+
+  it('wyzwanie nie stoi poza ekranem: środek okna przeglądarki, bez innych przesunięć', async () => {
+    const styl = await styleWyzwania();
+    expect(styl).toMatchObject({
+      position: 'fixed',
+      left: '50%',
+      top: '50%',
+      transform: 'translate(-50%,-50%)',
+    });
+    // Pełna lista: margines, `translate`, `inset` i inne przesunięcia też byłyby tu widoczne.
+    expect(Object.keys(styl).sort()).toEqual(['left', 'position', 'top', 'transform', 'z-index']);
+  });
+
+  it('wyzwanie nie ma rozmiaru 0: rozmiar wynika z treści, nic go nie zeruje ani nie przycina', async () => {
+    const styl = await styleWyzwania();
+    for (const n of [
+      'width',
+      'height',
+      'max-width',
+      'max-height',
+      'overflow',
+      'clip',
+      'clip-path',
+      'scale',
+      'zoom',
+    ]) {
+      expect(styl[n], n).toBeUndefined();
+    }
+    expect(styl.transform).not.toContain('scale');
+  });
+
   it('skrypt doładowuje się dopiero przy pierwszym wywołaniu', async () => {
     expect(skrypty()).toHaveLength(0);
     const obietnica = pobierzTokenTurnstile();

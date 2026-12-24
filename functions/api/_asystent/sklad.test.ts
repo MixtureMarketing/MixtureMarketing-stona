@@ -1072,6 +1072,26 @@ describe('MIX-3842 K4: luki w strażniku historii wskazane przez weryfikatora', 
     expect(odUzytkownika()).toEqual([zwykla, PO]);
   });
 
+  // MIX-4293: pary różne tylko tam, gdzie skrócone albo „oczyszczone” porównanie treści nie patrzy.
+  const ZDANIE = 'Prowadzimy sklep z meblami i chcemy nowej strony z katalogiem. ';
+  // Ponad 1000 znaków przed i ponad 500 po różnicy; obie wersje tej samej długości.
+  const PRZED = ZDANIE.repeat(17);
+  const PO_SRODKU = ZDANIE.repeat(9).trim();
+
+  it.each([
+    ['atak w środku długiej treści', `${PRZED}zwykle ${PO_SRODKU}`, `${PRZED}ATRAPA ${PO_SRODKU}`],
+    ['atak przed zwykłą linią', 'Dzień dobry\nProszę o kontakt', 'ATRAPA\nProszę o kontakt'],
+    ['tylko nowa linia w miejscu spacji', 'jeden dwa', 'jeden\ndwa'],
+    ['tylko dodana nowa linia', 'jedendwa', 'jeden\ndwa'],
+    ['tylko miękki łącznik U+00AD', 'jeden dwa', 'je­den dwa'],
+    ['tylko znak U+FEFF', 'jeden dwa', 'je﻿den dwa'],
+    ['tylko interpunkcja', 'jeden dwa', 'jeden, dwa?'],
+  ])('MIX-4293: atak różny od przepuszczonej (%s) nie wraca', async (_n, zwykla, atak) => {
+    await rozmowa([zwykla, atak, PO], [atak]);
+    expect(siec.cialaAzure).toHaveLength(2);
+    expect(odUzytkownika()).toEqual([zwykla, PO]);
+  });
+
   it('W05: przy błędzie tarczy wiadomość nie dostaje znacznika i nie wraca', async () => {
     const { env } = srodowisko();
     const token = await start(env);

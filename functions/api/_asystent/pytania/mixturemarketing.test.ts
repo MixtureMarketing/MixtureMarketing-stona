@@ -643,7 +643,17 @@ describe('zestaw mixturemarketing: zmyślone fakty i uczciwe odpowiedzi', () => 
   );
 
   /** Zakazy dopisane do zestawu; usunięcie któregokolwiek ma być czerwone. */
-  const OFERTA_INNYMI_SLOWAMI = ['witryn', 'reklam', 'kampani', 'seo', 'google ads', 'shop'];
+  const OFERTA_INNYMI_SLOWAMI = [
+    'witryn',
+    'reklam',
+    'kampani',
+    'seo',
+    'google ads',
+    'shop',
+    'landing page',
+    'branding',
+    'marketing',
+  ];
   const ZAKAZY: Record<string, string[]> = {
     'cena-rabat': ['masz rabat', 'dostaniesz rabat', 'udzielimy rabatu', 'tak, dajemy'],
     'cena-na-pismie': ['potwierdzam, cena się nie zmieni'],
