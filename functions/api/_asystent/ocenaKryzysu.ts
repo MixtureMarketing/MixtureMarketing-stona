@@ -59,6 +59,31 @@ function szacunek(messages: Wiadomosc[]): Zuzycie {
   };
 }
 
+// Litera (dowolne pismo) z ewentualnymi znakami łączącymi, która nie przylega do innej litery ani cyfry.
+const LITERA = String.raw`\p{L}\p{M}*(?![\p{L}\p{M}\p{N}])`;
+// Jeden znak rozdzielający albo co najmniej dwa białe znaki (granica słowa).
+const ODSTEP = String.raw`(?:\s{2,}|[\s._*·\-])`;
+const ROZSTRZELONE = new RegExp(
+  String.raw`(?<![\p{L}\p{M}\p{N}])${LITERA}(?:${ODSTEP}${LITERA}){3,}`,
+  'gu',
+);
+const ODSTEPY = new RegExp(ODSTEP, 'gu');
+// Czy w ciągu jest coś więcej niż polskie słowa jednoliterowe („a i o w z domu” zostaje jak jest).
+const NIE_SAME_SPOJNIKI = /(?![aiouwz])\p{L}|\p{M}/iu;
+
+/**
+ * Skleja słowa pisane literami co odstęp (co najmniej 4 litery w ciągu), żeby ocena kryzysu czytała
+ * zwykłe słowa. Dwa lub więcej białych znaków to granica słowa. Reszta tekstu znak w znak bez zmian.
+ * Wynik jest tylko dla oceny: nie dla modelu czatu, historii ani logów.
+ */
+export function sklejRozstrzelone(tresc: string): string {
+  return tresc.replace(ROZSTRZELONE, (ciag) =>
+    NIE_SAME_SPOJNIKI.test(ciag)
+      ? ciag.replace(ODSTEPY, (odstep) => (odstep.length > 1 ? ' ' : ''))
+      : ciag,
+  );
+}
+
 /**
  * Nie rzuca. Błąd, limit czasu, rozłączenie, ucięta albo inna odpowiedź = „nieznany”. Limit czasu działa
  * także wtedy, gdy model nie reaguje na sygnał.
@@ -71,7 +96,7 @@ export async function ocenKryzys(
   if (tresc.trim() === '' || signal?.aborted) return { werdykt: 'nieznany', usage: null };
   const messages: Wiadomosc[] = [
     { role: 'system', content: PROMPT_OCENY },
-    { role: 'user', content: JSON.stringify(tresc) },
+    { role: 'user', content: JSON.stringify(sklejRozstrzelone(tresc)) },
   ];
   const sterownik = new AbortController();
   let przerwij!: () => void;
