@@ -472,6 +472,18 @@ interface Zadanie {
   waitUntil: (p: Promise<unknown>) => void;
 }
 
+/** Stała odmowa strażnika wejścia zamiast modelu czatu. */
+function* odmowaStrazy(delta: string, rodzaj: string): Generator<ZdarzenieModelu> {
+  yield { type: 'tekst', delta };
+  // Modelu czatu nie wołano: bez tego zużycia rdzeń policzyłby górny szacunek i same zablokowane
+  // wiadomości wyczerpałyby budżet dnia.
+  yield {
+    type: 'koniec',
+    powod: `straz:${rodzaj}`,
+    usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
+  };
+}
+
 function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boolean) {
   const { env, request, waitUntil } = ctx;
   const db = env.DB;
@@ -545,17 +557,12 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     const ostatnia = z.messages[z.messages.length - 1];
     const pytanie = ostatnia?.role === 'user' ? ostatnia.content : '';
     const wynik = await straze.sprawdzWejscie(pytanie);
-    if (wynik.blokada) {
+    // Tarcza bierze za atak także prośbę o pomoc (np. litery rozdzielone spacjami), więc „atak” dostaje
+    // jeszcze ocenę kryzysu. Do modelu czatu taka wiadomość nie idzie przy żadnym wyniku.
+    if (wynik.blokada && wynik.rodzaj !== 'atak') {
       // Awaria albo limit tarczy to nie atak: gość widzi „chwilowo niedostępny”.
       const delta = wynik.rodzaj === 'blad_tarczy' ? KOMUNIKAT_NIEDOSTEPNY : wynik.odpowiedz;
-      yield { type: 'tekst', delta };
-      // Modelu nie wołano: bez tego zużycia rdzeń policzyłby górny szacunek i same zablokowane
-      // wiadomości wyczerpałyby budżet dnia.
-      yield {
-        type: 'koniec',
-        powod: `straz:${wynik.rodzaj}`,
-        usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
-      };
+      yield* odmowaStrazy(delta, wynik.rodzaj);
       return;
     }
     // Koszt oceny dopisuje tylko to miejsce, poza zużyciem z `koniec`: raz, także gdy tura się zerwie.
@@ -581,6 +588,11 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       return;
     }
     await zapisKosztu;
+    if (wynik.blokada) {
+      // Atak bez „KRYZYS”: odmowa przed historią i znacznikami.
+      yield* odmowaStrazy(wynik.odpowiedz, wynik.rodzaj);
+      return;
+    }
     const { messages, nieprzyjete, wczesniejszeNie } = await historiaDlaModelu(
       licznik,
       z.rozmowa,
