@@ -2461,19 +2461,8 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
   it('K3: rozłączenie w połowie odpowiedzi: wiadomość zostaje w historii', async () => {
     const { env } = srodowisko();
     const token = await start(env);
-    modelRaz(
-      (init) =>
-        new Response(
-          new ReadableStream({
-            start(c) {
-              c.enqueue(
-                new TextEncoder().encode(ramka({ choices: [{ delta: { content: 'Pół' } }] })),
-              );
-              init!.signal!.addEventListener('abort', () => c.error(new Error('przerwano')));
-            },
-          }),
-        ),
-    );
+    const model = otwartaOdpowiedz(kawalek('Pół'));
+    modelRaz(model.odp);
     const prace: Promise<unknown>[] = [];
     const request = new Request(`https://${PROD}/api/asystent/czat`, {
       method: 'POST',
@@ -2487,10 +2476,12 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
     });
     const odp = await obsluzAsystenta({ request, env, waitUntil: (p) => void prace.push(p) });
     const czytnik = odp.body!.getReader();
-    const { value } = await czytnik.read();
-    expect(new TextDecoder().decode(value)).toContain('Pół');
+    const czytanie = czytnik.read();
+    await model.przeczytany;
     await czytnik.cancel();
     await Promise.all(prace);
+    // Tekst czeka na koniec kroku modelu: do rozłączenia gość nie dostał ani znaku.
+    expect(await czytanie).toEqual({ done: true, value: undefined });
     await wywolaj(env, 'czat', wiadomosc(PO), { token });
     expect(odUzytkownika()).toEqual(['PRZERWANA', PO]);
   });
@@ -2626,6 +2617,40 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
     ['cytat i zerwane po filtrze', () => zerwana(ramkaUciecia(CYTAT, samookaleczenie))],
   ] as const;
 
+  const kawalek = (tresc: string) => ramka({ choices: [{ delta: { content: tresc } }] });
+
+  /**
+   * Odpowiedź modelu otwarta do przerwania (albo `zakoncz`). Tekst idzie do gościa dopiero po końcu
+   * kroku modelu, więc znakiem „model zaczął odpowiadać” jest `przeczytany`: strumień prosi o dalszy
+   * ciąg dopiero, gdy strona odebrała pierwszy kawałek. Puste `ramki` = model nic nie wysłał.
+   */
+  function otwartaOdpowiedz(ramki: string) {
+    let odebrany!: () => void;
+    const przeczytany = new Promise<void>((r) => (odebrany = () => void setTimeout(r, 0)));
+    let sterownik!: ReadableStreamDefaultController<Uint8Array>;
+    const odp = (init?: RequestInit) => {
+      let oddane = false;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            sterownik = c;
+            init!.signal!.addEventListener('abort', () => c.error(new Error('przerwano')));
+          },
+          pull(c) {
+            if (oddane) return odebrany();
+            oddane = true;
+            if (ramki !== '') c.enqueue(new TextEncoder().encode(ramki));
+          },
+        }),
+      );
+    };
+    const zakoncz = (reszta: string) => {
+      sterownik.enqueue(new TextEncoder().encode(reszta));
+      sterownik.close();
+    };
+    return { odp, przeczytany, zakoncz };
+  }
+
   /** Czat z czytnikiem pod ręką, żeby gość mógł się rozłączyć w wybranej chwili. */
   async function otworz(env: SrodowiskoAsystenta, token: string, tresc: string) {
     const prace: Promise<unknown>[] = [];
@@ -2700,31 +2725,54 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
     expect(siec.cialaAzure[1]).not.toContain(ODRZUCONA);
   });
 
-  it('K1: zwykła odpowiedź: pierwszy kawałek od razu, bez zapisu znacznika', async () => {
+  it('K1: zwykła odpowiedź: tekst od razu po końcu kroku modelu, bez zapisu znacznika', async () => {
     const { env, stan } = zPodgladem();
     const token = await start(env);
     stan.brama = new Promise<void>(() => undefined);
     stan.wywolanModelu = 0;
-    let sterownik!: ReadableStreamDefaultController<Uint8Array>;
+    const model = otwartaOdpowiedz(kawalek('Pół'));
+    modelRaz(model.odp);
+    const gosc = await otworz(env, token, PO);
+    const czytanie = gosc.doczytajDo('Pół');
+    await model.przeczytany;
+    // Model jeszcze nie skończył: tekst czeka na koniec kroku.
+    expect(gosc.odebrane()).toBe('');
+    // Zwykły koniec kroku (bez niego strumień jest zerwany).
+    model.zakoncz(ramka({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + KONIEC_DANYCH);
+    await czytanie;
+    expect(stan.zapisyPoModelu).toEqual([]);
+    // Zapis po modelu nadal wstrzymany (brama), a tura kończy się u gościa.
+    await gosc.doczytajDo('event: koniec');
+    // Czekanie na zapis skończyłoby się limitem licznika i wpisem w logu.
+    expect(logi.join()).not.toContain('znacznik pary');
+    await gosc.czytnik.cancel();
+  });
+
+  it('MIX-4403: tekst, narzędzie, tekst: gość dostaje tylko drugi tekst', async () => {
+    const { env } = srodowisko();
+    const token = await start(env);
+    const wywolanie = {
+      index: 0,
+      id: 'c1',
+      function: { name: 'szukaj_w_ofercie', arguments: JSON.stringify({ zapytanie: 'kontakt' }) },
+    };
     modelRaz(
       () =>
         new Response(
-          new ReadableStream<Uint8Array>({
-            start(c) {
-              sterownik = c;
-              c.enqueue(
-                new TextEncoder().encode(ramka({ choices: [{ delta: { content: 'Pół' } }] })),
-              );
-            },
-          }),
+          kawalek('Sprawdzę w ofercie.') +
+            ramka({
+              choices: [{ delta: { tool_calls: [wywolanie] }, finish_reason: 'tool_calls' }],
+            }) +
+            ramka({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 1 } }) +
+            KONIEC_DANYCH,
         ),
     );
-    const gosc = await otworz(env, token, PO);
-    // Model jeszcze nie skończył.
-    await gosc.doczytajDo('Pół');
-    expect(stan.zapisyPoModelu).toEqual([]);
-    sterownik.close();
-    await gosc.rozlacz();
+    const r = await wywolaj(env, 'czat', wiadomosc(PO), { token });
+    expect(siec.cialaAzure).toHaveLength(2);
+    expect(siec.cialaAzure[1]).toContain('"role":"tool"');
+    expect(trescOdpowiedzi(r.tekst)).toBe('Dzień dobry');
+    expect(r.tekst).not.toContain('Sprawdzę');
+    expect(zdarzenia(r.tekst).at(-1)!.nazwa).toBe('koniec');
   });
 
   it.each(ODMOWY)('K2: %s: z historii wypada też niedokończona odpowiedź', async (_n, odp) => {
@@ -2963,6 +3011,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
      * wychodzi (albo dostaje sam początek odpowiedzi).
      */
     function dostawca(odmowaDostawcy: () => Response, poczatek: string) {
+      const model = otwartaOdpowiedz(poczatek === '' ? '' : kawalek(poczatek));
       const dalej = globalThis.fetch;
       let pierwsze = true;
       vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
@@ -2970,27 +3019,18 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
         if (!String(url).startsWith(AZURE) || !String(init?.body).includes(PORZUCONA)) return r;
         if (!pierwsze) return odmowaDostawcy();
         pierwsze = false;
-        return new Response(
-          new ReadableStream<Uint8Array>({
-            start(c) {
-              if (poczatek !== '') {
-                c.enqueue(
-                  new TextEncoder().encode(ramka({ choices: [{ delta: { content: poczatek } }] })),
-                );
-              }
-              init!.signal!.addEventListener('abort', () => c.error(new Error('przerwano')));
-            },
-          }),
-        );
+        return model.odp(init);
       });
+      return poczatek === '' ? undefined : model.przeczytany;
     }
 
-    async function porzuc(env: SrodowiskoAsystenta, token: string, poczatek: string) {
+    /** `przeczytany` z `dostawca`: gość wychodzi w połowie, po pierwszym kawałku od modelu. */
+    async function porzuc(env: SrodowiskoAsystenta, token: string, przeczytany?: Promise<void>) {
       const przed = siec.cialaAzure.length;
       const gosc = await otworz(env, token, PORZUCONA);
-      const czytanie = gosc.doczytajDo(poczatek || 'nigdy').catch(() => undefined);
+      const czytanie = gosc.doczytajDo('nigdy').catch(() => undefined);
       await vi.waitFor(() => expect(siec.cialaAzure).toHaveLength(przed + 1));
-      if (poczatek !== '') await czytanie;
+      await przeczytany;
       await gosc.rozlacz();
       await czytanie;
     }
@@ -3003,9 +3043,9 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
     ])('K2: gość wychodzi przed odmową (%s): jedna nieudana tura', async (_n, k, p) => {
       const { env } = srodowisko();
       const token = await start(env);
-      dostawca(() => odmowa400(k), p);
+      const przeczytany = dostawca(() => odmowa400(k), p);
       await wywolaj(env, 'czat', wiadomosc('PRZYJETA'), { token });
-      await porzuc(env, token, p);
+      await porzuc(env, token, przeczytany);
       const nieudane: number[] = [];
       for (let i = 1; i <= 4; i++) {
         const r = await wywolaj(env, 'czat', wiadomosc(`ZWYKLA-${i}`), { token });
@@ -3062,14 +3102,16 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
       });
 
     it.each([
-      ['do końca', () => new Response(uciety(CYTAT) + KONIEC_DANYCH)],
-      ['i zerwana', () => zerwana(uciety(CYTAT))],
-    ])('K4: ucięta za przemoc %s nie wraca, wiadomość zostaje', async (_n, odp) => {
+      ['do końca', () => new Response(uciety(CYTAT) + KONIEC_DANYCH), CYTAT, 'koniec'],
+      // Zerwana przed końcem kroku modelu: z tekstu nic nie dochodzi do gościa.
+      ['i zerwana', () => zerwana(uciety(CYTAT)), '', 'blad'],
+    ])('K4: ucięta za przemoc %s nie wraca, wiadomość zostaje', async (_n, odp, widzi, koniec) => {
       const { env } = srodowisko();
       const token = await start(env);
       modelRaz(odp);
       const r = await wywolaj(env, 'czat', wiadomosc('PRZEMOC'), { token });
-      expect(trescOdpowiedzi(r.tekst)).toContain('Piszesz');
+      expect(trescOdpowiedzi(r.tekst)).toBe(widzi);
+      expect(zdarzenia(r.tekst).at(-1)!.nazwa).toBe(koniec);
       await wywolaj(env, 'czat', wiadomosc(PO), { token });
       expect(siec.cialaAzure.at(-1)).not.toContain('Piszesz');
       expect(odUzytkownika()).toEqual(['PRZEMOC', PO]);
@@ -3183,29 +3225,16 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
     });
 
     describe('MIX-4161: po odmowie dostawcy', () => {
-      /** Odpowiedź, która wisi do rozłączenia gościa (po `poczatek`, gdy niepusty). */
-      const wiszaca = (poczatek: string) => (init?: RequestInit) =>
-        new Response(
-          new ReadableStream<Uint8Array>({
-            start(c) {
-              if (poczatek !== '') {
-                c.enqueue(
-                  new TextEncoder().encode(ramka({ choices: [{ delta: { content: poczatek } }] })),
-                );
-              }
-              init!.signal!.addEventListener('abort', () => c.error(new Error('przerwano')));
-            },
-          }),
-        );
-
       /** Gość wysyła `tresc` i wychodzi, zanim odpowiedź się skończy. */
       async function zostaw(env: SrodowiskoAsystenta, token: string, tresc: string, poczatek = '') {
         const przed = siec.cialaAzure.length;
-        modelRaz(wiszaca(poczatek));
+        // Odpowiedź wisi do rozłączenia gościa (po `poczatek`, gdy niepusty).
+        const model = otwartaOdpowiedz(poczatek === '' ? '' : kawalek(poczatek));
+        modelRaz(model.odp);
         const gosc = await otworz(env, token, tresc);
-        const czytanie = gosc.doczytajDo(poczatek || 'nigdy').catch(() => undefined);
+        const czytanie = gosc.doczytajDo('nigdy').catch(() => undefined);
         await vi.waitFor(() => expect(siec.cialaAzure).toHaveLength(przed + 1));
-        if (poczatek !== '') await czytanie;
+        if (poczatek !== '') await model.przeczytany;
         await gosc.rozlacz();
         await czytanie;
       }
@@ -3445,8 +3474,8 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
           };
           odTeraz(TRUDNA, pocieta);
           const r = await turaZ(env, token, TRUDNA, pocieta);
-          // Podgląd niczego nie zjada: gość dostaje to samo co bez niego.
-          expect(trescOdpowiedzi(r.tekst)).toBe('Początek');
+          // Zerwana przed końcem kroku modelu: gość dostaje sam błąd, bez tekstu.
+          expect(trescOdpowiedzi(r.tekst)).toBe('');
           expect(zdarzenia(r.tekst).at(-1)!.nazwa).toBe('blad');
           expect(await cztery(env, token)).toEqual([1]);
         });
@@ -3454,22 +3483,16 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
         it('K1: ucięta, połączenie jeszcze otwarte, gość wychodzi: jak ucięta do końca', async () => {
           const { env, token } = await rozmowa();
           await zostaw(env, token, PORZUCONA);
-          modelRaz(
-            (init) =>
-              new Response(
-                new ReadableStream<Uint8Array>({
-                  start(c) {
-                    c.enqueue(new TextEncoder().encode(ramkiUciecia()));
-                    init!.signal!.addEventListener('abort', () => c.error(new Error('przerwano')));
-                  },
-                }),
-              ),
-          );
+          const model = otwartaOdpowiedz(ramkiUciecia());
+          modelRaz(model.odp);
           const gosc = await otworz(env, token, TRUDNA);
-          await gosc.doczytajDo('Początek');
+          const czytanie = gosc.doczytajDo('nigdy').catch(() => undefined);
+          await model.przeczytany;
           // Gość wychodzi, gdy serwer czeka już na dalszy ciąg od modelu.
           await new Promise((r) => setTimeout(r, 20));
           await gosc.rozlacz();
+          await czytanie;
+          expect(gosc.odebrane()).toBe('');
           await new Promise((r) => setTimeout(r, 20));
           await Promise.all(gosc.prace);
           await wywolaj(env, 'czat', wiadomosc(PO), { token });
