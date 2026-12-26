@@ -53,6 +53,7 @@ import USTAWIENIA, { ODPOWIEDZI_KRYZYS, REGULA_KRYZYSU } from './ustawienia';
 import { MAKS_TOKENOW_OCENY, ocenKryzys, odpowiedzOceny } from './ocenaKryzysu';
 import { MAKS_KART_OFERTY, stronyPytania, wiedzaOferty, zInfoOKartach } from './szukaj';
 import { DOKUMENTY_WIEDZY } from './wiedza';
+import { bezDopiskow } from './dopiski';
 import { zapiszZgloszenie, type SrodowiskoZgloszenia } from './zapiszZgloszenie';
 
 export interface SrodowiskoAsystenta extends SrodowiskoZgloszenia {
@@ -145,6 +146,48 @@ export async function* zKartamiOferty(
   }
 }
 
+/**
+ * MIX-4471: tekst czeka do pierwszego innego zdarzenia albo końca i wychodzi bez dopisków z końca.
+ * Bez dopisku idą te same delty. Bez zmian zostaje też tekst urwany (błąd źródła, filtr treści) i tekst
+ * ze znacznikiem kontrolnym, bo o nim decyduje strażnik wyjścia, który jest dalej. Po przerwaniu przez
+ * gościa tekst już nie wychodzi.
+ */
+export async function* zBezDopiskow(
+  zrodlo: AsyncIterable<ZdarzenieModelu>,
+  pytanie: string,
+  signal?: AbortSignal,
+  znacznik?: string,
+): AsyncGenerator<ZdarzenieModelu> {
+  let delty: string[] = [];
+  function* oddaj(caly: boolean): Generator<ZdarzenieModelu> {
+    const zebrane = delty;
+    delty = [];
+    const tekst = zebrane.join('');
+    const czysc = caly && !(znacznik && tekst.includes(znacznik));
+    let zostalo = czysc ? bezDopiskow(tekst, pytanie).length : tekst.length;
+    const przyciety = zostalo < tekst.length;
+    for (const delta of zebrane) {
+      if (signal?.aborted || (przyciety && zostalo <= 0)) return;
+      yield { type: 'tekst', delta: przyciety ? delta.slice(0, zostalo) : delta };
+      zostalo -= delta.length;
+    }
+  }
+  try {
+    for await (const z of zrodlo) {
+      if (z.type === 'tekst') {
+        delty.push(z.delta);
+        continue;
+      }
+      yield* oddaj(!(z.type === 'koniec' && z.powod === 'content_filter'));
+      yield z;
+    }
+    yield* oddaj(true);
+  } catch (e) {
+    yield* oddaj(false);
+    throw e;
+  }
+}
+
 export const FABRYKI: Fabryki = {
   szukaj_w_ofercie: (_env, strona = STRONA_PRODUKCYJNA) => {
     const { definicja } = utworzNarzedzieSzukaj(wiedzaOferty);
@@ -162,7 +205,11 @@ export const FABRYKI: Fabryki = {
           strona.adres,
         );
         return {
-          dlaModelu: zInfoOKartach(dlaModelu, karty.length),
+          dlaModelu: zInfoOKartach(
+            dlaModelu,
+            karty.length,
+            karty.map((k) => k.tytul),
+          ),
           karty,
           naglowek: NAGLOWEK_OFERTY,
         };
@@ -670,17 +717,19 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     // MIX-4161: z.tura liczy w D1 każdą turę przyjętą przez limity; mniej wiadomości gościa w historii
     // z KV to tura, której treści i znacznika nie widać, więc reguła zostaje.
     const historiaPelna = z.tura === z.messages.filter((m) => m.role === 'user').length;
+    const zPetli = petla.strumien({
+      // Regułę zdejmuje tylko jawne „NIE” teraz i przy każdej wcześniejszej wiadomości, w rozmowie
+      // bez komunikatu pomocy i z pełną historią; przy błędzie i innej odpowiedzi prompt bez zmian.
+      messages:
+        werdykt === 'nie' && wczesniejszeNie && historiaPelna && !byloWsparcie(z.messages)
+          ? bezRegulyKryzysu(messages)
+          : messages,
+      signal: z.signal,
+    });
+    const { znacznikKontrolny } = u.straze as { znacznikKontrolny?: string };
     const odpowiedz = straze.strazWyjscia(
       zOznaczeniemOdrzuconej(
-        petla.strumien({
-          // Regułę zdejmuje tylko jawne „NIE” teraz i przy każdej wcześniejszej wiadomości, w rozmowie
-          // bez komunikatu pomocy i z pełną historią; przy błędzie i innej odpowiedzi prompt bez zmian.
-          messages:
-            werdykt === 'nie' && wczesniejszeNie && historiaPelna && !byloWsparcie(z.messages)
-              ? bezRegulyKryzysu(messages)
-              : messages,
-          signal: z.signal,
-        }),
+        zBezDopiskow(zPetli, pytanie, z.signal, znacznikKontrolny),
         oznaczOdrzucona,
         oznaczZerwana,
         oznaczInna,

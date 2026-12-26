@@ -232,10 +232,14 @@ export function stronyPytania(tekst: string): string[] {
 }
 
 /**
- * Dopisuje do wyniku narzędzia, ile kart gość już widzi, żeby model nie proponował ich pokazania
- * (MIX-3967). Wynik inny niż obiekt JSON albo brak kart: bez zmian.
+ * Dopisuje do wyniku narzędzia, ile kart gość już widzi (MIX-3967) i jakie to strony (MIX-4471), żeby
+ * model nie proponował ich pokazania. Wynik inny niż obiekt JSON albo brak kart: bez zmian.
  */
-export function zInfoOKartach<T>(dlaModelu: T, liczbaKart: number): T {
+export function zInfoOKartach<T>(
+  dlaModelu: T,
+  liczbaKart: number,
+  tytuly: readonly string[] = [],
+): T {
   if (liczbaKart < 1) return dlaModelu;
   let dane: unknown = dlaModelu;
   if (typeof dlaModelu === 'string') {
@@ -246,7 +250,11 @@ export function zInfoOKartach<T>(dlaModelu: T, liczbaKart: number): T {
     }
   }
   if (typeof dane !== 'object' || dane === null || Array.isArray(dane)) return dlaModelu;
-  const zKartami = { gosc_widzi_karty: liczbaKart, ...dane };
+  const zKartami = {
+    gosc_widzi_karty: liczbaKart,
+    ...(tytuly.length > 0 ? { karty_na_ekranie: tytuly } : {}),
+    ...dane,
+  };
   return (typeof dlaModelu === 'string' ? JSON.stringify(zKartami) : zKartami) as T;
 }
 

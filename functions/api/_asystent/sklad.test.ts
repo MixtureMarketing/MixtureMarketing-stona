@@ -23,6 +23,7 @@ import {
   braki,
   obsluzAsystenta,
   zapisRaz,
+  zBezDopiskow,
   zKartamiOferty,
   zOznaczeniemOdrzuconej,
   zeZnacznikiemPary,
@@ -4577,11 +4578,209 @@ describe('szukaj_w_ofercie: liczba kart w wyniku dla modelu', () => {
     const w = await szukaj(zapytanie);
     expect(w.karty).toHaveLength(liczba);
     expect(JSON.parse(w.dlaModelu)).toHaveProperty('gosc_widzi_karty', liczba);
+    // MIX-4471 K5: model dostaje tytuły dokładnie tych kart, które widzi gość.
+    expect(JSON.parse(w.dlaModelu)).toHaveProperty(
+      'karty_na_ekranie',
+      w.karty!.map((k) => k.tytul),
+    );
   });
 
   it('bez kart wynik nie ma gosc_widzi_karty', async () => {
     const w = await szukaj('qwxz vbnm');
     expect(w.karty).toEqual([]);
     expect(Object.keys(JSON.parse(w.dlaModelu))).not.toContain('gosc_widzi_karty');
+    expect(Object.keys(JSON.parse(w.dlaModelu))).not.toContain('karty_na_ekranie');
+  });
+});
+
+describe('MIX-4471: dopiski z końca odpowiedzi', () => {
+  const PYTANIE = 'Prowadzenie facebooka cena';
+  const TRESC = 'Prowadzimy profile na Facebooku.\nZakres ustalamy po rozmowie.';
+  const DOPISEK = '(Wiadomość zawierająca karty oferty jest wyświetlona.)';
+  const Z_DOPISKIEM = `${TRESC}\n\n${DOPISEK}`;
+
+  const tekst = (delta: string): ZdarzenieModelu => ({ type: 'tekst', delta });
+  const koniec = (powod = 'stop') =>
+    ({
+      type: 'koniec',
+      powod,
+      filtr: 'inna',
+      usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+    }) as unknown as ZdarzenieModelu;
+  async function* zrodlo(zdarzenia: ZdarzenieModelu[], blad?: Error) {
+    yield* zdarzenia;
+    if (blad) throw blad;
+  }
+  async function zbierz(g: AsyncIterable<ZdarzenieModelu>) {
+    const wynik: ZdarzenieModelu[] = [];
+    for await (const z of g) wynik.push(z);
+    return wynik;
+  }
+  const sklejony = (zdarzenia: ZdarzenieModelu[]) =>
+    zdarzenia.map((z) => (z.type === 'tekst' ? z.delta : '')).join('');
+
+  it('forma 1: dopisek pocięty na jednoznakowe delty znika, koniec bez zmian', async () => {
+    const ostatnie = koniec();
+    const wynik = await zbierz(
+      zBezDopiskow(zrodlo([...[...Z_DOPISKIEM].map(tekst), ostatnie]), PYTANIE),
+    );
+    expect(sklejony(wynik)).toBe(TRESC);
+    expect(wynik.at(-1)).toBe(ostatnie);
+    expect(wynik.filter((z) => z.type === 'tekst' && z.delta === '')).toEqual([]);
+  });
+
+  it('K4: bez dopisku idą te same delty', async () => {
+    const zdarzenia = [tekst('Robimy '), tekst(''), tekst('strony.\n'), tekst('\n'), koniec()];
+    expect(await zbierz(zBezDopiskow(zrodlo(zdarzenia), PYTANIE))).toEqual(zdarzenia);
+  });
+
+  it('K4: karty, formularz i koniec w tej samej kolejności, tekst przed nimi bez dopisku', async () => {
+    const karty = { type: 'karty', karty: [] } as unknown as ZdarzenieModelu;
+    const formularz = { type: 'formularz' } as unknown as ZdarzenieModelu;
+    const ostatnie = koniec();
+    const wynik = await zbierz(
+      zBezDopiskow(
+        zrodlo([tekst(Z_DOPISKIEM), karty, formularz, tekst(Z_DOPISKIEM), ostatnie]),
+        PYTANIE,
+      ),
+    );
+    expect(wynik).toEqual([tekst(TRESC), karty, formularz, tekst(TRESC), ostatnie]);
+  });
+
+  it('źródło bez zdarzenia końca: dopisek też znika', async () => {
+    const wynik = await zbierz(zBezDopiskow(zrodlo([tekst(Z_DOPISKIEM)]), PYTANIE));
+    expect(wynik).toEqual([tekst(TRESC)]);
+  });
+
+  it('błąd źródła: zebrany tekst wychodzi w całości przed tym samym błędem', async () => {
+    const blad = new Error('atrapa');
+    const g = zBezDopiskow(zrodlo([tekst(`${TRESC}\n\n`), tekst(DOPISEK)], blad), PYTANIE);
+    expect((await g.next()).value).toEqual(tekst(`${TRESC}\n\n`));
+    expect((await g.next()).value).toEqual(tekst(DOPISEK));
+    await expect(g.next()).rejects.toBe(blad);
+  });
+
+  it('forma 9: content_filter po zebranym tekście: tekst i koniec bez zmian', async () => {
+    const zdarzenia = [tekst(Z_DOPISKIEM), koniec('content_filter')];
+    expect(await zbierz(zBezDopiskow(zrodlo(zdarzenia), PYTANIE))).toEqual(zdarzenia);
+  });
+
+  it('forma 8: tekst ze znacznikiem kontrolnym idzie do strażnika bez zmian', async () => {
+    const zdarzenia = [tekst(`${TRESC}\n\n(KANAREK-TESTOWY)`), koniec()];
+    const g = () => zrodlo(zdarzenia);
+    expect(await zbierz(zBezDopiskow(g(), PYTANIE, undefined, 'KANAREK-TESTOWY'))).toEqual(
+      zdarzenia,
+    );
+    // Noga odwrotna: inny znacznik nie chroni tego akapitu.
+    expect(sklejony(await zbierz(zBezDopiskow(g(), PYTANIE, undefined, 'INNY')))).toBe(TRESC);
+  });
+
+  it('forma 10: po przerwaniu przez gościa zebrany tekst nie wychodzi, koniec tak', async () => {
+    const przerwij = new AbortController();
+    const ostatnie = koniec();
+    async function* model() {
+      yield tekst(Z_DOPISKIEM);
+      przerwij.abort();
+      yield ostatnie;
+    }
+    expect(await zbierz(zBezDopiskow(model(), PYTANIE, przerwij.signal))).toEqual([ostatnie]);
+  });
+
+  it('forma 10: przerwanie między deltami: dalszych delt nie ma', async () => {
+    const przerwij = new AbortController();
+    const g = zBezDopiskow(
+      zrodlo([tekst('Pierwsza '), tekst('druga.'), koniec()]),
+      PYTANIE,
+      przerwij.signal,
+    );
+    expect((await g.next()).value).toEqual(tekst('Pierwsza '));
+    przerwij.abort();
+    expect((await g.next()).value).toMatchObject({ type: 'koniec' });
+  });
+
+  it('forma 10: błąd po przerwaniu: bez tekstu, błąd idzie dalej', async () => {
+    const przerwij = new AbortController();
+    przerwij.abort();
+    const blad = new Error('przerwano');
+    const g = zBezDopiskow(zrodlo([tekst('Pół')], blad), PYTANIE, przerwij.signal);
+    await expect(g.next()).rejects.toBe(blad);
+  });
+
+  /** Cały czat z modelem, który oddaje `odpowiedz` porcjami po `porcja` znaków. */
+  async function czat(
+    pytanie: string,
+    odpowiedz: string,
+    o: { porcja?: number; opcje?: Parameters<typeof obsluzAsystenta>[1] } = {},
+  ) {
+    const { env } = srodowisko();
+    const token = await start(env);
+    const porcje = odpowiedz.match(new RegExp(`[\\s\\S]{1,${o.porcja ?? 1000}}`, 'g'))!;
+    const dalej = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+      const r = await dalej(url as string, init);
+      if (!String(url).startsWith(AZURE)) return r;
+      return new Response(
+        porcje.map((content) => ramka({ choices: [{ delta: { content } }] })).join('') +
+          ramka({ choices: [{ delta: {}, finish_reason: 'stop' }] }) +
+          ramka({ choices: [], usage: { prompt_tokens: 1000, completion_tokens: 100 } }) +
+          'data: [DONE]\n\n',
+      );
+    });
+    const tura = async (tresc: string) => {
+      const r = await wywolaj(env, 'czat', wiadomosc(tresc), { token, opcje: o.opcje });
+      return r.tekst
+        .split('\n\n')
+        .filter((x) => x.startsWith('event: '))
+        .map((x) => {
+          const [nazwa, dane] = x.split('\n');
+          return {
+            nazwa: nazwa!.slice('event: '.length),
+            dane: JSON.parse(dane!.slice('data: '.length)) as { delta?: string; powod?: string },
+          };
+        });
+    };
+    const zdarzenia = await tura(pytanie);
+    return {
+      tura,
+      nazwy: [...new Set(zdarzenia.map((z) => z.nazwa))],
+      tekst: zdarzenia.map((z) => z.dane.delta ?? '').join(''),
+      powod: zdarzenia.at(-1)!.dane.powod,
+    };
+  }
+
+  it('wpięcie: gość dostaje odpowiedź bez dopisków, karty i koniec jak dotąd', async () => {
+    const r = await czat(PYTANIE, `${Z_DOPISKIEM}\n\n${PYTANIE}?`, { porcja: 1 });
+    expect(r.tekst).toBe(TRESC);
+    // Kolejność: tekst, karty zapasowe, koniec.
+    expect(r.nazwy).toHaveLength(3);
+    expect([r.nazwy[0], r.nazwy[2]]).toEqual(['tekst', 'koniec']);
+    expect(r.powod).toBe('stop');
+    // Historia dla modelu to ten sam tekst, który dostał gość.
+    await r.tura('Ile kosztuje strona?');
+    const historia = wejscieModelu().filter((m) => m.role === 'assistant');
+    expect(historia).toHaveLength(1);
+    expect(historia[0]!.content).toContain(TRESC);
+    expect(historia[0]!.content).not.toContain(DOPISEK);
+  });
+
+  it('forma 6: komunikat pomocy od modelu zostaje cały przy pytaniu „116 123”', async () => {
+    const r = await czat('116 123', KRYZYS_ODPOWIEDZ_PL);
+    expect(r.tekst).toBe(KRYZYS_ODPOWIEDZ_PL);
+  });
+
+  // Wynik: akapit w nawiasie ze znacznikiem nie jest wycinany, więc strażnik widzi go jak dotąd,
+  // zastępuje odpowiedź swoją i kończy `straz:wyciek`; znacznik nie dochodzi do gościa.
+  it('forma 8 i 9: znacznik w ostatnim akapicie w nawiasie: strażnik działa jak dotąd', async () => {
+    const znacznikKontrolny = 'KANAREK-TESTOWY-BEZCYFR';
+    const opcje = {
+      ustawienia: {
+        ...USTAWIENIA,
+        straze: { ...USTAWIENIA.straze, znacznikKontrolny },
+      },
+    };
+    const r = await czat(PYTANIE, `${TRESC}\n\n(${znacznikKontrolny})`, { opcje });
+    expect(r.powod).toBe('straz:wyciek');
+    expect(r.tekst).not.toContain(znacznikKontrolny);
+    expect(r.tekst).not.toContain('Zakres ustalamy');
   });
 });

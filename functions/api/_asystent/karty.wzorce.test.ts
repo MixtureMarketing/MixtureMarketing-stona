@@ -113,3 +113,34 @@ describe('prompt: karty tylko wtedy, gdy narzędzie coś znalazło', () => {
     );
   });
 });
+
+describe('MIX-4471 K5: tytuły pokazanych kart w wyniku narzędzia', () => {
+  const tytuly = ['Sklepy internetowe', 'Kontakt'];
+
+  it('obiekt i napis JSON dostają `karty_na_ekranie` obok liczby', () => {
+    const oczekiwane = { gosc_widzi_karty: 2, karty_na_ekranie: tytuly, wyniki: [] };
+    expect(zInfoOKartach({ wyniki: [] }, 2, tytuly)).toEqual(oczekiwane);
+    expect(JSON.parse(zInfoOKartach('{"wyniki":[]}', 2, tytuly))).toEqual(oczekiwane);
+  });
+
+  it('brak kart albo wynik inny niż obiekt JSON: bez zmian', () => {
+    const wynik = '{ "wyniki": [] }';
+    expect(zInfoOKartach(wynik, 0, [])).toBe(wynik);
+    for (const inny of ['nie JSON', '[1]', 'null', '"x"']) {
+      expect(zInfoOKartach(inny, 2, tytuly)).toBe(inny);
+    }
+  });
+
+  it('bez tytułów pole nie powstaje', () => {
+    expect(Object.keys(zInfoOKartach({}, 2))).toEqual(['gosc_widzi_karty']);
+  });
+});
+
+describe('MIX-4471 K6: pytanie na końcu odpowiedzi', () => {
+  it('zasada o kartach: pytanie dotyczy projektu gościa, nie pokazania oferty', () => {
+    const linie = USTAWIENIA.prompt.split('\n').filter((l) => l.includes('leżały obok'));
+    expect(linie[0]).toContain(
+      'Pytanie na końcu dotyczy projektu gościa (np. termin, zakres, branża), a nie pokazania oferty, usług lub cen.',
+    );
+  });
+});
