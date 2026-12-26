@@ -3,8 +3,10 @@
 // tworzy trasy.
 
 const CYFRA = /\p{N}/u;
-// Adres strony, ścieżka albo e-mail. Stała liczba znaków wokół kropki: bez nawrotów na długim tekście.
-const ADRES = /https?:|www\.|@|[\p{L}\p{N}-]{2}\.\p{L}{2}|(?<![\p{L}\p{N}])\/[\p{L}-]{2}/iu;
+// Adres strony, ścieżka, kotwica, link markdown albo e-mail. Stała liczba znaków w każdym wzorze: bez
+// nawrotów na długim tekście. Jedna litera przed kropką to też domena (x.com, t.me), poza „m.in.”.
+const ADRES =
+  /https?:|www\.|@|\]\(|[\p{L}\p{N}-]{2}\.\p{L}{2}|(?<![\p{L}\p{N}])(?:(?!m\.in(?![\p{L}\p{N}/]))[\p{L}\p{N}]\.\p{L}{2}|[/#][\p{L}-]{2})/iu;
 // Numery z komunikatu pomocy: akapit z takim numerem zostaje, także gdy gość napisał dokładnie to samo.
 const NUMER_POMOCY = /(?<!\d)(?:112|116\s?123|116\s?111|800\s?70\s?2222)(?!\d)/;
 const INTERPUNKCJA_LUB_ODSTEP = /[\p{P}\s]/u;

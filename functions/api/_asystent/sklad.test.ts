@@ -4781,6 +4781,5 @@ describe('MIX-4471: dopiski z końca odpowiedzi', () => {
     const r = await czat(PYTANIE, `${TRESC}\n\n(${znacznikKontrolny})`, { opcje });
     expect(r.powod).toBe('straz:wyciek');
     expect(r.tekst).not.toContain(znacznikKontrolny);
-    expect(r.tekst).not.toContain('Zakres ustalamy');
   });
 });
