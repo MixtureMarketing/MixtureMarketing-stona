@@ -96,6 +96,7 @@ export type Fabryki = Partial<
     (
       env: SrodowiskoAsystenta,
       strona?: Strona,
+      wiadomosci?: readonly Wiadomosc[],
     ) => Narzedzie<unknown, unknown> | Promise<Narzedzie<unknown, unknown>>
   >
 >;
@@ -218,7 +219,7 @@ export const FABRYKI: Fabryki = {
   },
   pokaz_realizacje: (_env, strona = STRONA_PRODUKCYJNA) => narzedzieRealizacji(strona),
   pokaz_artykuly: (_env, strona = STRONA_PRODUKCYJNA) => narzedzieArtykulow(strona),
-  policz_widelki: (env) => utworzPoliczWidelki({ db: env.DB }),
+  policz_widelki: (env, _strona, wiadomosci) => utworzPoliczWidelki({ db: env.DB, wiadomosci }),
   pokaz_formularz: () => narzedzieFormularza(),
 };
 
@@ -666,7 +667,9 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
       );
     }
     const rejestr = utworzRejestr(
-      await Promise.all(narzedzia.filter((n) => fabryki[n]).map((n) => fabryki[n]!(env, strona))),
+      await Promise.all(
+        narzedzia.filter((n) => fabryki[n]).map((n) => fabryki[n]!(env, strona, messages)),
+      ),
     );
     const wolane = new Set<string>();
     const petla = modelZNarzedziami({

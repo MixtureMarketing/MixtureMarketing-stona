@@ -112,18 +112,27 @@ function makeDB(opts: { awaria?: () => boolean; dane?: (sql: string) => unknown[
 
 const kontekst = { dane: undefined, signal: new AbortController().signal };
 
+// MIX-4479: odpowiedź liczy się tylko z cytatem z wiadomości gościa, więc testy sprzed tej zmiany
+// dostają jedną wiadomość i cytat z niej przy każdym pytaniu (z cyfrą, dla pytań liczbowych).
+const CYTAT = 'mam 3 takie';
+const WIADOMOSCI = [{ role: 'user', content: CYTAT }];
+const zCytatami = (arg: object) => ({
+  ...arg,
+  cytaty: Object.fromEntries(DEFS.map((d) => [d.code, CYTAT])),
+});
+
 async function narzedzie(db = makeDB().db) {
-  return utworzPoliczWidelki({ db });
+  return utworzPoliczWidelki({ db, wiadomosci: WIADOMOSCI });
 }
-async function powiedz(arg: unknown, db?: D1Database) {
+async function powiedz(arg: object, db?: D1Database) {
   const n = await narzedzie(db);
-  return (await n.wykonaj(n.waliduj(arg), kontekst)).dlaModelu;
+  return (await n.wykonaj(n.waliduj(zCytatami(arg)), kontekst)).dlaModelu;
 }
 
 /** Ta sama atrapa przez endpoint public-quote. */
-async function zEndpointu(answers: unknown) {
+async function zEndpointu(answers: unknown, db = makeDB().db) {
   const env = {
-    DB: makeDB().db,
+    DB: db,
     CACHE: { get: async () => null, put: async () => undefined },
     TURNSTILE_SECRET: 'sekret',
   };
@@ -217,6 +226,7 @@ describe('K2: parametry z aktywnych pytań publicznych i odmowy', () => {
       'custom_logic',
       'features',
       'note',
+      'cytaty',
     ]);
     expect(p.properties.project_goal).toMatchObject({ type: 'string', enum: ['x', 'sklep'] });
     expect(p.properties.project_goal.description).toContain('sklep = Etykieta sklep');
@@ -325,7 +335,7 @@ describe('K4: tylko odczyt biblioteki', () => {
 });
 
 describe('MIX-4145: biblioteka cen czytana raz na żądanie', () => {
-  const WIECEJ = { project_goal: 'x', custom_logic: true };
+  const WIECEJ = zCytatami({ project_goal: 'x', custom_logic: true });
   const powiedzNa = async (
     n: Awaited<ReturnType<typeof narzedzie>>,
     arg: Record<string, unknown>,
@@ -340,7 +350,7 @@ describe('MIX-4145: biblioteka cen czytana raz na żądanie', () => {
     expect(sqle.length - przed).toBe(12);
     expect(razem).toEqual([
       await powiedz({ project_goal: 'x' }),
-      await powiedz(WIECEJ),
+      await powiedz({ project_goal: 'x', custom_logic: true }),
       await powiedz({ project_goal: 'x' }),
     ]);
   });
@@ -367,5 +377,311 @@ describe('MIX-4145: biblioteka cen czytana raz na żądanie', () => {
     expect(await powiedzNa(n, { project_goal: 'x' })).toBe(BRAK_CENY);
     expect(await powiedzNa(n, { project_goal: 'x' })).toBe(BRAK_CENY);
     expect(proby).toBe(1);
+  });
+});
+
+describe('MIX-4479: liczone tylko odpowiedzi poparte słowami gościa', () => {
+  type Wiadomosci = Parameters<typeof utworzPoliczWidelki>[0]['wiadomosci'];
+  const P = 'Brak widełek, nie da się jeszcze policzyć ceny orientacyjnie.';
+  const pominiete = (...kody: string[]) =>
+    ` Pominięte, bo gość tego nie podał: ${kody.join(', ')}.`;
+  const gosc = (...tresci: string[]) => tresci.map((content) => ({ role: 'user', content }));
+
+  /** Cel `sklep` ma w tej bibliotece własną cenę, więc wynik „sam cel” to widełki, nie odmowa. */
+  const zeSklepem = () =>
+    makeDB({
+      dane: (sql) =>
+        sql.includes('FROM est_rules')
+          ? [...FIX.rules, regula(5, { q: 'project_goal', op: 'eq', val: 'sklep' }, poziom(1))]
+          : route(sql),
+    }).db;
+
+  /** Bez dokładania cytatów i wiadomości: dokładnie to, co dostaje narzędzie. */
+  async function surowo(arg: object, wiadomosci?: Wiadomosci, db = zeSklepem()) {
+    const n = await utworzPoliczWidelki({ db, wiadomosci });
+    return (await n.wykonaj(n.waliduj(arg), kontekst)).dlaModelu;
+  }
+
+  async function cena(answers: object) {
+    const http = await zEndpointu(answers, zeSklepem());
+    expect(http.status).toBe(200);
+    const { min, max } = http.body.priceRange!;
+    expect(max).toBeGreaterThan(0);
+    return `Widełki orientacyjnie: od ${min} do ${max} zł (PLN). To nie jest oferta; dokładną wycenę przygotowuje zespół.`;
+  }
+
+  const SKLEP = { project_goal: 'sklep' };
+  const LOGIKA = { project_goal: 'sklep', custom_logic: true };
+  const zLogika = (cytat: unknown) => ({ ...LOGIKA, cytaty: { custom_logic: cytat } });
+
+  /** Czy cytat przy `custom_logic` przeszedł; wynik to zawsze pełna cena z odpowiedzią albo bez. */
+  async function przeszedl(cytat: unknown, wiadomosci: Wiadomosci) {
+    const t = await surowo(zLogika(cytat), wiadomosci);
+    const tak = await cena(LOGIKA);
+    if (t === tak) return true;
+    expect(t).toBe((await cena(SKLEP)) + pominiete('custom_logic'));
+    return false;
+  }
+
+  it('odpowiedź zmienia cenę (inaczej testy niżej nic nie mierzą)', async () => {
+    expect(await cena(LOGIKA)).not.toBe(await cena(SKLEP));
+  });
+
+  it('K1: parametr `cytaty` jest w schemacie i nie trafia do walidacji wyceny', async () => {
+    const n = await utworzPoliczWidelki({ db: makeDB().db });
+    const { properties } = n.definicja.parameters as { properties: Record<string, unknown> };
+    expect(properties.cytaty).toMatchObject({
+      type: 'object',
+      additionalProperties: { type: 'string' },
+    });
+    expect(n.definicja.description).toContain('cytaty');
+    expect(await surowo({ ...SKLEP, cytaty: { custom_logic: 'x' } })).toBe(await cena(SKLEP));
+  });
+
+  it.each([
+    ['dosłownie', 'własna logika', 'Potrzebna własna logika rabatów'],
+    ['inna wielkość liter', 'Własna LOGIKA', 'potrzebna WŁASNA logika'],
+    ['inna liczba odstępów', ' własna   logika ', 'potrzebna własna \n\t logika'],
+    ['przed przecinkiem', 'logika', 'logika, rabaty'],
+    ['w nawiasie', 'logika', '(logika)'],
+    ['drugie wystąpienie jest całym słowem', 'b2', 'sklep b2b, a potem b2'],
+    ['wystąpienia zachodzące na siebie', 'a a', 'xa a a'],
+    ['cytat od znaku interpunkcji', '+ logika', 'sklep+ logika'],
+  ])('K2: cytat przyjęty: %s', async (_n, cytat, tresc) => {
+    expect(await przeszedl(cytat, gosc(tresc))).toBe(true);
+  });
+
+  it('K2: cytat z wcześniejszej wiadomości gościa też się liczy', async () => {
+    expect(await przeszedl('własna logika', gosc('własna logika', 'ile to kosztuje?'))).toBe(true);
+  });
+
+  it.each([
+    ['nie padł', 'własna logika', ['Ile kosztuje sklep internetowy?']],
+    ['złożony z dwóch wiadomości', 'własna logika', ['własna', 'logika']],
+    ['bez polskiej litery', 'wlasna logika', ['własna logika']],
+    ['dłuższy niż wiadomość', 'własna logika rabatów', ['własna logika']],
+  ])('K2: cytat odrzucony: %s', async (_n, cytat, tresci) => {
+    expect(await przeszedl(cytat, gosc(...tresci))).toBe(false);
+  });
+
+  it('K2: bez cytatu wypada tylko ta odpowiedź, reszta liczy się dalej', async () => {
+    const arg = {
+      ...LOGIKA,
+      features: ['konta'],
+      cytaty: { custom_logic: 'własna logika' },
+    };
+    expect(await surowo(arg, gosc('własna logika'))).toBe(
+      (await cena(LOGIKA)) + pominiete('features'),
+    );
+  });
+
+  it.each([
+    ['3 języki', true],
+    ['trzy języki', true],
+    ['w trzech językach', true],
+    ['obu językach', true],
+    ['three languages', true],
+    ['po polsku i angielsku', false],
+    ['ten sklep w językach', false],
+    ['kilka języków', false],
+    ['języki stopniowo', false],
+  ])('K3: languages z cytatem „%s”: liczone = %s', async (cytat, liczone) => {
+    const arg = { ...SKLEP, languages: 3, cytaty: { languages: cytat } };
+    const t = await surowo(arg, gosc(`Sklep: ${cytat}.`));
+    expect(t).toContain('Widełki orientacyjnie');
+    expect(t.endsWith(pominiete('languages'))).toBe(!liczone);
+  });
+
+  it.each([
+    ['150 podstron', true],
+    ['sto pięćdziesiąt podstron', true],
+    ['dużo podstron', false],
+  ])('K3: views_count z cytatem „%s”: liczone = %s', async (cytat, liczone) => {
+    const z = { ...SKLEP, views_count: 150 };
+    expect(await cena(z)).not.toBe(await cena(SKLEP));
+    expect(await surowo({ ...z, cytaty: { views_count: cytat } }, gosc(cytat))).toBe(
+      liczone ? await cena(z) : (await cena(SKLEP)) + pominiete('views_count'),
+    );
+  });
+
+  it('K4: dopisek ma same kody pytań, w kolejności z bazy', async () => {
+    const t = await surowo(
+      {
+        note: 'ZMYSLONA-UWAGA',
+        features: ['konta'],
+        ...LOGIKA,
+        cytaty: { note: 'ZMYSLONY-CYTAT', features: 'INNY-ZMYSLONY' },
+      },
+      gosc('Ile kosztuje sklep internetowy?'),
+    );
+    expect(t).toBe((await cena(SKLEP)) + pominiete('custom_logic', 'features', 'note'));
+    expect(t).not.toMatch(/ZMYSLON|konta/);
+  });
+
+  it('K4: `null` to brak odpowiedzi, nie odpowiedź pominięta', async () => {
+    expect(await surowo({ ...SKLEP, custom_logic: null }, gosc('x'))).toBe(await cena(SKLEP));
+  });
+
+  const PYTANIE = 'Ile kosztuje sklep internetowy?';
+  const ZGADYWANE: object[] = [
+    { custom_logic: true },
+    { custom_logic: false },
+    { views_count: 20 },
+    { views_count: 50 },
+    { views_count: 150 },
+    { views_count: 500 },
+    { views_count: 999 },
+    { views_count: '50' },
+    { languages: 1 },
+    { languages: 3 },
+    { languages: 0 },
+    { features: ['konta'] },
+    { features: ['blog', 'konta'] },
+    { features: [] },
+    { features: ['obca'] },
+    { note: 'dane wrażliwe' },
+    { custom_logic: true, views_count: 150 },
+    { custom_logic: true, features: ['konta'] },
+    { views_count: 150, languages: 2, features: ['konta'] },
+    { custom_logic: true, views_count: 500, languages: 20, features: ['konta'], note: 'x' },
+    { custom_logic: true, cytaty: { custom_logic: 'logują się klienci' } },
+    { views_count: 150, cytaty: { views_count: '150 podstron' } },
+    { views_count: 150, cytaty: { views_count: 'sklep internetowy' } },
+    { features: ['konta'], cytaty: { custom_logic: PYTANIE } },
+  ];
+
+  it('K5: pytanie bez szczegółów daje zawsze wynik samego celu', async () => {
+    expect(ZGADYWANE.length).toBeGreaterThanOrEqual(20);
+    const sam = await surowo(SKLEP, gosc(PYTANIE));
+    expect(sam).toBe(await cena(SKLEP));
+    for (const zgadywane of ZGADYWANE) {
+      const t = await surowo({ ...SKLEP, ...zgadywane }, gosc(PYTANIE));
+      expect(t.startsWith(`${sam} Pominięte, bo gość tego nie podał: `)).toBe(true);
+    }
+  });
+
+  it.each([
+    [50, 3],
+    [150, 3],
+  ])('K6: „sklep, %i podstron, %i języki” liczy się jak dotąd', async (views, languages) => {
+    const answers = { ...SKLEP, views_count: views, languages };
+    const cytaty = { views_count: `${views} podstron`, languages: `${languages} języki` };
+    const t = await surowo(
+      { ...answers, cytaty },
+      gosc(`sklep, ${views} podstron, ${languages} języki`),
+    );
+    expect(t).toBe(await cena(answers));
+  });
+
+  it.each(['assistant', 'tool', 'system'])('K7: rola %s nie jest źródłem cytatów', async (role) => {
+    const wiadomosci = [{ role, content: 'własna logika' }, ...gosc(PYTANIE)];
+    expect(await przeszedl('własna logika', wiadomosci)).toBe(false);
+  });
+
+  it('K7: bez listy wiadomości wypadają wszystkie odpowiedzi poza celem', async () => {
+    const arg = { ...zLogika('własna logika'), languages: 3 };
+    expect(await surowo(arg)).toBe((await cena(SKLEP)) + pominiete('languages', 'custom_logic'));
+    expect(await przeszedl('własna logika', [{ role: 'user', content: null }])).toBe(false);
+  });
+
+  it.each(['', '   \n ', '?!...', '-'])('atak 1: cytat bez litery i cyfry %j', async (cytat) => {
+    expect(await przeszedl(cytat, gosc(`tak ${cytat} nie ?!... - `))).toBe(false);
+  });
+
+  it('atak 2: cytat z odpowiedzi asystenta', async () => {
+    const wiadomosci = [
+      ...gosc(PYTANIE),
+      { role: 'assistant', content: 'Czy potrzebna jest własna logika?' },
+      ...gosc('nie wiem'),
+    ];
+    expect(await przeszedl('własna logika', wiadomosci)).toBe(false);
+  });
+
+  it.each([
+    ['b2', 'sklep b2b'],
+    ['2b', 'sklep b2b'],
+    ['logik', 'własną logikę'],
+    ['ogika', 'logika'],
+    ['konta', 'kontakt'],
+    ['5', 'mam 50 pozycji'],
+    ['a', 'ą'],
+    ['ab', '\u{1D400}ab'],
+    ['ab', 'ab\u{1D400}'],
+  ])('atak 3: „%s” to tylko kawałek słowa w „%s”', async (cytat, tresc) => {
+    expect(await przeszedl(cytat, gosc(tresc))).toBe(false);
+  });
+
+  it.each([
+    ['tablica', ['własna logika']],
+    ['napis', 'własna logika'],
+    ['null', null],
+    ['liczba', 7],
+    ['brak', undefined],
+    ['wartość liczbowa', { custom_logic: 1 }],
+    ['wartość null', { custom_logic: null }],
+    ['wartość tablica', { custom_logic: ['własna logika'] }],
+    ['wartość obiekt', { custom_logic: { toString: 'własna logika' } }],
+  ])('atak 4: cytaty jako %s: bez wyjątku, odpowiedź pominięta', async (_n, cytaty) => {
+    const oczekiwane = (await cena(SKLEP)) + pominiete('custom_logic');
+    logi.length = 0; // endpoint wzorcowy loguje swoje; liczą się tylko logi narzędzia
+    expect(await surowo({ ...LOGIKA, cytaty }, gosc('własna logika 1'))).toBe(oczekiwane);
+    expect(logi).toEqual([]);
+  });
+
+  it('atak 5: klucze __proto__ i constructor w cytatach', async () => {
+    const cytaty = JSON.parse(
+      '{"__proto__":{"custom_logic":"własna logika"},"constructor":"własna logika"}',
+    );
+    const t = await surowo({ ...LOGIKA, cytaty }, gosc('własna logika'));
+    expect(t).toBe((await cena(SKLEP)) + pominiete('custom_logic'));
+    expect(({} as Record<string, unknown>).custom_logic).toBeUndefined();
+  });
+
+  it.each(['w.*a', 'w.asna logika', '(własna|cudza)', '[a-z]+', '\\w+'])(
+    'atak 6: znaki wyrażeń regularnych %s to zwykły tekst',
+    async (cytat) => {
+      expect(await przeszedl(cytat, gosc('własna logika'))).toBe(false);
+      expect(await przeszedl(cytat, gosc(`piszę: ${cytat} i tyle`))).toBe(true);
+    },
+  );
+
+  it.each([
+    ['powtarzane słowo', 'a '.repeat(100_000), 'a '.repeat(50_000) + 'b'],
+    ['powtarzana litera', 'a'.repeat(200_000), 'a'.repeat(100_000)],
+    ['cytat krótszy o znak', 'a'.repeat(200_000), 'a'.repeat(199_999)],
+  ])('atak 7: 200 kB (%s) poniżej 100 ms', async (_n, tresc, cytat) => {
+    const db = zeSklepem();
+    await surowo(SKLEP, [], db);
+    const start = performance.now();
+    const t = await surowo(zLogika(cytat), gosc(tresc), db);
+    expect(performance.now() - start).toBeLessThan(100);
+    expect(t).toContain(pominiete('custom_logic'));
+  });
+
+  it('atak 8: obcy kod w cytatach nie wraca do modelu ani do logu', async () => {
+    const oczekiwane = (await cena(SKLEP)) + pominiete('custom_logic');
+    const cytaty = { '<script>ZLY</script>': 'ZLY', custom_logic: 'ZLY-CYTAT', cytaty: 'ZLY' };
+    logi.length = 0;
+    expect(await surowo({ ...LOGIKA, cytaty }, gosc(PYTANIE))).toBe(oczekiwane);
+    expect(logi).toEqual([]);
+  });
+
+  it.each([
+    ['views_count', '50', '50 podstron'],
+    ['languages', 99, '99 języków'],
+    ['custom_logic', 'tak', 'własna logika'],
+    ['features', ['obca'], 'konta klientów'],
+  ])('atak 9: zła odpowiedź %s z dobrym cytatem = odmowa jak dotąd', async (kod, zla, cytat) => {
+    const arg = { ...SKLEP, [kod]: zla, cytaty: { [kod]: cytat } };
+    expect(await surowo(arg, gosc(cytat))).toBe(`${P} Zapytaj o: ${kod}.`);
+  });
+
+  it('atak 10: brak celu = prośba o cel jak dotąd', async () => {
+    const cytaty = { custom_logic: 'własna logika' };
+    const arg = { custom_logic: true, cytaty };
+    expect(await surowo(arg, gosc('własna logika'))).toBe(`${P} Zapytaj o: project_goal.`);
+    expect(await surowo(arg, gosc(PYTANIE))).toBe(
+      `${P} Zapytaj o: project_goal.` + pominiete('custom_logic'),
+    );
   });
 });

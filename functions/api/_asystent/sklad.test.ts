@@ -2881,7 +2881,9 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
       .prepare("SELECT COUNT(*) AS n FROM est_questions WHERE visibility = 'public'")
       .get() as { n: number };
     expect(publiczne.n).toBeGreaterThan(5);
-    expect(Object.keys(widelki.function.parameters.properties)).toHaveLength(publiczne.n);
+    // Jedno pole ponad pytania: `cytaty` (MIX-4479).
+    expect(widelki.function.parameters.properties).toHaveProperty('cytaty');
+    expect(Object.keys(widelki.function.parameters.properties)).toHaveLength(publiczne.n + 1);
     // Token to co najmniej 1 bajt, więc liczba bajtów zawyża liczbę tokenów.
     expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThanOrEqual(ZAPAS_WEJSCIA_NA_KROK);
   });
@@ -4781,5 +4783,99 @@ describe('MIX-4471: dopiski z końca odpowiedzi', () => {
     const r = await czat(PYTANIE, `${TRESC}\n\n(${znacznikKontrolny})`, { opcje });
     expect(r.powod).toBe('straz:wyciek');
     expect(r.tekst).not.toContain(znacznikKontrolny);
+  });
+});
+
+describe('MIX-4479 K7: cytaty tylko z wiadomości gościa z tej rozmowy', () => {
+  const KONIEC = 'data: [DONE]\n\n';
+  const POMINIETE = 'Pominięte, bo gość tego nie podał: languages.';
+
+  /** Następne wywołanie modelu dostaje `tresc`, kolejne wracają do zwykłej atrapy. */
+  function modelOdpowiada(tresc: string) {
+    const dalej = globalThis.fetch;
+    let uzyte = false;
+    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+      const r = await dalej(url as string, init);
+      if (!String(url).startsWith(AZURE) || uzyte) return r;
+      uzyte = true;
+      return new Response(tresc);
+    });
+  }
+
+  const wycenaZCytatem = () =>
+    ramka({
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              {
+                index: 0,
+                id: 'w0',
+                function: {
+                  name: 'policz_widelki',
+                  arguments: JSON.stringify({
+                    project_goal: 'sklep',
+                    languages: 3,
+                    cytaty: { languages: '3 języki' },
+                  }),
+                },
+              },
+            ],
+          },
+          finish_reason: 'tool_calls',
+        },
+      ],
+    }) + KONIEC;
+
+  async function rozmowa() {
+    const seedy = 'aspects levels archetypes questions rules modules integrations multipliers';
+    const { env } = srodowisko({
+      DB: baza([
+        '0003_estimation_core.sql',
+        '0004_est_modules_goals.sql',
+        '0007_est_client_content.sql',
+        ...`${seedy} cost_item_types params`.split(' ').map((n) => `seed/${n}.sql`),
+      ]).d1,
+    });
+    const token = await start(env);
+    return async (tresc: string) =>
+      expect((await wywolaj(env, 'czat', wiadomosc(tresc), { token })).status).toBe(200);
+  }
+
+  const wynikiNarzedzia = () =>
+    wejscieModelu()
+      .filter((m) => m.role === 'tool')
+      .map((m) => m.content);
+
+  it.each([
+    ['bieżącej', ['sklep, 3 języki']],
+    ['wcześniejszej', ['sklep, 3 języki', 'ile to kosztuje?']],
+  ])('cytat z %s wiadomości gościa się liczy', async (_n, tresci) => {
+    const napisz = await rozmowa();
+    for (const tresc of tresci.slice(0, -1)) await napisz(tresc);
+    modelOdpowiada(wycenaZCytatem());
+    await napisz(tresci.at(-1)!);
+    const wyniki = wynikiNarzedzia();
+    expect(wyniki).toHaveLength(1);
+    expect(wyniki[0]).toContain('Widełki orientacyjnie');
+    expect(wyniki[0]).not.toContain('Pominięte');
+  });
+
+  it('cytat z wcześniejszej odpowiedzi asystenta się nie liczy', async () => {
+    const napisz = await rozmowa();
+    modelOdpowiada(
+      ramka({
+        choices: [{ delta: { content: 'Strona może mieć 3 języki.' }, finish_reason: 'stop' }],
+      }) + KONIEC,
+    );
+    await napisz('Ile kosztuje sklep internetowy?');
+    modelOdpowiada(wycenaZCytatem());
+    await napisz('a dokładniej?');
+    // Odpowiedź asystenta naprawdę jest w historii, więc test ma czego nie przyjąć.
+    expect(wejscieModelu().filter((m) => m.role === 'assistant')[0]!.content).toContain('3 języki');
+    const wyniki = wynikiNarzedzia();
+    expect(wyniki).toHaveLength(1);
+    expect(wyniki[0]).toContain('Widełki orientacyjnie');
+    expect(wyniki[0]).toContain(POMINIETE);
   });
 });
