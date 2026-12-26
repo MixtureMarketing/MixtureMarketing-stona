@@ -257,7 +257,9 @@ export async function utworzPoliczWidelki({
       name: NAZWA_NARZEDZIA,
       description:
         'Liczy orientacyjne widełki ceny projektu w PLN z odpowiedzi na pytania kalkulatora. ' +
-        `Najpierw zapytaj o ${CEL}. Przekazuj tylko odpowiedzi podane przez rozmówcę, nie zgaduj. ` +
+        `Do policzenia wystarczy sam ${CEL}: gdy rodzaj projektu wynika z wiadomości rozmówcy, ` +
+        `wywołaj narzędzie od razu. O ${CEL} zapytaj tylko, gdy nie wynika. ` +
+        'Przekazuj tylko odpowiedzi podane przez rozmówcę, nie zgaduj. ' +
         `Do każdej odpowiedzi poza ${CEL} podaj w ${CYTATY} dosłowny fragment jego wiadomości ` +
         '(przy liczbie razem z liczbą); bez takiego cytatu odpowiedź jest pomijana. ' +
         'Nie podawaj innych cen niż z tego narzędzia.',
