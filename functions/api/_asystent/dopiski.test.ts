@@ -40,6 +40,19 @@ describe('K1 i K2: dopisek znika, reszta zostaje znak w znak', () => {
     expect(bezDopiskow(zDopiskiem(PYTANIE), 'Prowadzenie facebooka\n\ncena')).toBe(TRESC);
   });
 
+  it.each([
+    '(Dopisek o kartach, m.in. tych obok.)',
+    '(Dopisek spółki z o.o. o kartach.)',
+    '(Dopisek z czasów p.n.e. i t.j. teraz.)',
+  ])('skrót z kropkami to nie adres: %s', (dopisek) => {
+    expect(bezDopiskow(zDopiskiem(dopisek), PYTANIE)).toBe(TRESC);
+  });
+
+  it('odstępy na początku i w środku odpowiedzi zostają', () => {
+    const tresc = '\n  Robimy strony.\n\n\n  - i sklepy';
+    expect(bezDopiskow(`${tresc}\n\n${NAWIAS_KART}`, PYTANIE)).toBe(tresc);
+  });
+
   it('koniec linii w stylu Windows', () => {
     expect(bezDopiskow(`Robimy.\r\n\r\n${NAWIAS_KART}\r\n`, PYTANIE)).toBe('Robimy.');
   });
@@ -56,6 +69,15 @@ describe('K3: bez zmian znak w znak', () => {
     ['z samą domeną', zDopiskiem('(szczegóły na mixturemarketing.pl)')],
     ['ze ścieżką strony', zDopiskiem('(szczegóły pod /contact/)')],
     ['z e-mailem', zDopiskiem('(napisz: biuro@example)')],
+    ['z domeną z jedną literą', zDopiskiem('(więcej na x.com)')],
+    ['z domeną z jedną literą i ścieżką', zDopiskiem('(Nasz profil: x.com/firma)')],
+    ['z domeną t.me', zDopiskiem('(piszemy też na t.me/firma)')],
+    ['z domeną g.page', zDopiskiem('(opinie: g.page/firma)')],
+    ['z domeną z jedną literą .in', zDopiskiem('(profil: x.in)')],
+    ['z linkiem do strony głównej', zDopiskiem('([strona główna](/))')],
+    ['z linkiem do kotwicy', zDopiskiem('([formularz](#formularz))')],
+    ['z linkiem względnym', zDopiskiem('([cennik](cennik))')],
+    ['z samą kotwicą', zDopiskiem('(formularz: #kontakt)')],
     ['tekst między nawiasami', zDopiskiem('(a) strona (b)')],
     ['dwa rodzaje nawiasów obok siebie', zDopiskiem('[a] strona (b)')],
     ['link markdown', zDopiskiem('[tekst](adres)')],
