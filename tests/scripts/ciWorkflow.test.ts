@@ -380,12 +380,11 @@ const WYCENA_WYLACZONA_NA_PROD = [
 const CZAT_TYLKO_PREVIEW = ['VITE_MM_ASYSTENT'];
 /** Wszystkie przełączniki tylko-Preview z testem stałej 1: konfigurator i czat; posortowane. */
 const TYLKO_PREVIEW = [...WYCENA_WYLACZONA_NA_PROD, ...CZAT_TYLKO_PREVIEW].sort();
-/** K1 „Oś procesu” w sekcjach procesu podstron usług (MIX-1317): Preview 1, produkcja i PR puste. */
-const PROCES_K1_WYLACZONY_NA_PROD = ['VITE_MM_PROCESS_TIMELINE'];
 /**
  * Preview 1 i produkcja 1, PR (cel none) pusty — wyrażenie WYRAZENIE_PREVIEW_I_PROD:
  * - strona /cennik/ (MIX-1855): od MIX-2077 (decyzja Jakuba MIX-2061 pkt 6A, 24.11);
  * - PsychON w sekcji dowodu /web-development/custom-app/ (MIX-1975): od MIX-2054 (OK Jakuba 24.11);
+ * - K1 „Oś procesu” w sekcjach procesu podstron usług (MIX-1317): od MIX-4608;
  * - pięć funkcji wybranych przez właściciela 22.12 (WLACZONE_22_12).
  */
 const WLACZONE_22_12 = [
@@ -398,6 +397,7 @@ const WLACZONE_22_12 = [
 const WLACZONE_NA_PROD_BEZ_PR = new Set([
   'VITE_MM_CENNIK',
   'VITE_MM_CUSTOMAPP_PSYCHON',
+  'VITE_MM_PROCESS_TIMELINE',
   ...WLACZONE_22_12,
 ]);
 const WYRAZENIE_PREVIEW_I_PROD =
@@ -407,7 +407,6 @@ const AUDYT_NA_ZYWO_WYLACZONY_NA_PROD = ['VITE_MM_AUDYT_NA_ZYWO'];
 /** Wszystkie przełączniki wyłączone na produkcji (kolejność alfabetyczna jak lista z kodu). */
 const WYLACZONE_NA_PROD = [
   ...AUDYT_NA_ZYWO_WYLACZONY_NA_PROD,
-  ...PROCES_K1_WYLACZONY_NA_PROD,
   ...WYCENA_WYLACZONA_NA_PROD,
   ...CZAT_TYLKO_PREVIEW,
 ].sort();
@@ -1259,6 +1258,7 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     expect([...WLACZONE_NA_PROD_BEZ_PR]).toEqual([
       'VITE_MM_CENNIK',
       'VITE_MM_CUSTOMAPP_PSYCHON',
+      'VITE_MM_PROCESS_TIMELINE',
       ...WLACZONE_22_12,
     ]);
     expect(WLACZONE_NA_PROD.has('VITE_MM_CUSTOMAPP_PSYCHON')).toBe(false);
@@ -1338,31 +1338,70 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
       expect(naruszenia(w).join('|')).toMatch(/VITE_MM_CENNIK: nieznana postać wyrażenia/);
     }
   });
-  it('MIX-2077: wyrażenie dwóch celów dla innego przełącznika (oś procesu, wycena) = naruszenie', () => {
-    for (const f of ['VITE_MM_PROCESS_TIMELINE', 'VITE_MM_LIVE_PRICE_BAR']) {
+  it('MIX-2077: wyrażenie dwóch celów dla innego przełącznika (wycena, czat) = naruszenie', () => {
+    for (const f of ['VITE_MM_LIVE_PRICE_BAR', 'VITE_MM_ASYSTENT']) {
       const w = kopia();
       zmienneBuildu(w)[f] = WYRAZENIE_PREVIEW_I_PROD;
       expect(naruszenia(w)).toEqual([`${f}: zła wartość na produkcji ("1")`]);
     }
   });
-  it.each(PROCES_K1_WYLACZONY_NA_PROD)(
-    'MIX-1317: %s (oś procesu K1) włączony na produkcji = naruszenie',
-    (f) => {
-      const w = kopia();
-      zmienneBuildu(w)[f] = '1';
-      const b = naruszenia(w);
-      expect(b).toContain(`${f}: zła wartość na produkcji ("1")`);
-      expect(b).toContain(`${f}: zła wartość poza wdrożeniem ("1")`);
-    },
-  );
-  it('MIX-1317: VITE_MM_PROCESS_TIMELINE w ci.yml to dokładnie wyrażenie „Preview 1, produkcja i PR puste”', () => {
-    const wyr = String(zmienneBuildu(wczytaj()).VITE_MM_PROCESS_TIMELINE);
-    expect(wyr).toBe(WYRAZENIE_PREVIEW);
+  it('MIX-1317: VITE_MM_PROCESS_TIMELINE w ci.yml = „Preview 1, produkcja 1, PR pusty”', () => {
+    const zmienne = zmienneBuildu(wczytaj());
+    const wyr = String(zmienne.VITE_MM_PROCESS_TIMELINE);
+    expect(wyr).toBe(WYRAZENIE_PREVIEW_I_PROD);
+    expect(wyr).toBe(zmienne.VITE_MM_HERO_PRICE);
     expect(wartoscFlagi(wyr, 'preview')).toBe('1');
-    expect(wartoscFlagi(wyr, 'prod')).toBe('');
+    expect(wartoscFlagi(wyr, 'prod')).toBe('1');
     expect(wartoscFlagi(wyr, 'none')).toBe('');
     expect(przelacznikiZKodu()).toContain('VITE_MM_PROCESS_TIMELINE');
     expect(WLACZONE_NA_PROD.has('VITE_MM_PROCESS_TIMELINE')).toBe(false);
+    expect(WLACZONE_NA_PROD_BEZ_PR.has('VITE_MM_PROCESS_TIMELINE')).toBe(true);
+  });
+  it.each<[string, string, string[]]>([
+    ['stała 1 (włączona też w PR)', '1', [': zła wartość poza wdrożeniem ("1")']],
+    ['bez celu prod', WYRAZENIE_PREVIEW, [': zła wartość na produkcji ("")']],
+    [
+      'bez celu preview',
+      "${{ steps.target.outputs.target == 'prod' && '1' || '' }}",
+      [' nie jest włączony w Preview'],
+    ],
+    [
+      'z celem none zamiast prod',
+      "${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'none') && '1' || '' }}",
+      [': zła wartość na produkcji ("")', ': zła wartość poza wdrożeniem ("1")'],
+    ],
+    [
+      'z trzecim celem none',
+      "${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod' || steps.target.outputs.target == 'none') && '1' || '' }}",
+      [': nieznana postać wyrażenia'],
+    ],
+    [
+      'z zamienionymi wartościami',
+      "${{ (steps.target.outputs.target == 'preview' || steps.target.outputs.target == 'prod') && '' || '1' }}",
+      [': nieznana postać wyrażenia'],
+    ],
+  ])('MIX-1317: oś procesu %s = naruszenie', (_opis, wyrazenie, oczekiwane) => {
+    const w = kopia();
+    zmienneBuildu(w).VITE_MM_PROCESS_TIMELINE = wyrazenie;
+    const b = naruszenia(w);
+    expect(b).toHaveLength(oczekiwane.length);
+    oczekiwane.forEach((o, i) => expect(b[i]).toContain(`VITE_MM_PROCESS_TIMELINE${o}`));
+  });
+  it('MIX-1317: oś procesu usunięta z buildu albo z literówką w nazwie = naruszenie', () => {
+    const w = kopia();
+    delete zmienneBuildu(w).VITE_MM_PROCESS_TIMELINE;
+    expect(naruszenia(w)).toContain('build bez VITE_MM_PROCESS_TIMELINE');
+    const w2 = kopia();
+    const zmienne = zmienneBuildu(w2);
+    zmienne.VITE_MM_PROCES_TIMELINE = zmienne.VITE_MM_PROCESS_TIMELINE;
+    delete zmienne.VITE_MM_PROCESS_TIMELINE;
+    expect(naruszenia(w2)).toContain('build bez VITE_MM_PROCESS_TIMELINE');
+    expect(naruszenia(w2)).toContain('build: nieznany klucz VITE_MM_PROCES_TIMELINE');
+  });
+  it('MIX-1317: drugi wpis przełącznika osi w innym kroku = naruszenie', () => {
+    const w = kopia();
+    w.jobs.ci.steps.push({ run: 'true', env: { VITE_MM_PROCESS_TIMELINE: '1' } });
+    expect(naruszenia(w).join('|')).toContain('VITE_MM_* poza krokiem budowy');
   });
   it('MIX-2077: VITE_MM_CENNIK w ci.yml = „Preview 1, produkcja 1, PR pusty”', () => {
     const w = wczytaj();
@@ -1375,6 +1414,7 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     expect([...WLACZONE_NA_PROD_BEZ_PR]).toEqual([
       'VITE_MM_CENNIK',
       'VITE_MM_CUSTOMAPP_PSYCHON',
+      'VITE_MM_PROCESS_TIMELINE',
       ...WLACZONE_22_12,
     ]);
     expect(WLACZONE_NA_PROD.has('VITE_MM_CENNIK')).toBe(false);
@@ -1387,7 +1427,7 @@ describe('ci.yml: warianty psute celowo są wykrywane (negatywne nogi)', () => {
     zmienneBuildu(w2).VITE_MM_CENNIK = '';
     expect(naruszenia(w2).join('|')).toMatch(/VITE_MM_CENNIK: nieznana postać wyrażenia/);
   });
-  it('MIX-1838/1856/1896/2054/2077: poza WLACZONE_NA_PROD, /cennik/ (MIX-2077) i PsychON (MIX-2054) zostają dokładnie oś procesu, audyt na żywo, czat i konfigurator wyceny', () => {
+  it('MIX-1838/1856/1896/2054/2077: poza WLACZONE_NA_PROD, /cennik/ (MIX-2077) i PsychON (MIX-2054) i osi procesu (MIX-4608) zostają dokładnie audyt na żywo, czat i konfigurator wyceny', () => {
     const inne = przelacznikiZKodu().filter(
       (x) => !WLACZONE_NA_PROD.has(x) && !WLACZONE_NA_PROD_BEZ_PR.has(x),
     );
@@ -2785,7 +2825,6 @@ describe('ci.yml: pięć funkcji włączonych na produkcji 22.12 i lista nadal w
     'VITE_MM_LEAD_CONFIG',
     'VITE_MM_LIVE_PRICE_BAR',
     'VITE_MM_NEW_CLIENT_TIMELINE',
-    'VITE_MM_PROCESS_TIMELINE',
     'VITE_MM_RESULT_CONTACT',
   ];
   const naCelu = (cel: 'preview' | 'prod' | 'none') => {
@@ -2795,7 +2834,7 @@ describe('ci.yml: pięć funkcji włączonych na produkcji 22.12 i lista nadal w
       .sort();
   };
 
-  it('produkcja ma włączone dokładnie: stare dziesięć i tych pięć', () => {
+  it('produkcja ma włączone dokładnie: stare dziesięć, tych pięć i oś procesu (MIX-4608)', () => {
     const stare = [
       'VITE_MM_AI_SECTION',
       'VITE_MM_CENNIK',
@@ -2808,10 +2847,10 @@ describe('ci.yml: pięć funkcji włączonych na produkcji 22.12 i lista nadal w
       'VITE_MM_TESTIMONIALS',
       'VITE_MM_VIEW_TRANSITIONS',
     ];
-    expect(naCelu('prod')).toEqual([...stare, ...WLACZONE].sort());
+    expect(naCelu('prod')).toEqual([...stare, ...WLACZONE, 'VITE_MM_PROCESS_TIMELINE'].sort());
   });
 
-  it('produkcja ma wyłączone dokładnie dziesięć pozostałych', () => {
+  it('produkcja ma wyłączone dokładnie dziewięć pozostałych', () => {
     const naProd = new Set(naCelu('prod'));
     expect(przelacznikiZKodu().filter((f) => !naProd.has(f))).toEqual(WYLACZONE);
   });
