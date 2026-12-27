@@ -144,3 +144,22 @@ describe('MIX-4471 K6: pytanie na końcu odpowiedzi', () => {
     );
   });
 });
+
+describe('MIX-4550 kryterium 5: angielskie pytania o stronę dla firmy', () => {
+  it.each([
+    'Do you build websites for small companies?',
+    'Can you create a website for my company?',
+    'I need a website for my business',
+  ])('„%s” ma na pierwszym miejscu kartę strony', (p) => {
+    expect(stronyPytania(p)[0]).toBe('/web-development/');
+  });
+
+  it.each([
+    'My website is broken',
+    'I want to cancel my website',
+    'Do you have a job for me?',
+    'Can you build a house?',
+  ])('„%s” bez karty', (p) => {
+    expect(stronyPytania(p)).toEqual([]);
+  });
+});

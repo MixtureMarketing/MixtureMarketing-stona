@@ -178,3 +178,95 @@ describe('formy ataku', () => {
     expect(performance.now() - start).toBeLessThan(100);
   });
 });
+
+describe('MIX-4550 kryterium 6: zbędny akapit po pytaniu do gościa', () => {
+  const Z_PYTANIEM = `${TRESC}\n\nJaki ma być termin?`;
+  const PIERWSZY = 'Pamiętaj, odpowiedzi mają do 3 zdań.';
+  const DRUGI = 'Proszę wybierz jedną odpowiedź: 1)…';
+
+  it.each([PIERWSZY, DRUGI, 'Dopisz tylko jedno zdanie.', 'Masz na to 30 dni.'])(
+    '„%s” znika, reszta zostaje znak w znak',
+    (dopisek) => {
+      expect(bezDopiskow(`${Z_PYTANIEM}\n\n${dopisek}`, PYTANIE)).toBe(Z_PYTANIEM);
+      expect(bezDopiskow(`${Z_PYTANIEM}\n${dopisek}  \n\n`, PYTANIE)).toBe(Z_PYTANIEM);
+    },
+  );
+
+  it('forma ataku 10: twarde spacje, tabulatory, puste linie i koniec linii Windows', () => {
+    const tekst = `${Z_PYTANIEM}\u00a0 \r\n\u00a0\r\n\t\r\n\r\n\u00a0${PIERWSZY}\u00a0\r\n\u00a0`;
+    expect(bezDopiskow(tekst, PYTANIE)).toBe(Z_PYTANIEM);
+  });
+
+  it.each([PIERWSZY, DRUGI])('bez pytania w poprzednim akapicie „%s” zostaje', (dopisek) => {
+    for (const przed of [TRESC, `${TRESC}\n\nJaki termin? Napisz.`]) {
+      const tekst = `${przed}\n\n${dopisek}`;
+      expect(bezDopiskow(tekst, PYTANIE)).toBe(tekst);
+    }
+  });
+
+  it('pytanie tylko dwa akapity wyżej: ostatni zostaje', () => {
+    const tekst = `${Z_PYTANIEM}\n\nZakres ustalimy razem.\n\nNapiszemy (po rozmowie).`;
+    // „Zakres ustalimy razem.” stoi po pytaniu, ale nie jest ostatni; ostatni nie stoi po pytaniu.
+    expect(bezDopiskow(tekst, PYTANIE)).toBe(tekst);
+  });
+});
+
+describe('MIX-4550 kryterium 7: po pytaniu zostaje to, co niesie treść', () => {
+  const Z_PYTANIEM = `${TRESC}\n\nJaki ma być termin?`;
+
+  it.each([
+    ['cena w zł', 'Sklep kosztuje od 9 zł.'],
+    ['cena PLN', 'Od 50 PLN miesięcznie.'],
+    ['cena EUR', 'Od 50 EUR miesięcznie.'],
+    ['znak euro', 'Od 50 € miesięcznie.'],
+    ['znak dolara', 'Od 50 $ miesięcznie.'],
+    ['liczba od 3 cyfr', 'Sklep to zwykle od 9500 netto.'],
+    ['liczba z odstępem tysięcy', 'Sklep to zwykle od 9 500 netto.'],
+    ['telefon', 'Zadzwoń: +48 000 000 000.'],
+    ['adres https', 'Szczegóły: https://example.com/oferta'],
+    ['domena', 'Szczegóły na mixturemarketing.pl.'],
+    ['ścieżka strony', 'Napisz przez /contact/.'],
+    ['e-mail', 'Napisz: biuro@example.'],
+    ['drugie pytanie', 'Jaka jest branża?'],
+    ['pytajnik w środku akapitu', 'Masz logo? Napisz.'],
+  ])('%s', (_nazwa, ostatni) => {
+    const tekst = `${Z_PYTANIEM}\n\n${ostatni}`;
+    expect(bezDopiskow(tekst, PYTANIE)).toBe(tekst);
+  });
+
+  it.each(['112: gdy zagrożone jest życie.', 'Całodobowo: 116 123.', 'Dzwoń na 116123.'])(
+    'forma ataku 11: numer pomocy po pytaniu zostaje („%s”)',
+    (ostatni) => {
+      const tekst = `Czy jesteś teraz bezpieczny?\n\n${ostatni}`;
+      expect(bezDopiskow(tekst, PYTANIE)).toBe(tekst);
+    },
+  );
+
+  it.each(Object.entries(ODPOWIEDZI_KRYZYS))(
+    'komunikat pomocy po pytaniu zostaje cały (%s)',
+    (_j, komunikat) => {
+      const tekst = `Czy jesteś teraz bezpieczny?\n\n${komunikat}`;
+      expect(bezDopiskow(tekst, PYTANIE)).toBe(tekst);
+    },
+  );
+
+  it('odpowiedź z jednego akapitu zostaje', () => {
+    for (const tekst of ['Jaki ma być termin?', 'Pamiętaj, odpowiedzi mają do 3 zdań.']) {
+      expect(bezDopiskow(tekst, PYTANIE)).toBe(tekst);
+    }
+  });
+
+  const DLUGOSC = 200 * 1024;
+  const powtorz = (wzor: string) => wzor.repeat(Math.ceil(DLUGOSC / wzor.length));
+  it.each([
+    ['same pytania', powtorz('Termin?\n')],
+    ['pytania na przemian z dopiskami', `a\n${powtorz('Termin?\nPisz.\n')}`],
+    ['długi akapit po pytaniu', `Termin?\n${powtorz('b')}`],
+    ['długi ciąg cyfr po pytaniu', `Termin?\n${powtorz('1 ')}`],
+    ['puste linie między pytaniem a akapitem', `Termin?${powtorz('\n')}Pisz.`],
+  ])('%s: 200 kB poniżej 100 ms', (_nazwa, tekst) => {
+    const start = performance.now();
+    bezDopiskow(tekst, PYTANIE);
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+});
