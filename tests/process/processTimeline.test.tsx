@@ -5,8 +5,10 @@
 // włączony = jedna oś K1 z tyloma krokami co dziś, te same tytuły i opisy w tej samej kolejności,
 // numery 1..n ukryte przed czytnikiem (kolejność niesie <ol>), bez stylów zależnych od JS (--p);
 // sam CSS: animacje tylko przy wsparciu animation-timeline i bez „ogranicz ruch”, stan końcowy
-// opacity 1, animowane wyłącznie transform/opacity/kolor; komputer = rząd na całą szerokość;
+// transform: none, kroki w pełnym kolorze (bez opacity), animowane wyłącznie transform/tło/kolor;
+// komputer = rząd na całą szerokość;
 // axe bez naruszeń serious/critical.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -96,9 +98,16 @@ describe('wzorzec z bazy obejmuje wszystkie podstrony', () => {
   });
 });
 
+it('kryterium 5: wzorzec sekcji przy wyłączonym przełączniku bez zmian (co do bajtu)', () => {
+  const raw = fs.readFileSync(path.join(root, 'tests/fixtures/mix1317/process-flag-off.json'));
+  expect(crypto.createHash('sha256').update(raw).digest('hex')).toBe(
+    'bc35223dda0fee4a908abb1b67506352372bcab16282336f8d87b167496d25c9',
+  );
+});
+
 describe.each(PROCESS_PAGES)('$path', (p) => {
   it.each(['', '0', 'true'])(
-    'wyłączony (%p) = HTML sekcji identyczny z bazą, bez K1',
+    'kryterium 5: wyłączony (%p) = HTML sekcji identyczny z bazą, bez K1',
     async (v) => {
       const el = await section(p, v);
       const html = stableHtml(el.outerHTML);
@@ -112,6 +121,7 @@ describe.each(PROCESS_PAGES)('$path', (p) => {
     cleanup();
     vi.unstubAllEnvs();
     const el = await section(p, '1');
+    expect(stableHtml(el.outerHTML) === BASE[p.path]).toBe(false);
     const k1 = el.querySelectorAll<HTMLElement>('[data-k1]');
     expect(k1).toHaveLength(1);
     const os = k1[0];
@@ -167,6 +177,41 @@ const block = (s: string, at: number): [number, number] => {
   throw new Error('niedomknięty blok CSS');
 };
 
+const bezKomentarzy = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+
+/** Deklaracje `opacity` (poza komentarzami); `fill-opacity` i nazwy zmiennych się nie liczą. */
+const opacityDecls = (css: string) =>
+  [...bezKomentarzy(css).matchAll(/(?<![\w-])opacity\s*:\s*[^;{}]*/g)].map((m) => m[0].trim());
+
+/** Wszystkie @keyframes osi z podanego CSS: nazwa → krok → własność → wartość. */
+const k1Keyframes = (css: string) => {
+  const s = bezKomentarzy(css);
+  return [...s.matchAll(/@keyframes\s+(mm-k1[\w-]*)/g)].map((m) => {
+    const [o, c] = block(s, m.index!);
+    const steps: Record<string, Record<string, string>> = {};
+    for (const st of s.slice(o + 1, c).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      steps[st[1].trim()] = Object.fromEntries(
+        st[2]
+          .split(';')
+          .map((d) => d.trim())
+          .filter(Boolean)
+          .map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]),
+      );
+    }
+    return { name: m[1], steps };
+  });
+};
+
+/** Własności spoza listy dozwolonej, jako „nazwa/krok/własność”. */
+const niedozwolone = (css: string) =>
+  k1Keyframes(css).flatMap((kf) =>
+    Object.entries(kf.steps).flatMap(([step, decls]) =>
+      Object.keys(decls)
+        .filter((pr) => !['transform', 'background', 'color'].includes(pr))
+        .map((pr) => `${kf.name}/${step}/${pr}`),
+    ),
+  );
+
 describe('CSS K1 (index.css): sam CSS, ogranicz ruch, stan końcowy widoczny', () => {
   const start = CSS.indexOf('/* MIX-1317 K1');
   const kfNr = CSS.indexOf('@keyframes mm-k1-nr');
@@ -200,7 +245,110 @@ describe('CSS K1 (index.css): sam CSS, ogranicz ruch, stan końcowy widoczny', (
     expect(reszta).not.toContain('{');
   });
 
-  it('każda animacja: fill both, oś przewijania; kroki kończą na opacity 1 bez przesunięcia', () => {
+  it('kryterium 1: w całym bloku K1 nie ma deklaracji opacity', () => {
+    // Kontrola czujnika: deklarację widzi, słowo w komentarzu i fill-opacity pomija.
+    expect(opacityDecls('a{opacity: 0.2;}b{ opacity:1 }')).toEqual(['opacity: 0.2', 'opacity:1']);
+    expect(opacityDecls('/* opacity: 1 */ a{fill-opacity: 1; color: red}')).toEqual([]);
+    expect(k1).toContain('@keyframes mm-k1-nr');
+    expect(opacityDecls(k1)).toEqual([]);
+  });
+
+  it('kryterium 3: żaden @keyframes osi nie zmienia opacity, tylko transform, tło i kolor', () => {
+    expect(niedozwolone('@keyframes mm-k1-x { from { opacity: 0; color: red; } }')).toEqual([
+      'mm-k1-x/from/opacity',
+    ]);
+    expect(niedozwolone('@keyframes mm-k1-x { to { transform: none; background: red; } }')).toEqual(
+      [],
+    );
+    // Cały index.css, nie tylko blok K1: nadpisanie klatek niżej w pliku też się liczy.
+    expect(k1Keyframes(CSS).map((kf) => kf.name)).toEqual([
+      'mm-k1-linia',
+      'mm-k1-linia-x',
+      'mm-k1-tekst',
+      'mm-k1-tekst-y',
+      'mm-k1-nr',
+    ]);
+    expect(niedozwolone(CSS)).toEqual([]);
+  });
+
+  it('kryterium 3: oba bloki tekstu kończą na transform: none, bez opacity', () => {
+    for (const name of ['mm-k1-tekst', 'mm-k1-tekst-y']) {
+      const kf = k1Keyframes(k1).find((x) => x.name === name);
+      expect(kf?.steps.to).toEqual({ transform: 'none' });
+    }
+  });
+
+  it('kryterium 2: linia, numer i dojazd tekstu mają te same klatki co dotąd', () => {
+    // opacity odfiltrowane: jej brak sprawdzają kryteria 1 i 3, tu pilnowana jest reszta efektu.
+    const bezOpacity = Object.fromEntries(
+      k1Keyframes(CSS).map((kf) => [
+        kf.name,
+        Object.fromEntries(
+          Object.entries(kf.steps).map(([step, { opacity: _o, ...rest }]) => [step, rest]),
+        ),
+      ]),
+    );
+    expect(bezOpacity).toEqual({
+      'mm-k1-linia': { from: { transform: 'scaleY(0)' }, to: { transform: 'scaleY(1)' } },
+      'mm-k1-linia-x': { from: { transform: 'scaleX(0)' }, to: { transform: 'scaleX(1)' } },
+      'mm-k1-tekst': { from: { transform: 'translateX(1.5rem)' }, to: { transform: 'none' } },
+      'mm-k1-tekst-y': { from: { transform: 'translateY(1rem)' }, to: { transform: 'none' } },
+      'mm-k1-nr': {
+        from: { background: '#fff', color: 'var(--color-secondary)' },
+        to: { background: 'var(--color-secondary)', color: '#fff' },
+      },
+    });
+  });
+
+  it('kryterium 2: animation-range i warunki reduced-motion bez zmian', () => {
+    const s = bezKomentarzy(sup);
+    expect([...s.matchAll(/@media\s+([^{]+?)\s*\{/g)].map((m) => m[1])).toEqual([
+      '(prefers-reduced-motion: no-preference)',
+      '(prefers-reduced-motion: no-preference) and (min-width: 1024px)',
+      '(prefers-reduced-motion: no-preference) and (min-width: 1280px)',
+    ]);
+    expect([...s.matchAll(/animation-range:\s*([^;]+);/g)].map((m) => m[1])).toEqual([
+      'entry 40% exit 60%',
+      'entry 0% cover 40%',
+      'cover 30% cover 45%',
+      'entry 50% cover 50%',
+      'entry 0% cover 25%',
+      'entry 10% cover 27%',
+      'entry 20% cover 29%',
+      'entry 30% cover 31%',
+      'entry 50% cover 50%',
+      'entry 0% cover 25%',
+      'entry 10% cover 27%',
+      'entry 20% cover 29%',
+      'entry 30% cover 31%',
+      'entry 40% cover 33%',
+      'entry 50% cover 35%',
+    ]);
+  });
+
+  it('kryterium 2: poza liniami opacity cały blok K1 (układ, selektory) bez zmian', () => {
+    const norm = bezKomentarzy(k1)
+      .replace(/(?<![\w-])opacity\s*:[^;{}]*;/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    expect(crypto.createHash('sha256').update(norm).digest('hex')).toBe(
+      'b8d8d4f0277e644636320bd14aaefe1bfd1592c8fd5a880a514474031ba9c3c6',
+    );
+  });
+
+  it('kryterium 4: komentarz nad blokiem K1 opisuje stan bez opacity', () => {
+    const koment = k1.slice(0, k1.indexOf('*/')).replace(/\s+/g, ' ');
+    expect(koment).toContain('MIX-1317 K1');
+    expect(koment).toContain('transform');
+    expect(koment).toContain('ogranicz ruch');
+    expect(koment).not.toMatch(/trzyma opacity/i);
+    expect(koment).not.toMatch(/opacity:?\s*1\b/i);
+    // Zdanie z listą animowanych własności nie wymienia opacity.
+    const animowane = koment.split(/\.\s+/).filter((z) => /animowan/i.test(z));
+    expect(animowane.filter((z) => /opacity/i.test(z))).toEqual([]);
+  });
+
+  it('każda animacja: fill both, oś przewijania; kroki kończą bez przesunięcia', () => {
     const shorthand = [...sup.matchAll(/animation:\s*([^;]+);/g)].map((m) => m[1]);
     expect(shorthand.length).toBe(3);
     for (const a of shorthand) expect(a).toMatch(/\bboth\b/);
@@ -210,17 +358,17 @@ describe('CSS K1 (index.css): sam CSS, ogranicz ruch, stan końcowy widoczny', (
       expect(at).toBeGreaterThan(0);
       const kf = k1.slice(...block(k1, at));
       const to = kf.slice(kf.indexOf('to'));
-      expect(to).toMatch(/opacity:\s*1;/);
+      expect(to).not.toMatch(/opacity/);
       expect(to).toMatch(/transform:\s*none;/);
     }
   });
 
-  it('keyframes animują tylko transform, opacity, tło i kolor (bez zmian układu = CLS 0)', () => {
+  it('kryterium 3: keyframes animują tylko transform, tło i kolor (bez zmian układu = CLS 0)', () => {
     const kfs = [...k1.matchAll(/@keyframes [\w-]+/g)].map((m) => k1.slice(...block(k1, m.index!)));
     expect(kfs).toHaveLength(5);
     for (const kf of kfs) {
       const props = [...kf.matchAll(/([a-z-]+)\s*:/g)].map((m) => m[1]);
-      for (const pr of props) expect(['transform', 'opacity', 'background', 'color']).toContain(pr);
+      for (const pr of props) expect(['transform', 'background', 'color']).toContain(pr);
     }
   });
 
