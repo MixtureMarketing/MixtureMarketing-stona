@@ -660,9 +660,9 @@ body[data-timeline-cookie='true'] .cookie-floating-btn {
    (proto1317/k1.html). Komputer: kroki w jednym rzędzie na całą szerokość kontenera, oś
    pozioma nad nimi (≥ 1024 px; przy 5+ krokach, klasa --dlugi, ≥ 1280 px).
    Stan spoczynkowy = pełna widoczność: animacje tylko przy wsparciu animation-timeline
-   i bez „ogranicz ruch”; fill both trzyma opacity 1 po przewinięciu. Poza @layer: pusty
+   i bez „ogranicz ruch”; tekst ma pełny kolor w każdym miejscu przewijania. Poza @layer: pusty
    blok warstwy zmieniłby CSS krytyczny (Beasties) na każdej stronie przy wyłączonym przełączniku. Animowane transform
-   i opacity (plus tło numeru), więc bez przesunięć układu (CLS). */
+   (plus tło i kolor numeru), więc bez przesunięć układu (CLS). */
 .mm-k1 {
   position: relative;
 }
@@ -849,21 +849,17 @@ body[data-timeline-cookie='true'] .cookie-floating-btn {
 }
 @keyframes mm-k1-tekst {
   from {
-    opacity: 0.2;
     transform: translateX(1.5rem);
   }
   to {
-    opacity: 1;
     transform: none;
   }
 }
 @keyframes mm-k1-tekst-y {
   from {
-    opacity: 0.2;
     transform: translateY(1rem);
   }
   to {
-    opacity: 1;
     transform: none;
   }
 }
