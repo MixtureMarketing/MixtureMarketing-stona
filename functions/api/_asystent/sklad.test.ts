@@ -5008,6 +5008,7 @@ describe('MIX-4550: wynik wyszukiwania oferty przed odpowiedzią modelu', () => 
     expect(call.type).toBe('function');
     expect(call.function.name).toBe('szukaj_w_ofercie');
     expect(() => JSON.parse(call.function.arguments)).not.toThrow();
+    expect(call.function.arguments).toBe(JSON.stringify({ zapytanie: tytuly.join(', ') }));
     expect(narzedzie.role).toBe('tool');
     expect(call.id).toMatch(/\S/);
     expect(narzedzie.tool_call_id).toBe(call.id);
