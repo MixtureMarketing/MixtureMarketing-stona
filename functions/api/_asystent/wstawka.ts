@@ -21,13 +21,7 @@ export async function wstawkaOferty(
     {
       role: 'assistant',
       content: null,
-      tool_calls: [
-        {
-          id: ID_WSTAWKI,
-          type: 'function',
-          function: { name: 'szukaj_w_ofercie', arguments: argumenty },
-        },
-      ],
+      tool_calls: [{ id: ID_WSTAWKI, name: 'szukaj_w_ofercie', arguments: argumenty }],
     },
     {
       role: 'tool',
