@@ -10,7 +10,8 @@ const ADRES =
 // Numery z komunikatu pomocy: akapit z takim numerem zostaje, także gdy gość napisał dokładnie to samo.
 const NUMER_POMOCY = /(?<!\d)(?:112|116\s?123|116\s?111|800\s?70\s?2222)(?!\d)/;
 const INTERPUNKCJA_LUB_ODSTEP = /[\p{P}\s]/u;
-// Akapit z ceną albo liczbą od 3 cyfr niesie treść, także gdy stoi po pytaniu do gościa.
+// Akapit z ceną albo liczbą od 3 cyfr niesie treść, także gdy stoi po pytaniu do gościa. Numery pomocy
+// mają po 3 cyfry z rzędu, więc liczba obejmuje także je.
 const WALUTA = /\p{Sc}|(?<!\p{L})(?:zł|złot(?:y|e|ych)|pln|eur|euro)(?!\p{L})/iu;
 const LICZBA_OD_3_CYFR = /\p{N}{3}/u;
 
@@ -46,7 +47,7 @@ function wJednejParzeNawiasow(akapit: string): boolean {
 
 /** Akapit po pytaniu do gościa, który sam o nic nie pyta i nie niesie adresu, numeru ani ceny. */
 function luznyPoPytaniu(akapit: string): boolean {
-  return ![ADRES, NUMER_POMOCY, WALUTA, LICZBA_OD_3_CYFR].some((w) => w.test(akapit));
+  return ![ADRES, WALUTA, LICZBA_OD_3_CYFR].some((w) => w.test(akapit));
 }
 
 function dopisek(akapit: string, pytanie: string): boolean {

@@ -499,3 +499,13 @@ describe('pytanie o pozycjonowanie własnej strony to pytanie o SEO', () => {
     ]);
   });
 });
+
+// MIX-4550: angielskie „my” to jak „moja”: sama „my website” to zwykle sprawa obecnego klienta.
+describe('MIX-4550: angielska sprawa o własnej stronie', () => {
+  it.each(['How much is my website?', 'I need my website', 'Can you build my website?'])(
+    '„%s” bez karty',
+    (p) => {
+      expect(stronyPytania(p)).toEqual([]);
+    },
+  );
+});
