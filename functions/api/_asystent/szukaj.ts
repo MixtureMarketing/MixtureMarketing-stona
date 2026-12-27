@@ -56,7 +56,7 @@ const DZIALY: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(reklam(?!acj)\w*|kampani\w*|marketing\w*)\b/, 'marketing'],
   [/\b(grafik\w*|design\w*)\b/, 'design'],
 ];
-const STRONA_WWW = /\b(stron\w*|www|witryn\w*|website)\b/;
+const STRONA_WWW = /\b(stron\w*|www|witryn\w*|websites?)\b/;
 const CENA =
   /\b(cen|cena|ceny|cene|cennik\w*|koszt\w*|wycen\w*|price\w*|pricing|cost\w*|how much|ile (za|wezmiecie|bierzecie|place|zaplace))\b/;
 const OFERTA =
@@ -117,7 +117,7 @@ const WETO =
 /** Słowa nazywające usługę firmy (albo jej cennik i kontakt): same tworzą hasło. */
 const USLUGA = slowo(String.raw`
   sklep\w* e commerce ecommerce woocommerce prestashop shop online store internetow\w* landing page
-  stron\w* www witryn\w* website web app firmow\w* corporate aplikacj\w* apk[aei] mobiln\w* chatbot\w*
+  stron\w* www witryn\w* websites? web app firmow\w* corporate aplikacj\w* apk[aei] mobiln\w* chatbot\w*
   wordpress\w* seo (wy)?pozycjon\w* google\w* gogle ads adwords facebook\w* fb fejs\w* meta instagram\w*
   social media mediach spolecznosciow\w* reklam\w* kampani\w* marketing\w* logo loga logotyp\w*
   branding\w* brandbook\w* identyfikacj\w* wizualn\w* ux ui grafik\w* design\w* wizytowk\w* ulot\w*
@@ -132,6 +132,7 @@ const SYGNAL = slowo(`
   przerobicie zintegrujecie pomozecie pomozcie pokazcie skontaktowac you offer
   potrzebuje potrzebujemy chce chcemy chcialbym chcialabym szukam szukamy zalezy zamowic zamawiam poprosze
   ile kosztuje kosztuja koszt cena ceny cene bierzecie wezmiecie zaplace wyjdzie price pricing cost how
+  build create need
 `);
 
 /** Słowa bez własnego tematu, dozwolone obok usługi. */
@@ -142,6 +143,7 @@ const LACZNIKI = slowo(String.raw`
   czesc hej witam moze mozecie byc wyzej miesiecznie utrzymanie trwa calosc okolo orientacyjnie mniej
   wiecej srednio dokladnie nowego prowadzenie firma firmy firme agencja produkty numer android androida ios allegro baselinker
   rzeszow\w* krakow\w* warszaw\w* podkarpaci\w* polsce dla pod is an the for of and your it much what do
+  can my small business company companies
 `);
 
 /** Dozwolone tylko razem z sygnałem; „gdzie” tylko o kontakt, „kto” tylko o firmę. */
@@ -153,7 +155,7 @@ const znane = (s: string) => [USLUGA, SYGNAL, LACZNIKI, Z_SYGNALEM].some((w) => 
  * „moja strona” to zwykle sprawa obecnego klienta: karta tylko przy prośbie o przyszłą pracę.
  * Samo „pomóżcie z…” i „szukam…” nią nie są (MIX-3967).
  */
-const MOJE = slowo('moj moja moje mojej swojej nasza naszej');
+const MOJE = slowo('moj moja moje mojej swojej nasza naszej my');
 const PROSBA = slowo(`
   potrzebuje potrzebujemy chce chcemy chcialbym chcialabym zalezy zamowic zamawiam
   poprosze zrobicie zrobcie stworzycie zaprojektujecie wykonacie wdrozycie ustawicie przerobicie
@@ -216,8 +218,10 @@ export function stronyPytania(tekst: string): string[] {
   const t = zdanie.replace(SEO_NASZEJ_STRONY, '$1');
   const reszta = bezDoprecyzowan(t.split(' '));
   if (!reszta.every(znane)) return [];
-  // „dla mojej firmy” to określenie, nie sprawa o własnej stronie.
-  const wlasne = reszta.some((s, i) => MOJE.test(s) && reszta[i - 1] !== 'dla');
+  // „dla mojej firmy”, „for my company” to określenie, nie sprawa o własnej stronie.
+  const wlasne = reszta.some(
+    (s, i) => MOJE.test(s) && reszta[i - 1] !== 'dla' && reszta[i - 1] !== 'for',
+  );
   if (wlasne && !reszta.some((s) => PROSBA.test(s))) return [];
   if (!reszta.some((s) => SYGNAL.test(s)) && reszta.some((s) => Z_SYGNALEM.test(s))) return [];
   const strony = tematy(t);

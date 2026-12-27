@@ -35,6 +35,7 @@ import {
   type ZadanieObslugi,
   type ZdarzenieModelu,
   type Zgloszenie,
+  type ZrodloWiedzy,
 } from 'asystent-rdzen';
 import { purgeCounters, hmacSecret } from '../_shared/gateCounter';
 import {
@@ -54,6 +55,7 @@ import { MAKS_TOKENOW_OCENY, ocenKryzys, odpowiedzOceny } from './ocenaKryzysu';
 import { MAKS_KART_OFERTY, stronyPytania, wiedzaOferty, zInfoOKartach } from './szukaj';
 import { DOKUMENTY_WIEDZY } from './wiedza';
 import { bezDopiskow } from './dopiski';
+import { wstawkaOferty } from './wstawka';
 import { zapiszZgloszenie, type SrodowiskoZgloszenia } from './zapiszZgloszenie';
 
 export interface SrodowiskoAsystenta extends SrodowiskoZgloszenia {
@@ -114,6 +116,44 @@ function kartyOferty(strony: string[], adres: string): Karta[] {
     if (d) karty.push({ tytul: d.tytul, opis: d.tresc, url: adres + d.id, przycisk: 'Zobacz' });
   }
   return karty.slice(0, MAKS_KART_OFERTY);
+}
+
+/** Jedno wyszukanie w `zrodlo`: wynik dla modelu (kształt z rdzenia) i karty znalezionych stron. */
+async function szukajOferte(zrodlo: ZrodloWiedzy, argumenty: string, adres: string) {
+  let trafienia: WynikWiedzy[] = [];
+  const szukaj = utworzNarzedzieSzukaj({
+    szukaj: async (z, o) => (trafienia = await zrodlo.szukaj(z, o)),
+  });
+  const dlaModelu = await szukaj.wykonaj(argumenty);
+  const karty = kartyOferty(
+    trafienia.map((t) => t.dokumentId),
+    adres,
+  );
+  return {
+    dlaModelu: zInfoOKartach(
+      dlaModelu,
+      karty.length,
+      karty.map((k) => k.tytul),
+    ),
+    karty,
+  };
+}
+
+/** Źródło z gotową listą: dokładnie strony tych kart, w ich kolejności, bez względu na zapytanie. */
+function zrodloKart(karty: readonly Karta[], adres: string): ZrodloWiedzy {
+  return {
+    szukaj: async () =>
+      karty.flatMap((k) =>
+        DOKUMENTY_WIEDZY.filter((d) => adres + d.id === k.url).map((d) => ({
+          fragmentId: d.id,
+          dokumentId: d.id,
+          url: d.url,
+          tytul: d.tytul,
+          tresc: d.tresc,
+          wynik: 100,
+        })),
+      ),
+  };
 }
 
 type Koniec = { type: 'koniec'; powod: string | null };
@@ -195,26 +235,10 @@ export const FABRYKI: Fabryki = {
     return {
       definicja: { ...definicja, description: definicja.description + OPIS_SZUKANIA },
       waliduj: (a) => JSON.stringify(a),
-      wykonaj: async (json) => {
-        let trafienia: WynikWiedzy[] = [];
-        const szukaj = utworzNarzedzieSzukaj({
-          szukaj: async (z, o) => (trafienia = await wiedzaOferty.szukaj(z, o)),
-        });
-        const dlaModelu = await szukaj.wykonaj(String(json));
-        const karty = kartyOferty(
-          trafienia.map((t) => t.dokumentId),
-          strona.adres,
-        );
-        return {
-          dlaModelu: zInfoOKartach(
-            dlaModelu,
-            karty.length,
-            karty.map((k) => k.tytul),
-          ),
-          karty,
-          naglowek: NAGLOWEK_OFERTY,
-        };
-      },
+      wykonaj: async (json) => ({
+        ...(await szukajOferte(wiedzaOferty, String(json), strona.adres)),
+        naglowek: NAGLOWEK_OFERTY,
+      }),
     };
   },
   pokaz_realizacje: (_env, strona = STRONA_PRODUKCYJNA) => narzedzieRealizacji(strona),
@@ -720,13 +744,33 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     // MIX-4161: z.tura liczy w D1 każdą turę przyjętą przez limity; mniej wiadomości gościa w historii
     // z KV to tura, której treści i znacznika nie widać, więc reguła zostaje.
     const historiaPelna = z.tura === z.messages.filter((m) => m.role === 'user').length;
+    // MIX-4550: strony i karty należne samej wiadomości gościa; z nich wstawka przed modelem i zapas
+    // po turze, więc tytuły są te same.
+    const strony =
+      u.moduly.szukaj_w_ofercie && ostatnia?.role === 'user' ? stronyPytania(ostatnia.content) : [];
+    const kartyGoscia = filtrujKarty(
+      kartyOferty(strony, strona.adres),
+      wyglad.dozwoloneDomeny,
+      MAX_KART,
+    );
+    // Tylko dla modelu: nie trafia do historii, dziennika ani do cytatów narzędzi (`messages` wyżej).
+    const wstawka = await wstawkaOferty(
+      strony,
+      kartyGoscia.map((k) => k.tytul),
+      async (argumenty) => {
+        const zrodlo = zrodloKart(kartyGoscia, strona.adres);
+        return (await szukajOferte(zrodlo, argumenty, strona.adres)).dlaModelu;
+      },
+    );
     const zPetli = petla.strumien({
       // Regułę zdejmuje tylko jawne „NIE” teraz i przy każdej wcześniejszej wiadomości, w rozmowie
       // bez komunikatu pomocy i z pełną historią; przy błędzie i innej odpowiedzi prompt bez zmian.
-      messages:
-        werdykt === 'nie' && wczesniejszeNie && historiaPelna && !byloWsparcie(z.messages)
+      messages: [
+        ...(werdykt === 'nie' && wczesniejszeNie && historiaPelna && !byloWsparcie(z.messages)
           ? bezRegulyKryzysu(messages)
-          : messages,
+          : messages),
+        ...wstawka,
+      ],
       signal: z.signal,
     });
     const { znacznikKontrolny } = u.straze as { znacznikKontrolny?: string };
@@ -741,12 +785,8 @@ function zloz(u: UstawieniaKlienta, fabryki: Fabryki, ctx: Zadanie, testowy: boo
     const zKartami = zKartamiOferty(odpowiedz, () => {
       // Pytanie o realizacje albo artykuły ma swoje karty (albo uczciwy ich brak).
       const inneZrodlo = NARZEDZIA_TRESCI.some((n) => wolane.has(n));
-      if (!u.moduly.szukaj_w_ofercie || inneZrodlo || ostatnia?.role !== 'user') return [];
-      const karty = kartyOferty(stronyPytania(ostatnia.content), strona.adres);
-      return filtrujKarty(karty, wyglad.dozwoloneDomeny, MAX_KART).map((k) => ({
-        ...k,
-        grupa: NAGLOWEK_OFERTY,
-      }));
+      if (inneZrodlo) return [];
+      return kartyGoscia.map((k) => ({ ...k, grupa: NAGLOWEK_OFERTY }));
     });
     yield* zeZnacznikiemPary(zKartami, z.signal, async (calosc) => {
       if (tresc !== null) {

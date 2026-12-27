@@ -1,5 +1,5 @@
 // MIX-4471: model bywa, że dokleja na końcu akapit nie dla gościa (fragment instrukcji w nawiasie albo
-// samo pytanie gościa). Czyste funkcje, czas liniowy, bez listy zakazanych słów. Bez handlerów → nie
+// samo pytanie gościa). MIX-4550: także luźne zdanie po pytaniu do gościa. Czyste funkcje, czas liniowy, bez listy zakazanych słów. Bez handlerów → nie
 // tworzy trasy.
 
 const CYFRA = /\p{N}/u;
@@ -10,6 +10,9 @@ const ADRES =
 // Numery z komunikatu pomocy: akapit z takim numerem zostaje, także gdy gość napisał dokładnie to samo.
 const NUMER_POMOCY = /(?<!\d)(?:112|116\s?123|116\s?111|800\s?70\s?2222)(?!\d)/;
 const INTERPUNKCJA_LUB_ODSTEP = /[\p{P}\s]/u;
+// Akapit z ceną albo liczbą od 3 cyfr niesie treść, także gdy stoi po pytaniu do gościa.
+const WALUTA = /\p{Sc}|(?<!\p{L})(?:zł|złot(?:y|e|ych)|pln|eur|euro)(?!\p{L})/iu;
+const LICZBA_OD_3_CYFR = /\p{N}{3}/u;
 
 /** Wielkość liter, odstępy i końcowa interpunkcja nie grają roli. */
 function ujednolic(tekst: string): string {
@@ -41,6 +44,11 @@ function wJednejParzeNawiasow(akapit: string): boolean {
   return false;
 }
 
+/** Akapit po pytaniu do gościa, który sam o nic nie pyta i nie niesie adresu, numeru ani ceny. */
+function luznyPoPytaniu(akapit: string): boolean {
+  return ![ADRES, NUMER_POMOCY, WALUTA, LICZBA_OD_3_CYFR].some((w) => w.test(akapit));
+}
+
 function dopisek(akapit: string, pytanie: string): boolean {
   if (wJednejParzeNawiasow(akapit) && !CYFRA.test(akapit) && !ADRES.test(akapit)) return true;
   return pytanie !== '' && !NUMER_POMOCY.test(akapit) && ujednolic(akapit) === pytanie;
@@ -57,7 +65,10 @@ export function bezDopiskow(tekst: string, pytanie: string): string {
   while (koniec > 0) {
     const poczatek = tekst.lastIndexOf('\n', koniec - 1) + 1;
     const reszta = tekst.slice(0, poczatek).trimEnd();
-    if (reszta === '' || !dopisek(tekst.slice(poczatek, koniec).trim(), wzor)) break;
+    if (reszta === '') break;
+    const akapit = tekst.slice(poczatek, koniec).trim();
+    const poPytaniu = reszta.endsWith('?') && !akapit.includes('?') && luznyPoPytaniu(akapit);
+    if (!poPytaniu && !dopisek(akapit, wzor)) break;
     wynik = reszta;
     koniec = reszta.length;
   }

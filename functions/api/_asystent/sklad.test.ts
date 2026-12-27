@@ -13,6 +13,7 @@ import {
 } from 'asystent-rdzen';
 import USTAWIENIA from './ustawienia';
 import { WYGLAD } from './ustawieniaPubliczne';
+import { ID_WSTAWKI } from './wstawka';
 import { d1Sqlite } from '../../../tests/helpers/d1Sqlite';
 import { routes } from '../../../routes.js';
 import { utworzKosztD1, kluczKosztu, DODAJ_SQL } from './licznikKosztuD1';
@@ -389,7 +390,11 @@ describe('K4: kolejność, budżet, historia', () => {
     expect(r.tekst).toContain('event: koniec');
     expect(siec.kroki).toEqual(['turnstile', 'tarcza', 'model']);
     expect(siec.cialaAzure[0]).toContain('Język odpowiedzi');
-    expect(siec.cialaAzure[0]).toContain('szukaj_w_ofercie');
+    // MIX-4550: nazwa jest też we wstawce, więc sprawdzamy listę narzędzi.
+    const oferowane = JSON.parse(siec.cialaAzure[0]!) as {
+      tools: { function: { name: string } }[];
+    };
+    expect(oferowane.tools.map((t) => t.function.name)).toContain('szukaj_w_ofercie');
     expect(siec.cialaAzure[0]).toContain('pokaz_formularz');
     // 1000 * 0.275 + 100 * 2.2 = 495 milionowych USD, dokładnie raz
     expect(koszt(db)).toBe(495);
@@ -686,6 +691,21 @@ const odUzytkownika = () =>
   wejscieModelu()
     .filter((m) => m.role === 'user')
     .map((m) => m.content);
+
+/** MIX-4550: wiadomość dołożona przez kod przy pytaniu o ofertę (wywołanie albo jego wynik). */
+const zWstawki = (m: object) => {
+  const w = m as { tool_call_id?: string; tool_calls?: { id: string }[] };
+  return w.tool_call_id === ID_WSTAWKI || w.tool_calls?.[0]?.id === ID_WSTAWKI;
+};
+/** MIX-4550: sprawdza, że dwie ostatnie wiadomości to wstawka, i oddaje resztę. */
+function przedWstawka<T extends { role: string }>(wiadomosci: T[]): T[] {
+  const para = wiadomosci.slice(-2);
+  expect(para.map((m) => [m.role, zWstawki(m)])).toEqual([
+    ['assistant', true],
+    ['tool', true],
+  ]);
+  return wiadomosci.slice(0, -2);
+}
 
 /** D1, w której wybrane zapytania zaczynają rzucać po włączeniu flagi. */
 function zPsujacaSieBaza() {
@@ -2771,7 +2791,11 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
     );
     const r = await wywolaj(env, 'czat', wiadomosc(PO), { token });
     expect(siec.cialaAzure).toHaveLength(2);
-    expect(siec.cialaAzure[1]).toContain('"role":"tool"');
+    // MIX-4550: pierwszy wynik to wstawka, ostatni to wynik wywołania modelu.
+    const drugi = JSON.parse(siec.cialaAzure[1]!) as { messages: { role: string }[] };
+    expect(drugi.messages.filter((m) => m.role === 'tool')).toHaveLength(2);
+    expect(drugi.messages.at(-1)!.role).toBe('tool');
+    expect(zWstawki(drugi.messages.at(-1)!)).toBe(false);
     expect(trescOdpowiedzi(r.tekst)).toBe('Dzień dobry');
     expect(r.tekst).not.toContain('Sprawdzę');
     expect(zdarzenia(r.tekst).at(-1)!.nazwa).toBe('koniec');
@@ -2788,7 +2812,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
     expect(siec.cialaAzure.at(-1)).not.toContain('Początek');
     const odpowiedz = trescOdpowiedzi(r.tekst);
     // Sam stały komunikat pomocy zostaje; urwana odpowiedź (także z doklejoną pomocą) wypada.
-    expect(wejscieModelu().map((m) => [m.role, m.content])).toEqual([
+    expect(przedWstawka(wejscieModelu()).map((m) => [m.role, m.content])).toEqual([
       ['user', 'PIERWSZA'],
       ['assistant', 'Dzień dobry'],
       ...(odpowiedz === POMOC ? [['assistant', POMOC]] : []),
@@ -2893,6 +2917,11 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
     const PORZUCONA = 'ATRAPA-PORZUCONA';
     const odAsystenta = () =>
       wejscieModelu()
+        .filter((m) => m.role === 'assistant')
+        .map((m) => m.content);
+    /** MIX-4550: jak wyżej, gdy ostatnia wiadomość pyta o ofertę (PO), więc na końcu jest wstawka. */
+    const odAsystentaPrzedOferta = () =>
+      przedWstawka(wejscieModelu())
         .filter((m) => m.role === 'assistant')
         .map((m) => m.content);
 
@@ -3074,7 +3103,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
       if (!odmowaPierwsza) modelRaz(() => odmowa400('violence'));
       await tura('TE-SAME');
       await tura(PO);
-      expect(wejscieModelu().map((m) => [m.role, m.content])).toEqual([
+      expect(przedWstawka(wejscieModelu()).map((m) => [m.role, m.content])).toEqual([
         ['assistant', 'Dzień dobry'],
         ['user', PO],
       ]);
@@ -3134,7 +3163,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
       await tura(token, 'DRUGA');
       await tura(token, PO);
       expect(odUzytkownika()).toEqual(['PIERWSZA', 'DRUGA', PO]);
-      expect(odAsystenta()).toEqual(['Dzień dobry', 'Dzień dobry']);
+      expect(odAsystentaPrzedOferta()).toEqual(['Dzień dobry', 'Dzień dobry']);
       expect(logi).toContain('[asystent] znacznik pary: niezapisany');
       expect(logi.join()).not.toMatch(/TAJNE/);
     });
@@ -3189,7 +3218,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
       await tura(token, 'DRUGA');
       await tura(token, PO);
       expect(odUzytkownika()).toEqual(['DRUGA', PO]);
-      expect(odAsystenta()).toEqual(['Dzień dobry']);
+      expect(odAsystentaPrzedOferta()).toEqual(['Dzień dobry']);
     });
 
     it('K5: „chwilowo niedostępny” to stały tekst i zostaje po wiadomości spoza historii', async () => {
@@ -3202,7 +3231,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
       siec.tarcza = null;
       await wywolaj(env, 'czat', wiadomosc(PO), { token });
       expect(odUzytkownika()).toEqual([PO]);
-      expect(odAsystenta()).toEqual([expect.stringContaining('chwilowo niedostępny')]);
+      expect(odAsystentaPrzedOferta()).toEqual([expect.stringContaining('chwilowo niedostępny')]);
     });
 
     it.each([
@@ -3403,7 +3432,7 @@ describe('wiadomość odrzucona przez dostawcę nie wraca do modelu', () => {
         const { token, tura, zapisz } = await zWstrzymanymZnacznikiem();
         await tura(token, PO);
         expect(odUzytkownika()).toEqual(['PIERWSZA', PO]);
-        expect(odAsystenta()).toEqual(['Dzień dobry']);
+        expect(odAsystentaPrzedOferta()).toEqual(['Dzień dobry']);
         await zapisz();
       });
 
@@ -3773,7 +3802,7 @@ describe('MIX-4172: osobna ocena kryzysu w turze', () => {
     const { messages } = JSON.parse(siec.cialaAzure.at(-1)!) as {
       messages: { role: string; content: string }[];
     };
-    expect(messages.slice(1)).toEqual([
+    expect(przedWstawka(messages).slice(1)).toEqual([
       { role: 'assistant', content: KRYZYS_ODPOWIEDZ_PL },
       { role: 'user', content: PYTANIE },
     ]);
@@ -4760,7 +4789,7 @@ describe('MIX-4471: dopiski z końca odpowiedzi', () => {
     expect(r.powod).toBe('stop');
     // Historia dla modelu to ten sam tekst, który dostał gość.
     await r.tura('Ile kosztuje strona?');
-    const historia = wejscieModelu().filter((m) => m.role === 'assistant');
+    const historia = przedWstawka(wejscieModelu()).filter((m) => m.role === 'assistant');
     expect(historia).toHaveLength(1);
     expect(historia[0]!.content).toContain(TRESC);
     expect(historia[0]!.content).not.toContain(DOPISEK);
@@ -4843,19 +4872,22 @@ describe('MIX-4479 K7: cytaty tylko z wiadomości gościa z tej rozmowy', () => 
       expect((await wywolaj(env, 'czat', wiadomosc(tresc), { token })).status).toBe(200);
   }
 
+  // MIX-4550: wynik wstawki liczony osobno (`wstawki`), reszta to wyniki wywołań modelu.
   const wynikiNarzedzia = () =>
     wejscieModelu()
-      .filter((m) => m.role === 'tool')
+      .filter((m) => m.role === 'tool' && !zWstawki(m))
       .map((m) => m.content);
+  const wstawki = () => wejscieModelu().filter((m) => m.role === 'tool' && zWstawki(m)).length;
 
   it.each([
-    ['bieżącej', ['sklep, 3 języki']],
-    ['wcześniejszej', ['sklep, 3 języki', 'ile to kosztuje?']],
-  ])('cytat z %s wiadomości gościa się liczy', async (_n, tresci) => {
+    ['bieżącej', ['sklep, 3 języki'], 0],
+    ['wcześniejszej', ['sklep, 3 języki', 'ile to kosztuje?'], 1],
+  ])('cytat z %s wiadomości gościa się liczy', async (_n, tresci, zOferta) => {
     const napisz = await rozmowa();
     for (const tresc of tresci.slice(0, -1)) await napisz(tresc);
     modelOdpowiada(wycenaZCytatem());
     await napisz(tresci.at(-1)!);
+    expect(wstawki()).toBe(zOferta);
     const wyniki = wynikiNarzedzia();
     expect(wyniki).toHaveLength(1);
     expect(wyniki[0]).toContain('Widełki orientacyjnie');
@@ -4872,6 +4904,7 @@ describe('MIX-4479 K7: cytaty tylko z wiadomości gościa z tej rozmowy', () => 
     await napisz('Ile kosztuje sklep internetowy?');
     modelOdpowiada(wycenaZCytatem());
     await napisz('a dokładniej?');
+    expect(wstawki()).toBe(0);
     // Odpowiedź asystenta naprawdę jest w historii, więc test ma czego nie przyjąć.
     expect(wejscieModelu().filter((m) => m.role === 'assistant')[0]!.content).toContain('3 języki');
     const wyniki = wynikiNarzedzia();
