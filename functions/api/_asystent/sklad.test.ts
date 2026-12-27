@@ -5222,9 +5222,11 @@ describe('MIX-4550: wynik wyszukiwania oferty przed odpowiedzią modelu', () => 
   it('forma ataku 9: host spoza dozwoloneDomeny: brak kart i brak wstawki', async () => {
     await wstawkaJest();
     const domeny = WYGLAD.dozwoloneDomeny;
+    // Ustawienia z własną kopią wyglądu: rdzeń odmawia startu, gdy adres polityki jest spoza listy domen,
+    // a tu sprawdzamy sam filtr kart.
+    const r = await rozmowa({}, { ustawienia: { ...USTAWIENIA, wyglad: { ...WYGLAD } } });
     WYGLAD.dozwoloneDomeny = ['inna.example'];
     try {
-      const r = await rozmowa();
       const tekst = await r.napisz(SKLEPY);
       expect(doModelu()).toEqual(bezWstawki(SKLEPY));
       expect(tytulyGoscia(tekst)).toEqual([]);
